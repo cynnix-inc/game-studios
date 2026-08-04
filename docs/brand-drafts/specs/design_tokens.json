@@ -1,0 +1,37 @@
+{
+  "colors": {
+    "accent_primary": "#00B5C9",
+    "accent_alt_indigo": "#3B5BDB",
+    "accent_alt_gold": "#FFB347",
+    "neutral_charcoal": "#1C1C1E",
+    "neutral_slate": "#2C2C2E",
+    "neutral_white": "#FFFFFF",
+    "state_success": "#4CAF50",
+    "state_error": "#E53935",
+    "state_warning": "#FF9800",
+    "state_info": "#2196F3"
+  },
+  "typography": {
+    "heading": {
+      "family": "Inter",
+      "weight": "Semibold",
+      "size": 20
+    },
+    "body": {
+      "family": "Inter",
+      "weight": "Regular",
+      "size": 16
+    },
+    "grid_number": {
+      "family": "Inter",
+      "weight": "Bold",
+      "size": 26
+    },
+    "note": {
+      "family": "Patrick Hand",
+      "weight": "Regular",
+      "size": 13,
+      "opacity": 0.65
+    }
+  }
+}
