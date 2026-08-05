@@ -2,7 +2,7 @@
 
 **Branch:** `wip/overnight` · working tree clean
 **Live on staging:** https://stage.sudoku.cynnix.com
-**Build:** `entry-ffdd21499381e7dffe6cf8b6b4996d6b` · deployment `https://a5fe19db.ultimate-sudoku-stage.pages.dev`
+**Build:** `entry-f36c005aee620d2602bce638fb7dc3be` · deployment `https://0b5303a7.ultimate-sudoku-stage.pages.dev`
 **Production:** untouched, still serving `entry-444ff460e60ab12c80163e715e2cb3e4`
 
 > **Sections 1–10 describe the overnight pass.** A follow-up day of work closed
@@ -118,7 +118,10 @@ Two harness bugs also made e2e impossible to run on this machine at all: the ser
 
 **Visual baselines:** the committed set was macOS-only (`-darwin`), so Windows could never compare against it. A full 41-snapshot `-win32` set is now committed and verified stable. The stale `-darwin` files are left in place since they can't be regenerated here — drop or refresh them on a Mac.
 
-**One unresolved failure, not diagnosed:** the menu theme-matrix asserts the "Game in Progress" hover tooltip renders fully above its button; it now measures below. Whether the new MenuScreen ScrollView (added to fix clipping on short viewports) causes this is **unproven in both directions** — I ran out of confident ways to test it without guessing, so it is flagged rather than explained away. It affects a desktop hover tooltip only.
+**One unresolved failure, now diagnosed and fixed — see §11.7.** The menu
+theme-matrix asserted the "Game in Progress" hover tooltip renders above its
+button and it measured below. This was flagged here as unproven rather than
+guessed at; the follow-up traced it, and the ScrollView was **not** the cause.
 
 ---
 
@@ -256,3 +259,45 @@ Not on any list — found while regenerating packs. `buildBundledPacks()` ran a 
 | **Sound defaulting to on** | One line to change if you would rather it be off until asked. |
 | **Native audio and haptics** | Needs `expo-audio` / `expo-haptics`; web needed neither. |
 | **Push notifications** | Still blocked on server work — plan unchanged in the gap analysis. |
+
+
+## 11.7 The tooltip failure, diagnosed — and the ScrollView was innocent
+
+§8 left one e2e failure explicitly undiagnosed rather than guessing at it. It is
+now traced and fixed.
+
+**Cause.** The home-screen "Game in Progress" hover tooltip used
+`position: fixed` with coordinates from `measureInWindow`, on the assumption
+that fixed resolves against the viewport. It does not when an ancestor
+establishes a containing block — `transform`, `filter`, `backdrop-filter`,
+`perspective`, `contain` and some `will-change` values all do. `MakeCard` has
+carried `backdrop-filter: blur(24px)` since **2025-12-30**, eight months before
+this branch, so the card had been capturing the tooltip all along.
+
+Measured on staging: the anchor sat at y=477.5 and the tooltip was correctly
+told `top: 475.5px`, but rendered at **y=929.5, x=1219** — roughly 450px low and
+400px right. A long-standing, user-visible bug, not an overnight regression. The
+MenuScreen ScrollView added for short viewports also creates a containing block
+(an identity `transform`), but it sits *further up* the tree than the card, and
+`position: fixed` resolves against the nearest one — so removing it would have
+changed nothing.
+
+**Fix.** The fixed-position path was deleted rather than compensated for.
+Rebasing coordinates onto the capturing ancestor got within 26px but never
+landed exactly, and any such approach stays hostage to which ancestor happens to
+capture — one future style change re-breaks it. The card already sets
+`overflow: visible` specifically so a tooltip can escape its bounds, so the
+in-card absolute path (already shipping as the native fallback) needs no
+measurement and cannot drift. Net −25 lines.
+
+**Verification.** The 16 menu theme-matrix tests assert
+`tooltip bottom <= button top + 2` across every theme and card state; all pass
+against a build from this source, having failed before the change. Full e2e is
+78 passed with 1 known flake ("game menu opens and closes" times out under
+16-way parallel load; 3/3 in isolation) — left as-is rather than papered over.
+
+Visual baselines were regenerated: the Settings screen gained the Sound &
+Haptics card and the Free Play packs were rebuilt, so those snapshots were
+legitimately stale.
+
+**Staging build is now `entry-f36c005aee620d2602bce638fb7dc3be`.**
