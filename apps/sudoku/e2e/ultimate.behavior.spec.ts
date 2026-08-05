@@ -49,9 +49,9 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
   });
 
   // The 'in-game menu sliders are interactive (music volume updates)' test was
-  // removed with the Audio Settings card: sound, music and haptics controls were
-  // deleted because nothing consumed them. Restore a test here only when there is
-  // real audio behaviour to drive.
+  // removed with the in-game Audio Settings card. Sound effects and haptics now
+  // live on the Settings screen (covered below); music remains unimplemented, so
+  // there is still no music slider anywhere to drive.
 
   test('game layout: grid does not overflow viewport width (no horizontal scroll) on mobile', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -255,9 +255,10 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(page.getByText('Gameplay', { exact: true })).toBeVisible();
     await expect(page.getByText('Grid Customization', { exact: true })).toBeVisible();
     await expect(page.getByText('Preferences', { exact: true })).toBeVisible();
-    // The Audio section is deliberately absent: sound, music and haptics
-    // controls were removed because nothing consumed them. It should return
-    // only when there is real audio behind it.
+    // Sound effects and haptics are real now and live under this heading. The
+    // old catch-all "Audio" section stays gone: it also promised music, which
+    // still has nothing behind it.
+    await expect(page.getByText('Sound & Haptics', { exact: true })).toBeVisible();
     await expect(page.getByText('Audio', { exact: true })).toHaveCount(0);
   });
 

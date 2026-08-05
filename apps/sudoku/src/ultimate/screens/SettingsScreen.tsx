@@ -1,6 +1,19 @@
 import React from 'react';
 import { Modal, Platform, Pressable, useWindowDimensions, View } from 'react-native';
-import { ArrowLeft, ArrowRight, ChevronDown, Gamepad2, Grid3x3, Info, Lightbulb, Maximize2, Palette } from 'lucide-react-native';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronDown,
+  Gamepad2,
+  Grid3x3,
+  Info,
+  Lightbulb,
+  Maximize2,
+  Palette,
+  Play,
+  Vibrate,
+  Volume2,
+} from 'lucide-react-native';
 
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeCard } from '../../components/make/MakeCard';
@@ -11,10 +24,14 @@ import { Slider } from '../../components/Slider';
 import { usePlayerStore } from '../../state/usePlayerStore';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
+import { isHapticsSupported, isSoundSupported, playDigitPlaced, vibrateDigitPlaced } from '../../services/audio';
 import {
+  AUDIO_LIMITS,
+  getAudioSettings,
   getGameplaySettings,
   getSettingsToggles,
   type HintMode,
+  setAudioSettings,
   setGameplaySettings,
   setSettingsToggles,
 } from '../../services/settingsModel';
@@ -321,6 +338,11 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
 
   const toggles = getSettingsToggles(settings);
   const gameplay = getGameplaySettings(settings);
+  const audio = getAudioSettings(settings);
+  // Capability probes, not hooks: cheap, and they never create an AudioContext.
+  // Controls the browser cannot deliver are hidden rather than shown dead.
+  const soundSupported = isSoundSupported();
+  const hapticsSupported = isHapticsSupported();
   const zenDisabled = toggles.zenMode;
   const hintOptions: readonly [SelectOption<HintMode>, ...SelectOption<HintMode>[]] = [
     { value: 'direct', label: 'Direct' },
@@ -522,10 +544,125 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
           </View>
         </MakeCard>
 
-        {/* Audio controls (sound effects, music, haptics) were removed: nothing in the app
-            produced sound or vibration, so the toggles and volume sliders promised behaviour
-            that did not exist. The persisted settings fields are untouched, so the controls
-            can come back unchanged once audio/haptics are actually implemented. */}
+        {/* Sound & Haptics — restored now that these controls actually do something.
+            Sound effects are synthesized in the browser (Web Audio, no audio files); haptics
+            use navigator.vibrate. Each row is hidden entirely where the browser cannot
+            deliver it, rather than showing a switch that does nothing.
+            Music is still absent on purpose: a background loop needs a real audio asset, and
+            a synthesized one would be unpleasant. Its saved setting is left untouched. */}
+        {soundSupported || hapticsSupported ? (
+          <MakeCard
+            style={[
+              { borderRadius: 16 },
+              Platform.select({
+                web: { boxShadow: '0 20px 50px rgba(0,0,0,0.20)' } as unknown as object,
+                ios: { shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 18, shadowOffset: { width: 0, height: 10 } },
+                android: { elevation: 10 },
+              }),
+            ]}
+          >
+            <View style={{ padding: 20, gap: 16 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Volume2 width={24} height={24} color={makeTheme.accent} />
+                <MakeText weight="semibold" style={{ fontSize: 20 }}>
+                  Sound & Haptics
+                </MakeText>
+              </View>
+
+              {soundSupported ? (
+                <>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Volume2 width={16} height={16} color={toggles.soundEnabled ? makeTheme.accent : makeTheme.text.muted} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, flexShrink: 1 }}>
+                      <MakeText tone={toggles.soundEnabled ? 'secondary' : 'muted'} style={{ fontSize: 14 }}>
+                        Sound Effects
+                      </MakeText>
+                      <InfoHelp
+                        label="Sound Effects help"
+                        text="Short, soft tones when you place a number, make a mistake, and finish a puzzle. Your browser generates them — nothing is downloaded."
+                      />
+                    </View>
+                    <MakeSwitch
+                      accessibilityLabel="Sound Effects"
+                      value={toggles.soundEnabled}
+                      onChange={(soundEnabled) => {
+                        const next = setSettingsToggles(settings, { soundEnabled }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
+                        updateLocalSettings(next);
+                        // Switching it on previews the sound, so the control confirms itself.
+                        if (soundEnabled) playDigitPlaced();
+                      }}
+                    />
+                  </View>
+
+                  <View style={{ opacity: toggles.soundEnabled ? 1 : 0.5 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
+                      <MakeText tone="secondary" style={{ fontSize: 14 }}>
+                        Volume
+                      </MakeText>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <MakeText style={{ fontSize: 14, fontVariant: ['tabular-nums'] }}>{`${audio.soundVolume}%`}</MakeText>
+                        <MakeButton
+                          title="Test"
+                          accessibilityLabel="Play a test sound"
+                          variant="secondary"
+                          elevation="flat"
+                          radius={10}
+                          disabled={!toggles.soundEnabled}
+                          onPress={() => playDigitPlaced()}
+                          leftIcon={<Play width={14} height={14} color={makeTheme.text.primary} />}
+                          contentGap={6}
+                          contentStyle={{ paddingVertical: 6, paddingHorizontal: 12 }}
+                          titleStyle={{ fontSize: 13 }}
+                        />
+                      </View>
+                    </View>
+                    <Slider
+                      accessibilityLabel="Sound volume"
+                      disabled={!toggles.soundEnabled}
+                      value={audio.soundVolume}
+                      min={AUDIO_LIMITS.volume.min}
+                      max={AUDIO_LIMITS.volume.max}
+                      step={AUDIO_LIMITS.volume.step}
+                      onChange={(soundVolume) => {
+                        const next = setAudioSettings(settings, { soundVolume }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
+                        updateLocalSettings(next);
+                      }}
+                    />
+                  </View>
+                </>
+              ) : null}
+
+              {soundSupported && hapticsSupported ? (
+                <View style={{ height: 1, backgroundColor: makeTheme.card.border, opacity: 0.8 }} />
+              ) : null}
+
+              {hapticsSupported ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Vibrate width={16} height={16} color={toggles.hapticsEnabled ? makeTheme.accent : makeTheme.text.muted} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, flexShrink: 1 }}>
+                    <MakeText tone={toggles.hapticsEnabled ? 'secondary' : 'muted'} style={{ fontSize: 14 }}>
+                      Haptics
+                    </MakeText>
+                    <InfoHelp
+                      label="Haptics help"
+                      text="A brief buzz on a mistake and a short flourish on a win. Only on devices that can vibrate, which is most phones but not desktops."
+                    />
+                  </View>
+                  <MakeSwitch
+                    accessibilityLabel="Haptics"
+                    value={toggles.hapticsEnabled}
+                    onChange={(hapticsEnabled) => {
+                      const next = setSettingsToggles(settings, { hapticsEnabled }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
+                      updateLocalSettings(next);
+                      // Switching it on buzzes once, so the control confirms itself.
+                      if (hapticsEnabled) vibrateDigitPlaced();
+                    }}
+                  />
+                </View>
+              ) : null}
+            </View>
+          </MakeCard>
+        ) : null}
 
         {/* Preferences */}
         <MakeCard

@@ -22,6 +22,13 @@ export * from './engine/techniqueSolver/contract';
 export * from './engine/techniqueSolver/rate';
 export * from './engine/generatorRated';
 
+// Sudoku X (diagonal variant). Separate from the classic engine above: its own
+// constraint set, solver, singles probe and generator.
+export * from './engine/variants/xConstraints';
+export * from './engine/variants/xSolve';
+export * from './engine/variants/xSingles';
+export * from './engine/variants/xGenerator';
+
 
 
 

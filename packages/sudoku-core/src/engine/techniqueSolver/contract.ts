@@ -45,8 +45,13 @@ export const RATING_TECHNIQUE_IDS = [
 export type RatingTechniqueId = (typeof RATING_TECHNIQUE_IDS)[number];
 
 /**
- * The techniques this engine actually implements today, in the contract's fixed
- * priority order (section 7: singles, then pairs and box-line, then triples).
+ * The techniques this engine actually implements today.
+ *
+ * Listed here in `RATING_TECHNIQUE_IDS` (cost-rank) order. That is NOT the same
+ * as the order the solver attempts them in: contract section 7 puts quads
+ * (Expert) ahead of simple colouring (Advanced), while the rank order has to
+ * stay monotonic in tier. The execution order lives in `rate.ts`'s PIPELINE and
+ * follows section 7 exactly.
  *
  * Everything else in `RATING_TECHNIQUE_IDS` is defined for honest reporting and
  * tier mapping only — it is NOT implemented, and nothing in this package claims
@@ -62,6 +67,11 @@ export const IMPLEMENTED_TECHNIQUE_IDS = [
   'CLAIMING_BOX_LINE',
   'NAKED_TRIPLE',
   'HIDDEN_TRIPLE',
+  'SIMPLE_COLORING',
+  'NAKED_QUAD',
+  'HIDDEN_QUAD',
+  'X_WING',
+  'SWORDFISH',
 ] as const satisfies readonly RatingTechniqueId[];
 
 export type ImplementedTechniqueId = (typeof IMPLEMENTED_TECHNIQUE_IDS)[number];
@@ -111,6 +121,31 @@ export function tierRank(tier: Difficulty): number {
   return TIER_ORDER.indexOf(tier);
 }
 
+/**
+ * The hardest tier any implemented technique belongs to. Everything at or below
+ * it can, in principle, be measured exactly; everything above it can only be
+ * reported as a floor.
+ */
+export const HIGHEST_IMPLEMENTED_TIER: Difficulty = (IMPLEMENTED_TECHNIQUE_IDS as readonly RatingTechniqueId[])
+  .map((id) => TIER_OF_TECHNIQUE[id])
+  .reduce((a, b) => (tierRank(b) > tierRank(a) ? b : a), TIER_ORDER[0]!);
+
+/**
+ * The lowest tier a puzzle can be when the rating solver runs out of moves: it
+ * needs something strictly harder than every implemented technique, so the tier
+ * above `HIGHEST_IMPLEMENTED_TIER` is the honest floor. Derived, not hardcoded,
+ * so that implementing another technique moves the floor automatically.
+ */
+export const STALL_TIER_FLOOR: Difficulty =
+  TIER_ORDER[tierRank(HIGHEST_IMPLEMENTED_TIER) + 1] ?? TIER_ORDER[TIER_ORDER.length - 1]!;
+
+/**
+ * Contract 6.3: a `SIMPLE_COLORING` step may use at most 8 inference links.
+ * Enforced in `rate.ts` — a colour chain longer than this is not used at all,
+ * so no rated puzzle can ever violate acceptance check B3.
+ */
+export const SIMPLE_COLORING_MAX_CHAIN_LENGTH = 8;
+
 /** Allowed technique set per tier (contract sections 6.1-6.6, cumulative). */
 export const TIER_ALLOWED_TECHNIQUES: Readonly<Record<Difficulty, ReadonlySet<RatingTechniqueId>>> = (() => {
   const out = {} as Record<Difficulty, Set<RatingTechniqueId>>;
@@ -139,8 +174,10 @@ export const TIER_SIGNATURE_TECHNIQUES: Readonly<Record<Difficulty, ReadonlySet<
 
 /**
  * Which tiers this engine can certify a signature for, given
- * `IMPLEMENTED_TECHNIQUE_IDS`. Expert and above require fish/wings/chains that
- * are not implemented, so their signatures cannot be certified.
+ * `IMPLEMENTED_TECHNIQUE_IDS`. Novice through Expert have at least one
+ * implemented signature technique; Fiendish (wings, forcing chains) and
+ * Ultimate (AIC, uniqueness, Nishio) have none, so their signatures cannot be
+ * certified and nothing in this package claims they can.
  */
 export const TIERS_WITH_CERTIFIABLE_SIGNATURE: readonly Difficulty[] = TIER_ORDER.filter((tier) =>
   Array.from(TIER_SIGNATURE_TECHNIQUES[tier]).some((id) =>

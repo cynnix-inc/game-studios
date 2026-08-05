@@ -50,6 +50,7 @@ import {
   type HintMode,
 } from '../../services/settingsModel';
 import { updateLocalSettings } from '../../services/settings';
+import { feedbackDigitPlaced, feedbackMistake, feedbackWin } from '../../services/audio';
 import { readLockModePreference, writeLockModePreference } from '../../services/lockModePreference';
 import { isDevToolsAllowed } from '../../services/runtimeEnv';
 import { markDailyCompleted, readDailyCompletionIndex } from '../../services/dailyCompletion';
@@ -438,6 +439,20 @@ export function UltimateGameScreen({
 
   const selectCell = usePlayerStore((s) => s.selectCell);
   const inputDigit = usePlayerStore((s) => s.inputDigit);
+  // Sound/haptics for digit entry. Deliberately driven by diffing the store around
+  // the call rather than by an effect on `mistakes`/`runStatus`: restoring a saved
+  // game sets both from the save file, which would fire a mistake sound on load.
+  const inputDigitWithFeedback = React.useCallback(
+    (d: Digit, meta?: Parameters<typeof inputDigit>[1]) => {
+      const before = usePlayerStore.getState();
+      inputDigit(d, meta);
+      const after = usePlayerStore.getState();
+      if (after.mistakes > before.mistakes) feedbackMistake();
+      else if (after.runStatus === 'completed' && before.runStatus !== 'completed') feedbackWin();
+      else if (after.puzzle !== before.puzzle) feedbackDigitPlaced();
+    },
+    [inputDigit],
+  );
   const clearCell = usePlayerStore((s) => s.clearCell);
   const toggleNotesMode = usePlayerStore((s) => s.toggleNotesMode);
   const undo = usePlayerStore((s) => s.undo);
@@ -1977,7 +1992,7 @@ export function UltimateGameScreen({
                     if (givensMask[i]) return;
                     if (runStatus === 'completed') return;
 
-                    inputDigit(digitToUse);
+                    inputDigitWithFeedback(digitToUse);
                   }}
                   onDigit={(d, meta) => {
                     if (lockMode) {
@@ -1985,7 +2000,7 @@ export function UltimateGameScreen({
                       setLockedDigit((prev) => (prev === d ? null : d));
                       return;
                     }
-                    inputDigit(d, meta);
+                    inputDigitWithFeedback(d, meta);
                   }}
                   onClear={clearCell}
                   onToggleNotesMode={toggleNotesMode}
@@ -2021,7 +2036,7 @@ export function UltimateGameScreen({
                       return;
                     }
                     setHintCandidates(null);
-                    inputDigit(d);
+                    inputDigitWithFeedback(d);
                   }}
                 />
               </View>

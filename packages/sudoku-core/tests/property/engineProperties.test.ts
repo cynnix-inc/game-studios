@@ -7,7 +7,12 @@ import { generateRatedFreePlay } from '../../src/engine/generatorRated';
 import { generateUnique } from '../../src/engine/generator';
 import { rate } from '../../src/engine/techniqueSolver/rate';
 import { parseGrid, serializeGrid } from '../../src/engine/serialize';
-import { TIER_CLUE_RANGE } from '../../src/engine/techniqueSolver/contract';
+import {
+  SIMPLE_COLORING_MAX_CHAIN_LENGTH,
+  TIER_ALLOWED_TECHNIQUES,
+  TIER_CLUE_RANGE,
+  TIER_SIGNATURE_TECHNIQUES,
+} from '../../src/engine/techniqueSolver/contract';
 
 const SEED_STRING = fc.string({ minLength: 1, maxLength: 30 });
 
@@ -150,6 +155,103 @@ describe('engine properties (fast-check)', () => {
       CONFIG,
     );
   }, 600_000);
+
+  /**
+   * The property that keeps the engine honest: a solve step may narrow the
+   * board, never mislead it. If any technique ever eliminates a candidate that
+   * is the cell's true value, the puzzle is silently corrupted — the player is
+   * then working towards a contradiction through no fault of their own.
+   */
+  test('no solve step ever eliminates a true candidate, whatever the puzzle', () => {
+    fc.assert(
+      fc.property(
+        SEED_STRING,
+        fc.constantFrom(
+          'novice' as const,
+          'skilled' as const,
+          'advanced' as const,
+          'expert' as const,
+          'fiendish' as const,
+          'ultimate' as const,
+        ),
+        (seed, difficulty) => {
+          const g = generateRatedFreePlay(difficulty, { seedString: seed });
+          const failures: string[] = [];
+
+          rate(g.puzzle, {
+            checkUniqueness: false,
+            onStep: ({ step, values, candidates }) => {
+              for (let i = 0; i < 81; i++) {
+                const truth = g.solution[i]!;
+                if (values[i] !== 0) {
+                  if (values[i] !== truth) {
+                    failures.push(`${step.technique} placed ${values[i]} in ${i} (truth ${truth})`);
+                  }
+                } else if ((candidates[i]! & (1 << (truth - 1))) === 0) {
+                  failures.push(
+                    `${step.technique} removed true candidate ${truth} from cell ${i} — "${step.notes ?? ''}"`,
+                  );
+                }
+              }
+            },
+          });
+
+          expect(failures).toEqual([]);
+        },
+      ),
+      CONFIG,
+    );
+  }, 900_000);
+
+  test('a rated puzzle keeps its unique solution and its rating reproduces exactly', () => {
+    fc.assert(
+      fc.property(
+        SEED_STRING,
+        fc.constantFrom('advanced' as const, 'expert' as const),
+        (seed, difficulty) => {
+          const g = generateRatedFreePlay(difficulty, { seedString: seed });
+
+          // A1/A2: still exactly one solution, and the givens are that solution.
+          expect(countSolutionsUpTo2Fast(g.puzzle)).toBe(1);
+          for (let i = 0; i < 81; i++) {
+            const v = g.puzzle[i]!;
+            if (v !== 0) expect(v).toBe(g.solution[i]);
+          }
+
+          // E1: rating is a pure function of the puzzle.
+          const again = rate(g.puzzle, { checkUniqueness: false });
+          expect(again.log).toEqual(g.rating.log);
+          expect(again.tier).toBe(g.rating.tier);
+          expect(again.tierFloor).toBe(g.rating.tierFloor);
+          expect(again.metrics.backtracking_used).toBe(false);
+
+          // B1/B2/B5: when the gate is met, the claim is a real one.
+          if (g.tierGateSatisfied) {
+            expect(g.rating.ok).toBe(true);
+            expect(g.rating.tier).toBe(difficulty);
+            for (const id of g.rating.techniquesUsed) {
+              expect(TIER_ALLOWED_TECHNIQUES[difficulty].has(id)).toBe(true);
+            }
+            expect(
+              g.rating.techniquesUsed.some((id) => TIER_SIGNATURE_TECHNIQUES[difficulty].has(id)),
+            ).toBe(true);
+          }
+
+          // B3: colour chains stay inside the contract's cap.
+          for (const entry of g.rating.log) {
+            expect(entry.branch_depth).toBe(0);
+            if (entry.technique === 'SIMPLE_COLORING') {
+              expect(entry.inference_links).toBeGreaterThan(0);
+              expect(entry.inference_links).toBeLessThanOrEqual(SIMPLE_COLORING_MAX_CHAIN_LENGTH);
+            } else {
+              expect(entry.inference_links).toBe(0);
+            }
+          }
+        },
+      ),
+      { seed: 20260805, numRuns: 10 },
+    );
+  }, 900_000);
 
   test('generateUnique never throws and always yields exactly one solution', () => {
     fc.assert(

@@ -23,19 +23,20 @@ import {
  *    every given equals the corresponding solution cell, and a rating produced
  *    by the non-searching technique solver is attached to the result.
  *
- *  - novice / skilled / advanced: the returned puzzle is solvable using only
- *    the tier's allowed techniques AND its solve log contains at least one
- *    signature technique for that tier (contract 6.1-6.3). `tierGateSatisfied`
- *    is true. Advanced signatures are naked/hidden triples (SIMPLE_COLORING is
- *    not implemented).
+ *  - novice / skilled / advanced / expert: the returned puzzle is solvable using
+ *    only the tier's allowed techniques AND its solve log contains at least one
+ *    signature technique for that tier (contract 6.1-6.4). `tierGateSatisfied`
+ *    is true. Advanced signatures are naked/hidden triples and simple colouring;
+ *    Expert signatures are X-Wing and Swordfish (MULTI_COLORING is not
+ *    implemented, so it can never be the certifying technique).
  *
- *  - expert / fiendish / ultimate: their signatures (X-Wing, Swordfish, wings,
- *    chains, uniqueness logic) are NOT implemented, so they cannot be certified
+ *  - fiendish / ultimate: their signatures (XY/XYZ/W wings, forcing chains, AIC,
+ *    uniqueness logic, Nishio) are NOT implemented, so they cannot be certified
  *    and this code does not pretend otherwise. The gate used instead is an
  *    honest floor: the puzzle must be unsolvable by everything up to and
- *    including triples, which proves it is harder than Advanced. The attached
- *    rating reports `tier: null`, `tierFloor: 'expert'`. `tierGateSatisfied`
- *    reflects that floor gate, never a signature claim.
+ *    including fish, which proves it is harder than Expert. The attached rating
+ *    reports `tier: null`, `tierFloor: 'fiendish'`. `tierGateSatisfied` reflects
+ *    that floor gate, never a signature claim.
  *
  * If no attempt satisfies the gate, the closest candidate is returned with
  * `tierGateSatisfied: false` and its true rating attached — the caller can then
@@ -64,17 +65,27 @@ export type GenerateRatedFreePlayOptions = {
   /** Legacy numeric seed; bridged onto the string-seeded RNG. */
   seed?: number;
   /**
-   * Fresh solution grids to try. Defaults to 12 for novice/skilled/advanced and
-   * 40 for expert/fiendish/ultimate, whose low clue ceilings need more tries.
+   * Fresh solution grids to try. The per-tier defaults below are measured, not
+   * guessed — see the note on `DEFAULT_ATTEMPTS`.
    */
   maxAttempts?: number;
 };
 
+/**
+ * Attempts per tier, measured on this engine over 16 seeds per tier.
+ *
+ * Expert is by far the most expensive. Because contract section 7 runs simple
+ * colouring (Advanced) BEFORE fish (Expert), any position a colour chain can
+ * crack never reaches X-Wing, so a puzzle that genuinely requires a fish is
+ * rare: roughly 1 in 100 random 22-26 clue digs. 512 attempts certified 16/16
+ * seeds with a median of ~0.9s; smaller budgets miss. The other tiers hit their
+ * gate in well under 100ms and their budgets are the tail-case ceiling only.
+ */
 const DEFAULT_ATTEMPTS: Readonly<Record<Difficulty, number>> = {
   novice: 12,
   skilled: 32,
   advanced: 384,
-  expert: 24,
+  expert: 512,
   fiendish: 40,
   ultimate: 64,
 };

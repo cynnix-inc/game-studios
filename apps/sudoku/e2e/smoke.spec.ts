@@ -60,8 +60,8 @@ test('ultimate UI: in-game menu opens and shows main sections', async ({ page })
   // Open in-game menu (header button)
   await page.getByRole('button', { name: 'Menu' }).click();
 
-  // Menu actions + sections. No Audio Settings card: the sound, music and
-  // haptics controls were removed because nothing consumed them.
+  // Menu actions + sections. The in-game drawer has no Audio card: sound and
+  // haptics live on the Settings screen, and music is still unimplemented.
   await expect(page.getByRole('button', { name: 'Audio Settings' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Gameplay Assists' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Customize Grid' })).toBeVisible();

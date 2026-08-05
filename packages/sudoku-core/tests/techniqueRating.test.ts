@@ -1,7 +1,9 @@
-import { rate } from '../src/engine/techniqueSolver/rate';
+import { applySingleTechnique, rate } from '../src/engine/techniqueSolver/rate';
 import { generateRatedFreePlay } from '../src/engine/generatorRated';
 import {
+  HIGHEST_IMPLEMENTED_TIER,
   IMPLEMENTED_TECHNIQUE_IDS,
+  STALL_TIER_FLOOR,
   TIER_ALLOWED_TECHNIQUES,
   TIER_OF_TECHNIQUE,
   TIER_SIGNATURE_TECHNIQUES,
@@ -74,7 +76,10 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
     expect(result.ok).toBe(false);
     expect(result.reason).toBe('beyond_implemented_techniques');
     expect(result.tier).toBeNull();
-    expect(result.tierFloor).toBe('expert');
+    // The floor moves with the technique set: everything up to fish is now
+    // implemented, so a stall proves the puzzle is harder than Expert.
+    expect(result.tierFloor).toBe('fiendish');
+    expect(result.tierFloor).toBe(STALL_TIER_FLOOR);
     expect(result.metrics.backtracking_used).toBe(false);
   });
 
@@ -92,18 +97,55 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
     expect(solved).toBeGreaterThan(0);
   }, 300_000);
 
-  test('all nine implemented techniques actually fire across a fixed seed sweep', () => {
-    const seen = new Set<string>();
+  /**
+   * Every implemented technique must demonstrably fire — a technique that never
+   * runs is a technique nobody has ever checked.
+   *
+   * Two ways of firing count, and the distinction is real rather than a
+   * convenience. Most techniques turn up in an ordinary solve. Quads and
+   * Swordfish mostly do not, because a cheaper technique reaches the same
+   * position first: a naked quad in a unit of six empty cells is the very same
+   * deduction as a hidden pair, and the hidden pair is tried earlier in the
+   * ladder. Those are exercised on their own instead, which is the harsher test
+   * anyway — nothing has tidied the board up first.
+   */
+  test('every implemented technique fires, through the ladder or on its own', () => {
+    const throughTheLadder = new Set<string>();
     for (const difficulty of DIFFICULTIES) {
       for (let k = 0; k < 6; k++) {
         const g = generateRatedFreePlay(difficulty, { seedString: `cov-${difficulty}-${k}` });
-        for (const t of g.rating.techniquesUsed) seen.add(t);
+        for (const t of g.rating.techniquesUsed) throughTheLadder.add(t);
       }
     }
+
+    // Boards to try the leftovers against, one per seed.
+    const boards = Array.from({ length: 24 }, (_, k) =>
+      generateRatedFreePlay(k % 2 === 0 ? 'expert' : 'ultimate', {
+        seedString: `solo-cov-${k}`,
+        maxAttempts: 2,
+      }),
+    );
+
+    const neverFired: string[] = [];
     for (const id of IMPLEMENTED_TECHNIQUE_IDS) {
-      expect(Array.from(seen)).toContain(id);
+      if (throughTheLadder.has(id)) continue;
+      const fired = boards.some((b) => applySingleTechnique(id, b.puzzle) !== null);
+      if (!fired) neverFired.push(id);
     }
-  }, 600_000);
+    expect(neverFired).toEqual([]);
+  }, 900_000);
+
+  test('the implemented set reaches Expert, and the honest floor sits one tier above it', () => {
+    expect(HIGHEST_IMPLEMENTED_TIER).toBe('expert');
+    expect(STALL_TIER_FLOOR).toBe('fiendish');
+    for (const id of ['SIMPLE_COLORING', 'NAKED_QUAD', 'HIDDEN_QUAD', 'X_WING', 'SWORDFISH'] as const) {
+      expect(IMPLEMENTED_TECHNIQUE_IDS).toContain(id);
+    }
+    // Still honest about what is missing.
+    for (const id of ['MULTI_COLORING', 'XY_WING', 'FORCING_CHAIN', 'AIC', 'NISHIO'] as const) {
+      expect(IMPLEMENTED_TECHNIQUE_IDS).not.toContain(id);
+    }
+  });
 
   test('the highest technique used maps to the reported tier, and all steps are inside it', () => {
     const g = generateRatedFreePlay('advanced', { seedString: 'cov-advanced-0' });
@@ -132,6 +174,11 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
       'HIDDEN_TRIPLE',
       'NAKED_TRIPLE',
       'SIMPLE_COLORING',
+    ]);
+    expect(Array.from(TIER_SIGNATURE_TECHNIQUES.expert).sort()).toEqual([
+      'MULTI_COLORING',
+      'SWORDFISH',
+      'X_WING',
     ]);
   });
 });
