@@ -76,11 +76,28 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
     expect(result.ok).toBe(false);
     expect(result.reason).toBe('beyond_implemented_techniques');
     expect(result.tier).toBeNull();
-    // The floor moves with the technique set: everything up to fish is now
-    // implemented, so a stall proves the puzzle is harder than Expert.
-    expect(result.tierFloor).toBe('fiendish');
+    // The floor moves with the technique set. With wings, AIC, forcing chains
+    // and uniqueness logic implemented, a stall means the puzzle needs
+    // something this engine does not have at all — which is at least Ultimate,
+    // the top tier. `tier` stays null: a floor is not a rating.
+    expect(result.tierFloor).toBe('ultimate');
     expect(result.tierFloor).toBe(STALL_TIER_FLOOR);
     expect(result.metrics.backtracking_used).toBe(false);
+  });
+
+  test('maxTier lowers the floor honestly: it reports what was actually tried', () => {
+    const hard = toGrid(
+      '800000000003600000070090200050007000000045700000100030001000068008500010090000400',
+    );
+    // Asked to try nothing above Skilled, a stall proves only "harder than Skilled".
+    const capped = rate(hard, { maxTier: 'skilled' });
+    expect(capped.reason).toBe('beyond_implemented_techniques');
+    expect(capped.tier).toBeNull();
+    expect(capped.tierFloor).toBe('advanced');
+    // And it never claims MORE than the uncapped run would.
+    expect(techniqueRank(capped.highestTechnique ?? 'FULL_HOUSE')).toBeLessThanOrEqual(
+      techniqueRank(rate(hard).highestTechnique ?? 'FULL_HOUSE'),
+    );
   });
 
   test('never returns a wrong solution: solved grids match the generator solution', () => {
@@ -111,38 +128,61 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
    */
   test('every implemented technique fires, through the ladder or on its own', () => {
     const throughTheLadder = new Set<string>();
+    // Boards to try the leftovers against: the starting position of each puzzle,
+    // plus every position the solve passes through. Mid-solve boards matter —
+    // unique rectangles sit last in the ladder, so by the time a solve could use
+    // one, something cheaper has already cracked that position. Applying them to
+    // a board they never reach in a real solve is the harsher test anyway.
+    const boards: number[][] = [];
+
     for (const difficulty of DIFFICULTIES) {
       for (let k = 0; k < 6; k++) {
         const g = generateRatedFreePlay(difficulty, { seedString: `cov-${difficulty}-${k}` });
         for (const t of g.rating.techniquesUsed) throughTheLadder.add(t);
+        boards.push(Array.from(g.puzzle));
+        rate(g.puzzle, {
+          checkUniqueness: false,
+          onStep: ({ values }) => boards.push(values.slice()),
+        });
       }
     }
-
-    // Boards to try the leftovers against, one per seed.
-    const boards = Array.from({ length: 24 }, (_, k) =>
-      generateRatedFreePlay(k % 2 === 0 ? 'expert' : 'ultimate', {
-        seedString: `solo-cov-${k}`,
-        maxAttempts: 2,
-      }),
-    );
 
     const neverFired: string[] = [];
     for (const id of IMPLEMENTED_TECHNIQUE_IDS) {
       if (throughTheLadder.has(id)) continue;
-      const fired = boards.some((b) => applySingleTechnique(id, b.puzzle) !== null);
+      const fired = boards.some((b) => applySingleTechnique(id, b) !== null);
       if (!fired) neverFired.push(id);
     }
     expect(neverFired).toEqual([]);
   }, 900_000);
 
-  test('the implemented set reaches Expert, and the honest floor sits one tier above it', () => {
-    expect(HIGHEST_IMPLEMENTED_TIER).toBe('expert');
-    expect(STALL_TIER_FLOOR).toBe('fiendish');
-    for (const id of ['SIMPLE_COLORING', 'NAKED_QUAD', 'HIDDEN_QUAD', 'X_WING', 'SWORDFISH'] as const) {
+  test('the implemented set reaches Ultimate, and the floor sits at the top tier', () => {
+    expect(HIGHEST_IMPLEMENTED_TIER).toBe('ultimate');
+    // Ultimate is the last tier, so there is nothing above it to point at: a
+    // stall means "needs something this engine has not got, which is at least
+    // the hardest tier". `rate` still refuses to name a tier in that case.
+    expect(STALL_TIER_FLOOR).toBe('ultimate');
+
+    for (const id of [
+      'SIMPLE_COLORING',
+      'NAKED_QUAD',
+      'HIDDEN_QUAD',
+      'X_WING',
+      'SWORDFISH',
+      'XY_WING',
+      'XYZ_WING',
+      'W_WING',
+      'FORCING_CHAIN',
+      'AIC',
+      'UNIQUE_RECTANGLE',
+    ] as const) {
       expect(IMPLEMENTED_TECHNIQUE_IDS).toContain(id);
     }
-    // Still honest about what is missing.
-    for (const id of ['MULTI_COLORING', 'XY_WING', 'FORCING_CHAIN', 'AIC', 'NISHIO'] as const) {
+
+    // Still honest about what is missing. NISHIO above all: contract 6.6 allows
+    // it at Ultimate, and it is deliberately not built, so the solver makes no
+    // assumption anywhere except the forcing chain's single agreed-arms split.
+    for (const id of ['MULTI_COLORING', 'JELLYFISH', 'BUG_PLUS_ONE', 'NISHIO'] as const) {
       expect(IMPLEMENTED_TECHNIQUE_IDS).not.toContain(id);
     }
   });
@@ -179,6 +219,18 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
       'MULTI_COLORING',
       'SWORDFISH',
       'X_WING',
+    ]);
+    expect(Array.from(TIER_SIGNATURE_TECHNIQUES.fiendish).sort()).toEqual([
+      'FORCING_CHAIN',
+      'W_WING',
+      'XYZ_WING',
+      'XY_WING',
+    ]);
+    expect(Array.from(TIER_SIGNATURE_TECHNIQUES.ultimate).sort()).toEqual([
+      'AIC',
+      'BUG_PLUS_ONE',
+      'NISHIO',
+      'UNIQUE_RECTANGLE',
     ]);
   });
 });

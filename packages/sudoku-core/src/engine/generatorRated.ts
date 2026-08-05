@@ -23,24 +23,33 @@ import {
  *    every given equals the corresponding solution cell, and a rating produced
  *    by the non-searching technique solver is attached to the result.
  *
- *  - novice / skilled / advanced / expert: the returned puzzle is solvable using
- *    only the tier's allowed techniques AND its solve log contains at least one
- *    signature technique for that tier (contract 6.1-6.4). `tierGateSatisfied`
- *    is true. Advanced signatures are naked/hidden triples and simple colouring;
- *    Expert signatures are X-Wing and Swordfish (MULTI_COLORING is not
- *    implemented, so it can never be the certifying technique).
+ *  - every tier: the returned puzzle is solvable using only that tier's allowed
+ *    techniques AND its solve log contains at least one signature technique for
+ *    the tier (contract 6.1-6.6). `tierGateSatisfied` is true. Which techniques
+ *    can actually do the certifying, per tier:
+ *      novice    FULL_HOUSE, HIDDEN_SINGLE
+ *      skilled   NAKED_PAIR, HIDDEN_PAIR, POINTING_PAIR_TRIPLE, CLAIMING_BOX_LINE
+ *      advanced  NAKED_TRIPLE, HIDDEN_TRIPLE, SIMPLE_COLORING
+ *      expert    X_WING, SWORDFISH          (MULTI_COLORING not implemented)
+ *      fiendish  XY_WING, XYZ_WING, W_WING, FORCING_CHAIN
+ *      ultimate  AIC, UNIQUE_RECTANGLE      (NISHIO, BUG_PLUS_ONE not implemented)
  *
- *  - fiendish / ultimate: their signatures (XY/XYZ/W wings, forcing chains, AIC,
- *    uniqueness logic, Nishio) are NOT implemented, so they cannot be certified
- *    and this code does not pretend otherwise. The gate used instead is an
- *    honest floor: the puzzle must be unsolvable by everything up to and
- *    including fish, which proves it is harder than Expert. The attached rating
- *    reports `tier: null`, `tierFloor: 'fiendish'`. `tierGateSatisfied` reflects
- *    that floor gate, never a signature claim.
+ * There is no longer an honest-floor path in normal use, because every tier has
+ * at least one implemented signature technique. The floor gate is kept, and is
+ * selected automatically by `TIERS_WITH_CERTIFIABLE_SIGNATURE`, so that removing
+ * a technique withdraws the claim rather than silently keeping it.
  *
  * If no attempt satisfies the gate, the closest candidate is returned with
  * `tierGateSatisfied: false` and its true rating attached — the caller can then
  * label it honestly rather than receive a throw.
+ *
+ * Cost note: the dig loop rates with `maxTier` set to the requested tier. That
+ * is a pure cost control — for a puzzle the tier can solve, a capped rating and
+ * an uncapped one are identical — but it matters a lot, because most of what
+ * generation does is discover that a candidate is too hard, and it does not need
+ * to learn HOW too hard. The fallback candidate is re-rated without the cap
+ * before it is returned, so a caller never receives a deliberately blinkered
+ * rating.
  */
 
 export type RatedPuzzle = GeneratedPuzzle & {
@@ -72,22 +81,40 @@ export type GenerateRatedFreePlayOptions = {
 };
 
 /**
- * Attempts per tier, measured on this engine over 16 seeds per tier.
+ * Attempts per tier — fresh solution grids to dig. Measured on this engine over
+ * 24 seeds per tier, on a 2026-era Windows laptop:
  *
- * Expert is by far the most expensive. Because contract section 7 runs simple
- * colouring (Advanced) BEFORE fish (Expert), any position a colour chain can
- * crack never reaches X-Wing, so a puzzle that genuinely requires a fish is
- * rare: roughly 1 in 100 random 22-26 clue digs. 512 attempts certified 16/16
- * seeds with a median of ~0.9s; smaller budgets miss. The other tiers hit their
- * gate in well under 100ms and their budgets are the tail-case ceiling only.
+ *   tier      generation median / p90 / max      certified
+ *   novice          1ms /     2ms /     5ms        24/24
+ *   skilled        35ms /    69ms /    85ms        22/24
+ *   advanced       73ms /   213ms /   720ms        24/24
+ *   expert        932ms /  2516ms /  3471ms        22/24
+ *   fiendish       36ms /    87ms /   148ms        24/24
+ *   ultimate      155ms /   553ms /   709ms        24/24
+ *
+ * Expert is by far the most expensive, and the reason is the priority order,
+ * not the technique. Contract section 7 runs simple colouring (Advanced) BEFORE
+ * fish (Expert), so any position a colour chain can crack never reaches X-Wing:
+ * a puzzle that genuinely REQUIRES a fish is roughly 1 in 100 random 22-26 clue
+ * digs, and finding one takes many attempts.
+ *
+ * Fiendish and Ultimate are cheap by comparison, which is counter-intuitive
+ * until you look at where they sit. Wings and chains are what a 20-24 clue
+ * puzzle usually needs, so the tier is easy to hit; the cost is per-rating, not
+ * per-attempt, and a single rating stays in single-digit milliseconds.
+ *
+ * Ultimate needs the large budget for a different reason: its clue window is
+ * 17-22 and random digging seldom gets that low, so most attempts never reach a
+ * board the gate can even look at. 64 attempts certified 19/24 seeds; 256
+ * certifies 24/24 for about 10ms more at the median.
  */
 const DEFAULT_ATTEMPTS: Readonly<Record<Difficulty, number>> = {
   novice: 12,
   skilled: 32,
   advanced: 384,
   expert: 512,
-  fiendish: 40,
-  ultimate: 64,
+  fiendish: 96,
+  ultimate: 256,
 };
 
 /**
@@ -182,11 +209,17 @@ export function generateRatedFreePlay(
       best = candidate;
       return;
     }
-    // Prefer the candidate whose rating is closest to (but not above) the ask,
-    // then the one with fewer clues.
+    // Prefer, in order: the candidate whose rating is closest to the ask; then
+    // one whose clue count is inside the contract's C1 tolerance; then fewer
+    // clues. The middle term matters because the last candidate of an attempt
+    // is offered up whatever its clue count — it is the safety net that
+    // guarantees something is always returned — and without the penalty a
+    // right-tier-but-too-many-clues board would beat a slightly-wrong-tier board
+    // that is actually inside the range.
     const score = (c: RatedPuzzle) => {
       const observed = c.rating.ok && c.rating.tier ? tierRank(c.rating.tier) : tierRank(c.rating.tierFloor);
-      return Math.abs(observed - tierRank(difficulty)) * 100 + c.clueCount;
+      const outsideRange = Math.max(0, c.clueCount - range.max, range.min - c.clueCount);
+      return Math.abs(observed - tierRank(difficulty)) * 10_000 + outsideRange * 100 + c.clueCount;
     };
     if (score(candidate) < score(best)) best = candidate;
   };
@@ -216,7 +249,7 @@ export function generateRatedFreePlay(
       // Above the tier's clue ceiling there is nothing to evaluate yet.
       if (clues > range.max) continue;
 
-      const rating = rate(puzzleArr, { checkUniqueness: false });
+      const rating = rate(puzzleArr, { checkUniqueness: false, maxTier: difficulty });
       const gate = signatureCertifiable
         ? meetsCertifiableGate(rating, difficulty)
         : meetsFloorGate(rating, difficulty);
@@ -265,7 +298,7 @@ export function generateRatedFreePlay(
       );
     }
 
-    const finalRating = rate(puzzleArr, { checkUniqueness: false });
+    const finalRating = rate(puzzleArr, { checkUniqueness: false, maxTier: difficulty });
     considerBest(
       toResult(
         puzzleArr,
@@ -286,8 +319,17 @@ export function generateRatedFreePlay(
     }
   }
 
+  // A gate hit rates identically capped or uncapped, so `tolerated` needs no
+  // rework. The fallback does: it is returned precisely because it did NOT meet
+  // the tier, and the caller deserves its real rating rather than "at least
+  // harder than what I bothered to try".
   if (tolerated !== null) return tolerated;
-  if (best !== null) return best;
+  // `best` is only ever assigned inside `considerBest`, which the compiler
+  // cannot see through, so it needs re-widening before use.
+  const fallback = best as RatedPuzzle | null;
+  if (fallback !== null) {
+    return { ...fallback, rating: rate(fallback.puzzle, { checkUniqueness: false }) };
+  }
 
   // Unreachable in practice: every attempt produces at least one candidate.
   throw new Error(`Failed to generate a rated puzzle for difficulty=${difficulty}`);

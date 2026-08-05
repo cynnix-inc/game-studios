@@ -5,10 +5,12 @@ import { countSolutionsUpTo2Fast, generateSolutionGrid } from '../../src/engine/
 import { countSolutionsUpTo2 } from '../../src/engine/uniqueness';
 import { generateRatedFreePlay } from '../../src/engine/generatorRated';
 import { generateUnique } from '../../src/engine/generator';
-import { rate } from '../../src/engine/techniqueSolver/rate';
+import { applySingleTechnique, rate } from '../../src/engine/techniqueSolver/rate';
 import { parseGrid, serializeGrid } from '../../src/engine/serialize';
 import {
+  IMPLEMENTED_TECHNIQUE_IDS,
   SIMPLE_COLORING_MAX_CHAIN_LENGTH,
+  TECHNIQUE_STEP_CAPS,
   TIER_ALLOWED_TECHNIQUES,
   TIER_CLUE_RANGE,
   TIER_SIGNATURE_TECHNIQUES,
@@ -237,19 +239,70 @@ describe('engine properties (fast-check)', () => {
             ).toBe(true);
           }
 
-          // B3: colour chains stay inside the contract's cap.
+          // B3/B4: every chain and every assumption stays inside its cap.
           for (const entry of g.rating.log) {
-            expect(entry.branch_depth).toBe(0);
+            const caps = TECHNIQUE_STEP_CAPS[entry.technique];
+            if (caps === undefined) {
+              expect({ t: entry.technique, links: entry.inference_links, depth: entry.branch_depth }).toEqual({
+                t: entry.technique,
+                links: 0,
+                depth: 0,
+              });
+              continue;
+            }
+            expect(entry.inference_links).toBeLessThanOrEqual(caps.maxChainLength);
+            expect(entry.branch_depth).toBeLessThanOrEqual(caps.maxBranchDepth);
             if (entry.technique === 'SIMPLE_COLORING') {
               expect(entry.inference_links).toBeGreaterThan(0);
               expect(entry.inference_links).toBeLessThanOrEqual(SIMPLE_COLORING_MAX_CHAIN_LENGTH);
-            } else {
-              expect(entry.inference_links).toBe(0);
             }
           }
         },
       ),
       { seed: 20260805, numRuns: 10 },
+    );
+  }, 900_000);
+
+  /**
+   * The same soundness property, but with each technique invoked ON ITS OWN,
+   * out of the priority ladder. That is the harsher case: nothing cheaper has
+   * tidied the board up first, so the wings, chains and uniqueness patterns are
+   * applied to shapes a real solve would never present them with. A technique
+   * that only behaves because the ladder protects it would fail here.
+   */
+  test('no technique removes a true candidate when applied out of ladder order', () => {
+    fc.assert(
+      fc.property(
+        SEED_STRING,
+        fc.constantFrom('expert' as const, 'fiendish' as const, 'ultimate' as const),
+        (seed, difficulty) => {
+          const g = generateRatedFreePlay(difficulty, { seedString: seed, maxAttempts: 3 });
+          const boards: number[][] = [Array.from(g.puzzle)];
+          rate(g.puzzle, { checkUniqueness: false, onStep: ({ values }) => boards.push(values.slice()) });
+
+          const failures: string[] = [];
+          for (const board of boards) {
+            for (const technique of IMPLEMENTED_TECHNIQUE_IDS) {
+              const step = applySingleTechnique(technique, board);
+              if (step === null) continue;
+              for (let i = 0; i < 81; i++) {
+                const truth = g.solution[i]!;
+                if (step.values[i] !== 0) {
+                  if (step.values[i] !== truth) {
+                    failures.push(`${technique} placed ${step.values[i]} in ${i} (truth ${truth})`);
+                  }
+                } else if ((step.candidatesAfter[i]! & (1 << (truth - 1))) === 0) {
+                  failures.push(
+                    `${technique} removed true candidate ${truth} from cell ${i} — "${step.notes ?? ''}"`,
+                  );
+                }
+              }
+            }
+          }
+          expect(failures).toEqual([]);
+        },
+      ),
+      { seed: 20260805, numRuns: 8 },
     );
   }, 900_000);
 

@@ -9,30 +9,41 @@ import {
   ROW_CELLS,
   ROW_OF,
   UNITS,
+  digitOfBit,
   digitsOfMask,
   popcount,
 } from '../bitboard';
 import { countSolutionsUpTo2Fast } from '../fastSolve';
 import type { Difficulty } from '../difficulty';
 import {
+  AIC_MAX_CHAIN_LENGTH,
+  FORCING_CHAIN_MAX_CHAIN_LENGTH,
   RATING_TECHNIQUE_IDS,
   SIMPLE_COLORING_MAX_CHAIN_LENGTH,
   STALL_TIER_FLOOR,
   TIER_OF_TECHNIQUE,
+  TIER_ORDER,
   type RatingTechniqueId,
   techniqueRank,
+  tierRank,
 } from './contract';
 
 /**
  * Technique-based rating solver (contract sections 7 and 8).
  *
  * Implemented techniques, in the contract's fixed priority order (section 7):
- *   1) singles        — FULL_HOUSE, NAKED_SINGLE, HIDDEN_SINGLE
- *   2) pairs / line   — NAKED_PAIR, HIDDEN_PAIR, POINTING_PAIR_TRIPLE, CLAIMING_BOX_LINE
- *   3) triples        — NAKED_TRIPLE, HIDDEN_TRIPLE
- *   4) quads          — NAKED_QUAD, HIDDEN_QUAD
- *   5) simple colour  — SIMPLE_COLORING
- *   6) fish           — X_WING, SWORDFISH
+ *    1) singles        — FULL_HOUSE, NAKED_SINGLE, HIDDEN_SINGLE
+ *    2) pairs / line   — NAKED_PAIR, HIDDEN_PAIR, POINTING_PAIR_TRIPLE, CLAIMING_BOX_LINE
+ *    3) triples        — NAKED_TRIPLE, HIDDEN_TRIPLE
+ *    4) quads          — NAKED_QUAD, HIDDEN_QUAD
+ *    5) simple colour  — SIMPLE_COLORING
+ *    6) fish           — X_WING, SWORDFISH
+ *    7) multi-colour   — not implemented
+ *    8) wings          — XY_WING, XYZ_WING, W_WING
+ *    9) AIC            — AIC
+ *   10) forcing chain  — FORCING_CHAIN
+ *   11) uniqueness     — UNIQUE_RECTANGLE (types 1, 2 and 4)
+ *   12) Nishio         — not implemented, deliberately (see `contract.ts`)
  *
  * Note the order really is quads-before-colouring: contract section 7 says so,
  * even though section 6 places colouring in Advanced and quads in Expert. The
@@ -41,14 +52,31 @@ import {
  * both a quad and a colour chain are available is rated by the quad, so it lands
  * in Expert rather than Advanced.
  *
- * Nothing above fish is implemented — no multi-colouring, wings, chains, AIC,
- * uniqueness or Nishio. When the solver runs out of moves the result says so
- * explicitly (`reason: 'beyond_implemented_techniques'`) rather than guessing a
- * tier: such a puzzle is provably harder than Expert, but this engine cannot
- * tell Fiendish from Ultimate.
+ * The same literal reading has a second consequence worth stating out loud, at
+ * the Fiendish/Ultimate boundary. Section 7 runs AIC (step 9, an Ultimate
+ * technique) BEFORE forcing chains (step 10, a Fiendish technique). So a
+ * position that both an alternating chain and a forcing chain could crack is
+ * rated by the AIC and lands in Ultimate. In practice that means Fiendish is
+ * carried almost entirely by its wings, and FORCING_CHAIN only certifies the
+ * positions where no AIC exists at all. That is a narrower Fiendish than the
+ * prose of section 6.5 suggests, but it is what the fixed order produces, and a
+ * fixed order is the only thing that stops ratings drifting.
+ *
+ * MULTI_COLORING, JELLYFISH, BUG_PLUS_ONE and NISHIO are NOT implemented. When
+ * the solver runs out of moves the result says so explicitly
+ * (`reason: 'beyond_implemented_techniques'`) rather than guessing a tier.
  *
  * There is no backtracking anywhere in this file: `backtracking_used` is
- * structurally false (contract check B5).
+ * structurally false (contract check B5). FORCING_CHAIN is the only technique
+ * that assumes anything, and it assumes exactly one binary split whose two arms
+ * are propagated by singles alone and then required to AGREE — it never uses a
+ * contradiction in one arm to conclude the other, which is what would make it a
+ * Nishio. Its `branch_depth` is therefore always 1.
+ *
+ * UNIQUE_RECTANGLE is the one technique that reasons from the puzzle having
+ * exactly one solution. That is the contract's own section-8 precondition
+ * (`assert unique_solution(puzzle)`), which `rate` checks by default; a caller
+ * passing `checkUniqueness: false` is promising it has already checked.
  *
  * Every technique below scans in a fixed, documented order, so rating the same
  * puzzle twice always produces the identical log (contract checks E1 and E2).
@@ -90,8 +118,10 @@ export type RateResult = {
   tier: Difficulty | null;
   /**
    * Lowest tier the puzzle can possibly belong to. Equals `tier` when `ok`.
-   * When the solver stalls it is one tier above the hardest implemented
-   * technique bucket, i.e. 'expert' — an honest floor, not an exact rating.
+   * When the solver stalls it is `STALL_TIER_FLOOR` — the tier above the
+   * hardest implemented technique. With uniqueness logic implemented that is
+   * the top tier, so a stall now means "needs something this engine does not
+   * have, and is at least Ultimate". An honest floor, not an exact rating.
    */
   tierFloor: Difficulty;
   highestTechnique: RatingTechniqueId | null;
@@ -114,6 +144,8 @@ type StepOutcome = {
   eliminations: number;
   /** Chain links used by this step; 0 for every non-chain technique. */
   inferenceLinks?: number;
+  /** Nested binary assumptions used; 0 for every technique that assumes nothing. */
+  branchDepth?: number;
   notes?: string;
 };
 
@@ -725,6 +757,812 @@ function tryFish(state: State, size: 2 | 3, technique: RatingTechniqueId): StepO
 }
 
 // ---------------------------------------------------------------------------
+// 8) Wings — XY_WING, XYZ_WING, W_WING
+// ---------------------------------------------------------------------------
+
+/** Removes `mask` from every cell in `cells`, returning count and touched cells. */
+function eliminateFrom(
+  state: State,
+  cells: Iterable<number>,
+  mask: number,
+): { eliminations: number; removed: number[] } {
+  let eliminations = 0;
+  const removed: number[] = [];
+  for (const c of cells) {
+    const n = eliminate(state, c, mask);
+    if (n > 0) {
+      eliminations += n;
+      removed.push(c);
+    }
+  }
+  removed.sort((a, b) => a - b);
+  return { eliminations, removed };
+}
+
+/** Empty cells (excluding `exclude`) that see every cell in `anchors` and still hold `mask`. */
+function cellsSeeingAll(
+  state: State,
+  anchors: readonly number[],
+  mask: number,
+  exclude: readonly number[],
+): number[] {
+  const out: number[] = [];
+  for (let c = 0; c < 81; c++) {
+    if (state.values[c]! !== 0) continue;
+    if ((state.cands[c]! & mask) === 0) continue;
+    if (exclude.includes(c)) continue;
+    let ok = true;
+    for (const a of anchors) {
+      if (!sees(c, a)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) out.push(c);
+  }
+  return out;
+}
+
+/**
+ * XY_WING — pivot {x,y}, pincers {x,z} and {y,z}, both seeing the pivot.
+ *
+ * The pivot holds x or y. If it holds x the first pincer cannot, so that pincer
+ * is z; if it holds y the second pincer is z. Either way one of the two pincers
+ * is z, so z goes from every cell that sees both of them. Two inference links
+ * (pivot to each pincer), no assumption.
+ *
+ * Fixed scan order: pivot ascending, then the two pincers ascending — the
+ * contract's lowest-row-then-column tie-break (section 7).
+ */
+function tryXYWing(state: State): StepOutcome | null {
+  for (let pivot = 0; pivot < 81; pivot++) {
+    if (state.values[pivot]! !== 0) continue;
+    const pm = state.cands[pivot]!;
+    if (popcount(pm) !== 2) continue;
+
+    const peers = PEERS[pivot]!;
+    for (let i = 0; i < peers.length; i++) {
+      const a = peers[i]!;
+      if (state.values[a]! !== 0) continue;
+      const am = state.cands[a]!;
+      if (popcount(am) !== 2) continue;
+      const ax = am & pm;
+      if (popcount(ax) !== 1) continue;
+      const zMask = am & ~pm;
+
+      for (let j = i + 1; j < peers.length; j++) {
+        const b = peers[j]!;
+        if (state.values[b]! !== 0) continue;
+        const bm = state.cands[b]!;
+        if (popcount(bm) !== 2) continue;
+        // The pincers must lean on DIFFERENT pivot digits and share the same z.
+        const by = bm & pm;
+        if (popcount(by) !== 1 || by === ax) continue;
+        if ((bm & ~pm) !== zMask) continue;
+
+        const targets = cellsSeeingAll(state, [a, b], zMask, [pivot, a, b]);
+        const { eliminations, removed } = eliminateFrom(state, targets, zMask);
+        if (eliminations === 0) continue;
+        return {
+          technique: 'XY_WING',
+          placements: 0,
+          eliminations,
+          inferenceLinks: 2,
+          notes: `cells:${pivot},${a},${b} d:${digitOfBit(zMask)} elims:${removed.join(',')} rule:xywing links:2`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * XYZ_WING — pivot {x,y,z}, pincers {x,z} and {y,z}, both seeing the pivot.
+ *
+ * Same argument as XY_WING with the pivot itself able to hold z: z is in the
+ * pivot or in one of the pincers, so it goes from every cell that sees all
+ * three. The extra "sees the pivot too" requirement is what makes this weaker
+ * (and separate) rather than a special case.
+ */
+function tryXYZWing(state: State): StepOutcome | null {
+  for (let pivot = 0; pivot < 81; pivot++) {
+    if (state.values[pivot]! !== 0) continue;
+    const pm = state.cands[pivot]!;
+    if (popcount(pm) !== 3) continue;
+
+    const peers = PEERS[pivot]!;
+    for (let i = 0; i < peers.length; i++) {
+      const a = peers[i]!;
+      if (state.values[a]! !== 0) continue;
+      const am = state.cands[a]!;
+      if (popcount(am) !== 2 || (am & pm) !== am) continue;
+
+      for (let j = i + 1; j < peers.length; j++) {
+        const b = peers[j]!;
+        if (state.values[b]! !== 0) continue;
+        const bm = state.cands[b]!;
+        if (popcount(bm) !== 2 || (bm & pm) !== bm) continue;
+        // Between them the pincers must cover all three pivot digits, which
+        // forces them to overlap in exactly one — that shared digit is z.
+        if ((am | bm) !== pm) continue;
+        const zMask = am & bm;
+
+        const targets = cellsSeeingAll(state, [pivot, a, b], zMask, [pivot, a, b]);
+        const { eliminations, removed } = eliminateFrom(state, targets, zMask);
+        if (eliminations === 0) continue;
+        return {
+          technique: 'XYZ_WING',
+          placements: 0,
+          eliminations,
+          inferenceLinks: 2,
+          notes: `cells:${pivot},${a},${b} d:${digitOfBit(zMask)} elims:${removed.join(',')} rule:xyzwing links:2`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/** The two cells holding `digit` in `unit`, or null unless there are exactly two. */
+function conjugatePairIn(state: State, cells: readonly number[], digit: number): [number, number] | null {
+  const bit = 1 << (digit - 1);
+  let p = -1;
+  let q = -1;
+  let n = 0;
+  for (const c of cells) {
+    if (state.values[c]! !== 0) continue;
+    if ((state.cands[c]! & bit) === 0) continue;
+    if (n === 0) p = c;
+    else if (n === 1) q = c;
+    n++;
+    if (n > 2) return null;
+  }
+  return n === 2 ? [p, q] : null;
+}
+
+/**
+ * W_WING — two cells with the same two candidates {x,y}, not seeing each other,
+ * joined by a conjugate pair on x.
+ *
+ * The conjugate pair means one of its two cells is x. Whichever it is, it sees
+ * one of the two {x,y} cells and knocks x out of it, leaving that cell at y. So
+ * one of the pair cells is y, and y goes from every cell that sees both. Three
+ * inference links: pair cell to conjugate cell, along the conjugate pair, and
+ * back to the other pair cell.
+ *
+ * Fixed scan order: first cell ascending, second cell ascending, then the
+ * eliminated digit ascending, then units in the standard row/col/box order.
+ */
+function tryWWing(state: State): StepOutcome | null {
+  for (let a = 0; a < 81; a++) {
+    if (state.values[a]! !== 0) continue;
+    const m = state.cands[a]!;
+    if (popcount(m) !== 2) continue;
+    const digits = digitsOfMask(m);
+
+    for (let b = a + 1; b < 81; b++) {
+      if (state.values[b]! !== 0) continue;
+      if (state.cands[b]! !== m) continue;
+      if (sees(a, b)) continue;
+
+      for (const elim of digits) {
+        const link = digits[0] === elim ? digits[1]! : digits[0]!;
+        const elimMask = 1 << (elim - 1);
+
+        for (const unit of UNITS) {
+          const pair = conjugatePairIn(state, unit.cells, link);
+          if (pair === null) continue;
+          const [p, q] = pair;
+          if (p === a || p === b || q === a || q === b) continue;
+          // One end of the conjugate pair must cover each of the two cells.
+          const covers = (sees(p, a) && sees(q, b)) || (sees(p, b) && sees(q, a));
+          if (!covers) continue;
+
+          const targets = cellsSeeingAll(state, [a, b], elimMask, [a, b]);
+          const { eliminations, removed } = eliminateFrom(state, targets, elimMask);
+          if (eliminations === 0) continue;
+          return {
+            technique: 'W_WING',
+            placements: 0,
+            eliminations,
+            inferenceLinks: 3,
+            notes: `cells:${a},${b},${p},${q} d:${elim} elims:${removed.join(',')} rule:wwing links:3`,
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 9) AIC — alternating inference chain
+// ---------------------------------------------------------------------------
+
+/**
+ * A chain node is one candidate: `cell * 9 + (digit - 1)`, so ascending node
+ * order is ascending cell then ascending digit — the contract's tie-break.
+ */
+const nodeOf = (cell: number, digit: number): number => cell * 9 + (digit - 1);
+const cellOfNode = (node: number): number => (node / 9) | 0;
+const digitOfNode = (node: number): number => (node % 9) + 1;
+
+const AIC_STATE_COUNT = 81 * 9 * 2;
+
+/**
+ * Strong links: pairs where AT LEAST ONE of the two candidates is true.
+ *
+ *  - a cell with exactly two candidates (one of the two digits is the answer);
+ *  - a unit where a digit has exactly two homes (one of the two cells takes it).
+ *
+ * Adjacency lists are sorted so the search below is reproducible.
+ */
+function buildStrongLinks(state: State): Map<number, number[]> {
+  const adj = new Map<number, number[]>();
+  const add = (x: number, y: number): void => {
+    let list = adj.get(x);
+    if (list === undefined) adj.set(x, (list = []));
+    if (!list.includes(y)) list.push(y);
+  };
+
+  for (let c = 0; c < 81; c++) {
+    if (state.values[c]! !== 0) continue;
+    const m = state.cands[c]!;
+    if (popcount(m) !== 2) continue;
+    const [d1, d2] = digitsOfMask(m) as [number, number];
+    add(nodeOf(c, d1), nodeOf(c, d2));
+    add(nodeOf(c, d2), nodeOf(c, d1));
+  }
+
+  for (const unit of UNITS) {
+    for (let d = 1; d <= 9; d++) {
+      const pair = conjugatePairIn(state, unit.cells, d);
+      if (pair === null) continue;
+      add(nodeOf(pair[0], d), nodeOf(pair[1], d));
+      add(nodeOf(pair[1], d), nodeOf(pair[0], d));
+    }
+  }
+
+  for (const list of adj.values()) list.sort((x, y) => x - y);
+  return adj;
+}
+
+/**
+ * Weak links: pairs where AT MOST ONE of the two candidates is true — two digits
+ * in one cell, or one digit in two cells that see each other.
+ *
+ * Only nodes that take part in a strong link are kept: a chain can neither start
+ * nor continue through a candidate with no strong link, so the rest are dead
+ * weight. This narrows the search, never widens it.
+ */
+function buildWeakLinks(state: State, nodes: readonly number[]): Map<number, number[]> {
+  const inChainGraph = new Set(nodes);
+  const adj = new Map<number, number[]>();
+
+  for (const n of nodes) {
+    const c = cellOfNode(n);
+    const d = digitOfNode(n);
+    const out: number[] = [];
+
+    for (const other of digitsOfMask(state.cands[c]!)) {
+      if (other === d) continue;
+      const m = nodeOf(c, other);
+      if (inChainGraph.has(m)) out.push(m);
+    }
+
+    const bit = 1 << (d - 1);
+    for (const p of PEERS[c]!) {
+      if (state.values[p]! !== 0) continue;
+      if ((state.cands[p]! & bit) === 0) continue;
+      const m = nodeOf(p, d);
+      if (inChainGraph.has(m)) out.push(m);
+    }
+
+    out.sort((x, y) => x - y);
+    adj.set(n, out);
+  }
+  return adj;
+}
+
+/**
+ * What an AIC proves: "start is false" implies "end is true", so at least one of
+ * the two is true. Every candidate weakly linked to BOTH of them is therefore
+ * false. Only three shapes can be weakly linked to both, so this is a lookup
+ * rather than a scan of the board:
+ *
+ *  - same digit at both ends: any cell seeing both ends loses that digit;
+ *  - same cell at both ends: that cell loses every other digit;
+ *  - otherwise: the end cells must see each other, and each loses the other
+ *    end's digit.
+ */
+function aicTargets(state: State, start: number, end: number): Array<{ cell: number; mask: number }> {
+  const cs = cellOfNode(start);
+  const ds = digitOfNode(start);
+  const ce = cellOfNode(end);
+  const de = digitOfNode(end);
+  const out: Array<{ cell: number; mask: number }> = [];
+
+  if (ds === de) {
+    if (cs === ce) return out;
+    const bit = 1 << (ds - 1);
+    for (let c = 0; c < 81; c++) {
+      if (c === cs || c === ce) continue;
+      if (state.values[c]! !== 0) continue;
+      if ((state.cands[c]! & bit) === 0) continue;
+      if (!sees(c, cs) || !sees(c, ce)) continue;
+      out.push({ cell: c, mask: bit });
+    }
+    return out;
+  }
+
+  if (cs === ce) {
+    const mask = state.cands[cs]! & ~((1 << (ds - 1)) | (1 << (de - 1)));
+    if (mask !== 0) out.push({ cell: cs, mask });
+    return out;
+  }
+
+  if (!sees(cs, ce)) return out;
+  const bitS = 1 << (ds - 1);
+  const bitE = 1 << (de - 1);
+  if ((state.cands[cs]! & bitE) !== 0) out.push({ cell: cs, mask: bitE });
+  if ((state.cands[ce]! & bitS) !== 0) out.push({ cell: ce, mask: bitS });
+  out.sort((x, y) => x.cell - y.cell);
+  return out;
+}
+
+/** The cells a chain passes through, start first, consecutive repeats collapsed. */
+function chainCells(parent: Int32Array, endState: number): number[] {
+  const walk: number[] = [];
+  let cur = endState;
+  while (cur >= 0) {
+    walk.push(cellOfNode(cur >> 1));
+    cur = parent[cur]!;
+  }
+  walk.reverse();
+  const out: number[] = [];
+  for (const c of walk) if (out[out.length - 1] !== c) out.push(c);
+  return out;
+}
+
+/**
+ * AIC — a chain of candidates whose links alternate strong, weak, strong, ...,
+ * strong, so that "the first is false" forces "the last is true".
+ *
+ * The search is a breadth-first walk over (candidate, next-link-type) states
+ * from every strongly-linked candidate in ascending order. Breadth-first means
+ * the first chain found between any pair of ends is the shortest one, which is
+ * both the fairest to explain and a stable tie-break. Contract 6.6 caps a step
+ * at 28 inference links, so the walk never goes deeper than 28 — a longer chain
+ * is not built at all, and cannot be logged over budget (check B3).
+ *
+ * No assumption is made anywhere: `branch_depth` stays 0.
+ */
+function tryAic(state: State): StepOutcome | null {
+  const strong = buildStrongLinks(state);
+  if (strong.size === 0) return null;
+  const nodes = Array.from(strong.keys()).sort((a, b) => a - b);
+  const weak = buildWeakLinks(state, nodes);
+
+  const dist = new Int32Array(AIC_STATE_COUNT);
+  const parent = new Int32Array(AIC_STATE_COUNT);
+  const seen = new Int32Array(AIC_STATE_COUNT);
+  const queue = new Int32Array(AIC_STATE_COUNT);
+  let generation = 0;
+
+  for (const start of nodes) {
+    generation++;
+    let head = 0;
+    let tail = 0;
+    // Phase 1 = "this candidate is assumed false, the next link must be strong".
+    // Phase 0 = "this candidate is proven true, the next link must be weak".
+    const from = start * 2 + 1;
+    seen[from] = generation;
+    dist[from] = 0;
+    parent[from] = -1;
+    queue[tail++] = from;
+
+    while (head < tail) {
+      const cur = queue[head++]!;
+      const links = dist[cur]!;
+      if (links >= AIC_MAX_CHAIN_LENGTH) continue;
+      const node = cur >> 1;
+      const phase = cur & 1;
+      const neighbours = phase === 1 ? strong.get(node) : weak.get(node);
+      if (neighbours === undefined) continue;
+
+      for (const next of neighbours) {
+        if (next === node) continue;
+        const to = next * 2 + (phase === 1 ? 0 : 1);
+        if (seen[to] === generation) continue;
+        seen[to] = generation;
+        dist[to] = links + 1;
+        parent[to] = cur;
+        queue[tail++] = to;
+
+        if (phase !== 1 || next === start) continue;
+
+        const targets = aicTargets(state, start, next);
+        if (targets.length === 0) continue;
+        let eliminations = 0;
+        const removed: number[] = [];
+        let digitMask = 0;
+        for (const t of targets) {
+          const n = eliminate(state, t.cell, t.mask);
+          if (n > 0) {
+            eliminations += n;
+            removed.push(t.cell);
+            digitMask |= t.mask;
+          }
+        }
+        if (eliminations === 0) continue;
+        removed.sort((x, y) => x - y);
+        const chain = chainCells(parent, to);
+        return {
+          technique: 'AIC',
+          placements: 0,
+          eliminations,
+          inferenceLinks: dist[to]!,
+          notes: `cells:${chain.join(',')} d:${digitsOfMask(digitMask).join('')} elims:${removed.join(',')} rule:aic links:${dist[to]!}`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 10) FORCING_CHAIN — one binary split, both arms propagated, conclusions kept
+//     only where the two arms AGREE
+// ---------------------------------------------------------------------------
+
+/** Row, column and box cell lists for each cell, precomputed. */
+const CELL_UNITS: readonly (readonly (readonly number[])[])[] = Array.from({ length: 81 }, (_, c) => [
+  ROW_CELLS[ROW_OF[c]!]!,
+  COL_CELLS[COL_OF[c]!]!,
+  BOX_CELLS[BOX_OF[c]!]!,
+]);
+
+type BranchResult = {
+  /** False when the assumption produced a contradiction; the arm is then unusable. */
+  consistent: boolean;
+  /** Forced placements made — one inference link each. */
+  links: number;
+  values: Int32Array;
+  cands: Int32Array;
+};
+
+/**
+ * Propagates one assumption using singles only (naked and hidden), stopping at
+ * `maxLinks` forced placements.
+ *
+ * Stopping early is sound: everything derived so far is still implied by the
+ * assumption, the arm is just weaker. Nothing here searches — the work queue
+ * only ever holds placements that are already forced.
+ */
+function propagateAssumption(state: State, cell: number, digit: number, maxLinks: number): BranchResult {
+  const values = Int32Array.from(state.values);
+  const cands = Int32Array.from(state.cands);
+  const queue: number[] = [nodeOf(cell, digit)];
+  let head = 0;
+  let links = 0;
+
+  const broken = (): BranchResult => ({ consistent: false, links, values, cands });
+
+  while (head < queue.length && links < maxLinks) {
+    const item = queue[head++]!;
+    const c = cellOfNode(item);
+    const d = digitOfNode(item);
+    const bit = 1 << (d - 1);
+
+    if (values[c]! !== 0) {
+      if (values[c]! !== d) return broken();
+      continue;
+    }
+    if ((cands[c]! & bit) === 0) return broken();
+
+    values[c] = d;
+    cands[c] = 0;
+    links++;
+
+    for (const p of PEERS[c]!) {
+      if (values[p]! !== 0) {
+        if (values[p]! === d) return broken();
+        continue;
+      }
+      if ((cands[p]! & bit) === 0) continue;
+      cands[p]! &= ~bit;
+      if (cands[p]! === 0) return broken();
+      if (popcount(cands[p]!) === 1) queue.push(nodeOf(p, digitOfBit(cands[p]!)));
+
+      // Removing d from p can leave d only one home in one of p's units.
+      for (const unit of CELL_UNITS[p]!) {
+        let only = -1;
+        let count = 0;
+        let placed = false;
+        for (const u of unit) {
+          if (values[u]! === d) {
+            placed = true;
+            break;
+          }
+          if (values[u]! !== 0) continue;
+          if ((cands[u]! & bit) === 0) continue;
+          only = u;
+          count++;
+          if (count > 1) break;
+        }
+        if (placed) continue;
+        if (count === 0) return broken();
+        if (count === 1) queue.push(nodeOf(only, d));
+      }
+    }
+  }
+
+  return { consistent: true, links, values, cands };
+}
+
+/** Digits of `cell` that the arm has ruled out, relative to the real board. */
+function ruledOutMask(state: State, branch: BranchResult, cell: number): number {
+  const live = state.cands[cell]!;
+  if (branch.values[cell]! !== 0) return live & ~(1 << (branch.values[cell]! - 1));
+  return live & ~branch.cands[cell]!;
+}
+
+type ForcingSource = {
+  cells: number[];
+  arms: Array<{ cell: number; digit: number }>;
+};
+
+/** The binary splits the forcing search is allowed to make, in scan order. */
+function forcingSources(state: State): ForcingSource[] {
+  const out: ForcingSource[] = [];
+
+  for (let c = 0; c < 81; c++) {
+    if (state.values[c]! !== 0) continue;
+    const m = state.cands[c]!;
+    if (popcount(m) !== 2) continue;
+    const [d1, d2] = digitsOfMask(m) as [number, number];
+    out.push({ cells: [c], arms: [{ cell: c, digit: d1 }, { cell: c, digit: d2 }] });
+  }
+
+  const seenPairs = new Set<number>();
+  for (const unit of UNITS) {
+    for (let d = 1; d <= 9; d++) {
+      const pair = conjugatePairIn(state, unit.cells, d);
+      if (pair === null) continue;
+      const key = (pair[0] * 81 + pair[1]) * 10 + d;
+      if (seenPairs.has(key)) continue;
+      seenPairs.add(key);
+      out.push({
+        cells: [pair[0], pair[1]],
+        arms: [{ cell: pair[0], digit: d }, { cell: pair[1], digit: d }],
+      });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * FORCING_CHAIN — assume each side of ONE binary split in turn, propagate both
+ * with singles, and keep only what both sides agree on.
+ *
+ * The split is either a cell with two candidates or a digit with two homes in a
+ * unit; either way exactly one of the two arms is true, so anything both arms
+ * produce is true regardless of which. That is a single binary branch, hence
+ * `branch_depth: 1` — well inside the Fiendish cap of 2 (contract 6.5).
+ *
+ * Deliberately NOT used: an arm that runs into a contradiction. Concluding the
+ * other arm from a contradiction is exactly Nishio, which contract 6.5 forbids
+ * at Fiendish, so a source with a contradictory arm is abandoned instead.
+ *
+ * Contract 6.5 caps a forcing step at 16 inference links and 40 explored nodes.
+ * One link is counted per forced placement — the peer eliminations that follow
+ * mechanically from a placement are not counted separately, the same accounting
+ * SIMPLE_COLORING uses. The budget is split evenly across the two arms, so a
+ * step can report at most 16 links and at most 18 nodes.
+ */
+const FORCING_CHAIN_MAX_LINKS_PER_ARM = FORCING_CHAIN_MAX_CHAIN_LENGTH / 2;
+
+function tryForcingChain(state: State): StepOutcome | null {
+  for (const source of forcingSources(state)) {
+    const first = propagateAssumption(
+      state,
+      source.arms[0]!.cell,
+      source.arms[0]!.digit,
+      FORCING_CHAIN_MAX_LINKS_PER_ARM,
+    );
+    if (!first.consistent) continue;
+    const second = propagateAssumption(
+      state,
+      source.arms[1]!.cell,
+      source.arms[1]!.digit,
+      FORCING_CHAIN_MAX_LINKS_PER_ARM,
+    );
+    if (!second.consistent) continue;
+
+    const links = first.links + second.links;
+    if (links === 0 || links > FORCING_CHAIN_MAX_CHAIN_LENGTH) continue;
+    const nodes = source.arms.length + links;
+    const roots = source.cells.join(',');
+
+    // Both arms put the same digit in the same cell: that placement is proven.
+    for (let c = 0; c < 81; c++) {
+      if (state.values[c]! !== 0) continue;
+      const v = first.values[c]!;
+      if (v === 0 || v !== second.values[c]!) continue;
+      place(state, c, v);
+      return {
+        technique: 'FORCING_CHAIN',
+        placements: 1,
+        eliminations: 0,
+        inferenceLinks: links,
+        branchDepth: 1,
+        notes: `cells:${c},${roots} d:${v} rule:forcing links:${links} depth:1 nodes:${nodes}`,
+      };
+    }
+
+    // Both arms rule the same candidate out: that elimination is proven.
+    let eliminations = 0;
+    const removed: number[] = [];
+    let digitMask = 0;
+    for (let c = 0; c < 81; c++) {
+      if (state.values[c]! !== 0) continue;
+      const mask = ruledOutMask(state, first, c) & ruledOutMask(state, second, c);
+      if (mask === 0) continue;
+      const n = eliminate(state, c, mask);
+      if (n > 0) {
+        eliminations += n;
+        removed.push(c);
+        digitMask |= mask;
+      }
+    }
+    if (eliminations === 0) continue;
+    return {
+      technique: 'FORCING_CHAIN',
+      placements: 0,
+      eliminations,
+      inferenceLinks: links,
+      branchDepth: 1,
+      notes: `cells:${roots} d:${digitsOfMask(digitMask).join('')} elims:${removed.join(',')} rule:forcing links:${links} depth:1 nodes:${nodes}`,
+    };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 11) Uniqueness — UNIQUE_RECTANGLE
+// ---------------------------------------------------------------------------
+
+/** Band index for a row, stack index for a column — the same 3-3-3 grouping. */
+const BAND_OF: readonly number[] = [0, 0, 0, 1, 1, 1, 2, 2, 2];
+
+/**
+ * UNIQUE_RECTANGLE — types 1, 2 and 4.
+ *
+ * Four cells at the corners of a rectangle, spanning exactly two rows, two
+ * columns and two boxes, all four able to hold the same two digits {a,b}, is a
+ * "deadly pattern": the two ways of placing a and b around it are both legal, so
+ * a puzzle containing it would have two solutions. Since the puzzle has exactly
+ * one (contract section 8 asserts it before rating), the pattern cannot complete
+ * — and that is what each type spends:
+ *
+ *   type 1 — three corners are exactly {a,b}: the fourth cannot be a or b.
+ *   type 2 — two corners are exactly {a,b} and the other two are {a,b,c}:
+ *            c must land in one of those two, so c goes from every cell seeing
+ *            both of them.
+ *   type 4 — two corners are exactly {a,b} and, in a unit holding the other two,
+ *            b has only those two homes: then a goes from both of them.
+ *
+ * Types 3, 5 and 6 and the BUG family are not implemented.
+ *
+ * Fixed scan order: row pair ascending, then column pair ascending, then the
+ * digit pair ascending, then type 1, 2, 4.
+ */
+function tryUniqueRectangle(state: State): StepOutcome | null {
+  for (let r1 = 0; r1 < 8; r1++) {
+    for (let r2 = r1 + 1; r2 < 9; r2++) {
+      const sameBand = BAND_OF[r1]! === BAND_OF[r2]!;
+      for (let c1 = 0; c1 < 8; c1++) {
+        for (let c2 = c1 + 1; c2 < 9; c2++) {
+          // Exactly two boxes: same band or same stack, never both and never neither.
+          if (sameBand === (BAND_OF[c1]! === BAND_OF[c2]!)) continue;
+
+          const corners = [r1 * 9 + c1, r1 * 9 + c2, r2 * 9 + c1, r2 * 9 + c2];
+          let common = ALL_DIGITS_MASK;
+          let empty = true;
+          for (const c of corners) {
+            if (state.values[c]! !== 0) {
+              empty = false;
+              break;
+            }
+            common &= state.cands[c]!;
+          }
+          if (!empty || popcount(common) < 2) continue;
+
+          const found = uniqueRectangleOn(state, corners, common);
+          if (found) return found;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function uniqueRectangleOn(
+  state: State,
+  corners: readonly number[],
+  common: number,
+): StepOutcome | null {
+  // Candidate deadly pairs: a two-candidate corner whose pair every corner holds.
+  const pairMasks = new Set<number>();
+  for (const c of corners) {
+    const m = state.cands[c]!;
+    if (popcount(m) === 2 && (m & common) === m) pairMasks.add(m);
+  }
+
+  for (const pair of Array.from(pairMasks).sort((a, b) => a - b)) {
+    const floor = corners.filter((c) => state.cands[c]! === pair);
+    const roof = corners.filter((c) => state.cands[c]! !== pair);
+    // Four bare corners would mean two solutions; the caller has already
+    // asserted there is one, so such a board is broken rather than solvable.
+    if (floor.length === 4) continue;
+
+    if (floor.length === 3) {
+      const odd = roof[0]!;
+      const { eliminations, removed } = eliminateFrom(state, [odd], pair);
+      if (eliminations === 0) continue;
+      return {
+        technique: 'UNIQUE_RECTANGLE',
+        placements: 0,
+        eliminations,
+        notes: `cells:${corners.join(',')} d:${digitsOfMask(pair).join('')} elims:${removed.join(',')} rule:ur1`,
+      };
+    }
+
+    if (floor.length !== 2) continue;
+    const [x, y] = roof as [number, number];
+
+    // Type 2: both roof corners are the pair plus the SAME single extra digit.
+    const xm = state.cands[x]!;
+    const ym = state.cands[y]!;
+    if (xm === ym && popcount(xm) === 3) {
+      const extra = xm & ~pair;
+      const targets = cellsSeeingAll(state, [x, y], extra, corners);
+      const { eliminations, removed } = eliminateFrom(state, targets, extra);
+      if (eliminations > 0) {
+        return {
+          technique: 'UNIQUE_RECTANGLE',
+          placements: 0,
+          eliminations,
+          notes: `cells:${corners.join(',')} d:${digitOfBit(extra)} elims:${removed.join(',')} rule:ur2`,
+        };
+      }
+    }
+
+    // Type 4: in a unit holding both roof corners, one pair digit has only those
+    // two homes — then the OTHER pair digit cannot sit in either of them.
+    for (const unit of UNITS) {
+      if (!unit.cells.includes(x) || !unit.cells.includes(y)) continue;
+      for (const strong of digitsOfMask(pair)) {
+        const homes = conjugatePairIn(state, unit.cells, strong);
+        if (homes === null) continue;
+        if (!((homes[0] === x && homes[1] === y) || (homes[0] === y && homes[1] === x))) continue;
+        const elimMask = pair & ~(1 << (strong - 1));
+        const { eliminations, removed } = eliminateFrom(state, [x, y], elimMask);
+        if (eliminations === 0) continue;
+        return {
+          technique: 'UNIQUE_RECTANGLE',
+          placements: 0,
+          eliminations,
+          notes: `cells:${corners.join(',')} d:${digitOfBit(elimMask)} elims:${removed.join(',')} rule:ur4`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Fixed priority pipeline (contract section 7)
 // ---------------------------------------------------------------------------
 
@@ -758,7 +1596,43 @@ const PIPELINE: readonly PipelineEntry[] = [
   // 6) Fish
   { technique: 'X_WING', run: (s) => tryFish(s, 2, 'X_WING') },
   { technique: 'SWORDFISH', run: (s) => tryFish(s, 3, 'SWORDFISH') },
+  // 7) Multi-colouring — not implemented.
+  // 8) Wings
+  { technique: 'XY_WING', run: tryXYWing },
+  { technique: 'XYZ_WING', run: tryXYZWing },
+  { technique: 'W_WING', run: tryWWing },
+  // 9) AIC
+  { technique: 'AIC', run: tryAic },
+  // 10) Forcing chain
+  { technique: 'FORCING_CHAIN', run: tryForcingChain },
+  // 11) Uniqueness
+  { technique: 'UNIQUE_RECTANGLE', run: tryUniqueRectangle },
+  // 12) Nishio — not implemented, deliberately (see `contract.ts`).
 ];
+
+/**
+ * The pipeline truncated to each tier: only techniques that tier is allowed to
+ * use (contract 6.1-6.6). Used by `RateOptions.maxTier`.
+ *
+ * Truncating cannot change the rating of a puzzle that the tier CAN solve: the
+ * pipeline is tried in order, so anything past the cut is only ever reached
+ * after everything before it has failed. What it changes is the cost of finding
+ * out that a puzzle is too hard — which is most of what puzzle generation does.
+ */
+const PIPELINE_UP_TO_TIER: Readonly<Record<Difficulty, readonly PipelineEntry[]>> = (() => {
+  const out = {} as Record<Difficulty, readonly PipelineEntry[]>;
+  for (const tier of TIER_ORDER) {
+    out[tier] = PIPELINE.filter((e) => tierRank(TIER_OF_TECHNIQUE[e.technique]) <= tierRank(tier));
+  }
+  return out;
+})();
+
+/** Honest floor for a solver that stalled having only tried techniques up to `tier`. */
+function stallFloorForTier(tier: Difficulty | undefined): Difficulty {
+  if (tier === undefined) return STALL_TIER_FLOOR;
+  const above = TIER_ORDER[tierRank(tier) + 1];
+  return above ?? TIER_ORDER[TIER_ORDER.length - 1]!;
+}
 
 const SINGLES_RANK_MAX = techniqueRank('HIDDEN_SINGLE');
 
@@ -768,6 +1642,7 @@ export type SingleTechniqueStep = {
   placements: number;
   eliminations: number;
   inference_links: number;
+  branch_depth: number;
   notes?: string;
   /** Candidate masks before the step (bit 0 = digit 1). */
   candidatesBefore: readonly number[];
@@ -809,6 +1684,7 @@ export function applySingleTechnique(
     placements: outcome.placements,
     eliminations: outcome.eliminations,
     inference_links: outcome.inferenceLinks ?? 0,
+    branch_depth: outcome.branchDepth ?? 0,
     ...(outcome.notes !== undefined ? { notes: outcome.notes } : {}),
     candidatesBefore,
     candidatesAfter: Array.from(state.cands),
@@ -855,6 +1731,20 @@ export type RateOptions = {
    */
   checkUniqueness?: boolean;
   /**
+   * Only attempt techniques this tier is allowed to use. A puzzle needing
+   * anything harder then stops with `reason: 'beyond_implemented_techniques'`
+   * and `tierFloor` set to the tier above `maxTier`, instead of being solved by
+   * a technique the caller does not care about.
+   *
+   * This is a cost control, not a rating change: for any puzzle the tier can
+   * actually solve, the log, tier and metrics are identical with and without it
+   * (the pipeline is ordered, so a truncated tail is only ever reached after the
+   * head has already failed). Generation uses it because most of its work is
+   * discovering that a candidate is too hard, and it need not learn HOW too
+   * hard.
+   */
+  maxTier?: Difficulty;
+  /**
    * Called after every applied step with a copy of the board. Purely an
    * observer: it cannot change the solve, and rating is byte-identical whether
    * or not it is supplied. Exists so tests can audit each individual step
@@ -895,6 +1785,9 @@ export function rate(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateRes
     return fail('not_unique', gridIn as Grid, [], emptyMetrics(), 'novice', null);
   }
 
+  const pipeline = opts?.maxTier === undefined ? PIPELINE : PIPELINE_UP_TO_TIER[opts.maxTier];
+  const stallFloor = stallFloorForTier(opts?.maxTier);
+
   const log: RatedSolverLogEntry[] = [];
   let placements = 0;
   let eliminations = 0;
@@ -922,7 +1815,7 @@ export function rate(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateRes
     }
 
     let outcome: StepOutcome | null = null;
-    for (const entry of PIPELINE) {
+    for (const entry of pipeline) {
       outcome = entry.run(state);
       if (outcome) break;
     }
@@ -933,7 +1826,7 @@ export function rate(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateRes
         gridOf(state),
         log,
         finishMetrics(log, placements, eliminations, densitySum, densitySamples, stallRuns),
-        STALL_TIER_FLOOR,
+        stallFloor,
         highestOf(log),
       );
     }
@@ -947,8 +1840,9 @@ export function rate(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateRes
       placements: outcome.placements,
       eliminations: outcome.eliminations,
       inference_links: outcome.inferenceLinks ?? 0,
-      // No technique in this solver assumes anything, so nothing ever branches.
-      branch_depth: 0,
+      // Only FORCING_CHAIN assumes anything, and it makes exactly one binary
+      // split, so this is 1 there and 0 everywhere else.
+      branch_depth: outcome.branchDepth ?? 0,
       ...(outcome.notes !== undefined ? { notes: outcome.notes } : {}),
     };
     log.push(entry);
@@ -962,7 +1856,7 @@ export function rate(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateRes
   const metrics = finishMetrics(log, placements, eliminations, densitySum, densitySamples, stallRuns);
 
   if (!isSolved(state)) {
-    return fail('beyond_implemented_techniques', gridOf(state), log, metrics, STALL_TIER_FLOOR, highestOf(log));
+    return fail('beyond_implemented_techniques', gridOf(state), log, metrics, stallFloor, highestOf(log));
   }
 
   const highest = highestOf(log);

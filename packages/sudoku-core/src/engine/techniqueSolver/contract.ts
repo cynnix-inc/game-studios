@@ -55,7 +55,17 @@ export type RatingTechniqueId = (typeof RATING_TECHNIQUE_IDS)[number];
  *
  * Everything else in `RATING_TECHNIQUE_IDS` is defined for honest reporting and
  * tier mapping only — it is NOT implemented, and nothing in this package claims
- * otherwise.
+ * otherwise. That is currently `MULTI_COLORING`, `JELLYFISH`, `BUG_PLUS_ONE`
+ * and `NISHIO`.
+ *
+ * `NISHIO` is the deliberate omission worth naming. Contract 6.6 permits it at
+ * Ultimate as a constrained, logged single-candidate assumption, and the caps
+ * for it are defined below — but Ultimate's signature is already carried by
+ * `AIC` and `UNIQUE_RECTANGLE`, both of which are pure logic with no assumption
+ * step at all. Adding an assumption technique that would only ever run after
+ * both of those had failed buys almost no extra certification and costs a large
+ * amount of generation time, so it is not built. `backtracking_used` therefore
+ * stays structurally false, not merely reported false.
  */
 export const IMPLEMENTED_TECHNIQUE_IDS = [
   'FULL_HOUSE',
@@ -72,6 +82,12 @@ export const IMPLEMENTED_TECHNIQUE_IDS = [
   'HIDDEN_QUAD',
   'X_WING',
   'SWORDFISH',
+  'XY_WING',
+  'XYZ_WING',
+  'W_WING',
+  'FORCING_CHAIN',
+  'AIC',
+  'UNIQUE_RECTANGLE',
 ] as const satisfies readonly RatingTechniqueId[];
 
 export type ImplementedTechniqueId = (typeof IMPLEMENTED_TECHNIQUE_IDS)[number];
@@ -146,6 +162,60 @@ export const STALL_TIER_FLOOR: Difficulty =
  */
 export const SIMPLE_COLORING_MAX_CHAIN_LENGTH = 8;
 
+/**
+ * Contract 6.5: a `FORCING_CHAIN` step may use at most 16 inference links, at
+ * most 2 nested binary branches, and (recommended) at most 40 explored nodes.
+ *
+ * `rate.ts` splits on ONE binary source only (a two-candidate cell, or a digit
+ * with exactly two homes in a unit), so a forcing step always reports
+ * `branch_depth: 1` and can never approach the depth cap. The link budget is
+ * split evenly between the two arms, so the step total can never exceed 16.
+ */
+export const FORCING_CHAIN_MAX_CHAIN_LENGTH = 16;
+export const FORCING_CHAIN_MAX_BRANCH_DEPTH = 2;
+export const FORCING_CHAIN_MAX_BRANCH_NODES = 40;
+
+/**
+ * Contract 6.6: an `AIC` step may use at most 28 inference links. A longer
+ * alternating chain is never built, so no rated puzzle can violate check B3.
+ */
+export const AIC_MAX_CHAIN_LENGTH = 28;
+
+/**
+ * Contract 6.6 caps for `NISHIO`. Defined so the numbers live in one place, but
+ * NISHIO is deliberately NOT implemented — see the note on
+ * `IMPLEMENTED_TECHNIQUE_IDS`.
+ */
+export const NISHIO_MAX_BRANCH_DEPTH = 3;
+export const NISHIO_MAX_BRANCH_NODES = 120;
+
+/**
+ * Per-step caps for every implemented technique that reports chain or branch
+ * metrics, so acceptance checks B3 and B4 can be asserted from one table rather
+ * than from scattered literals. A technique missing from this table is a plain
+ * pattern step: it must report `inference_links: 0` and `branch_depth: 0`.
+ */
+export const TECHNIQUE_STEP_CAPS: Readonly<
+  Partial<Record<RatingTechniqueId, { maxChainLength: number; maxBranchDepth: number; maxBranchNodes: number }>>
+> = {
+  SIMPLE_COLORING: {
+    maxChainLength: SIMPLE_COLORING_MAX_CHAIN_LENGTH,
+    maxBranchDepth: 0,
+    maxBranchNodes: 0,
+  },
+  // Wings are three-node patterns, not searches: two inference links, no branch.
+  XY_WING: { maxChainLength: 2, maxBranchDepth: 0, maxBranchNodes: 0 },
+  XYZ_WING: { maxChainLength: 2, maxBranchDepth: 0, maxBranchNodes: 0 },
+  W_WING: { maxChainLength: 3, maxBranchDepth: 0, maxBranchNodes: 0 },
+  FORCING_CHAIN: {
+    maxChainLength: FORCING_CHAIN_MAX_CHAIN_LENGTH,
+    maxBranchDepth: FORCING_CHAIN_MAX_BRANCH_DEPTH,
+    maxBranchNodes: FORCING_CHAIN_MAX_BRANCH_NODES,
+  },
+  AIC: { maxChainLength: AIC_MAX_CHAIN_LENGTH, maxBranchDepth: 0, maxBranchNodes: 0 },
+  UNIQUE_RECTANGLE: { maxChainLength: 0, maxBranchDepth: 0, maxBranchNodes: 0 },
+};
+
 /** Allowed technique set per tier (contract sections 6.1-6.6, cumulative). */
 export const TIER_ALLOWED_TECHNIQUES: Readonly<Record<Difficulty, ReadonlySet<RatingTechniqueId>>> = (() => {
   const out = {} as Record<Difficulty, Set<RatingTechniqueId>>;
@@ -174,10 +244,10 @@ export const TIER_SIGNATURE_TECHNIQUES: Readonly<Record<Difficulty, ReadonlySet<
 
 /**
  * Which tiers this engine can certify a signature for, given
- * `IMPLEMENTED_TECHNIQUE_IDS`. Novice through Expert have at least one
- * implemented signature technique; Fiendish (wings, forcing chains) and
- * Ultimate (AIC, uniqueness, Nishio) have none, so their signatures cannot be
- * certified and nothing in this package claims they can.
+ * `IMPLEMENTED_TECHNIQUE_IDS`. Every tier now has at least one implemented
+ * signature technique: Fiendish through XY/XYZ/W wings and forcing chains,
+ * Ultimate through AIC and unique rectangles. Derived, not hardcoded, so
+ * removing a technique would withdraw the claim automatically.
  */
 export const TIERS_WITH_CERTIFIABLE_SIGNATURE: readonly Difficulty[] = TIER_ORDER.filter((tier) =>
   Array.from(TIER_SIGNATURE_TECHNIQUES[tier]).some((id) =>

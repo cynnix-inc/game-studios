@@ -624,13 +624,15 @@ describe('determinism', () => {
    * change to scan order moves any of them, the rating has drifted and the
    * change needs a contract version bump, not a fixture update.
    *
-   * The naked-quad board is deliberately one that the solver cannot finish: it
-   * pins the honest-floor path as well, which must report no tier at all rather
-   * than guess one from the hardest technique it managed.
+   * The naked-quad board used to be one the solver could not finish, and pinned
+   * the honest-floor path. Now that wings and chains are implemented it solves
+   * through to the end and rates Fiendish on its W-wing — a plain example of
+   * what implementing a technique does to a rating, and exactly the kind of move
+   * these pins exist to make visible.
    */
   test('E2: pinned tier and highest technique for every fixture', () => {
     const pins = [
-      { puzzle: NAKED_QUAD_FIXTURE.puzzle, tier: null, tierFloor: 'fiendish', highest: 'NAKED_QUAD' },
+      { puzzle: NAKED_QUAD_FIXTURE.puzzle, tier: 'fiendish', tierFloor: 'fiendish', highest: 'W_WING' },
       { puzzle: SIMPLE_COLORING_FIXTURE.puzzle, tier: 'advanced', tierFloor: 'advanced', highest: 'SIMPLE_COLORING' },
       { puzzle: X_WING_FIXTURE.puzzle, tier: 'expert', tierFloor: 'expert', highest: 'X_WING' },
       { puzzle: SWORDFISH_FIXTURE.puzzle, tier: 'expert', tierFloor: 'expert', highest: 'SWORDFISH' },
@@ -666,7 +668,7 @@ describe('solver log shape', () => {
     // debug-only tokens it is designed to ignore. A note that matched none of
     // these would silently degrade the in-game Logic hint.
     const TOKEN =
-      /^(?:(?:row|col|box):[0-8](?:->(?:row|col|box):[0-8])?|cell:\d{1,2}|cells:[\d,]+|elims:[\d,]+|lines:[\d,]+|d:[1-9]+|rule:(?:trap|wrap)|links:\d+|fish:(?:row|col))$/;
+      /^(?:(?:row|col|box):[0-8](?:->(?:row|col|box):[0-8])?|cell:\d{1,2}|cells:[\d,]+|elims:[\d,]+|lines:[\d,]+|d:[1-9]+|rule:(?:trap|wrap|xywing|xyzwing|wwing|aic|forcing|ur1|ur2|ur4)|links:\d+|depth:\d+|nodes:\d+|fish:(?:row|col))$/;
 
     const puzzles = [
       NAKED_QUAD_FIXTURE.puzzle,
@@ -692,17 +694,41 @@ describe('solver log shape', () => {
     expect(checked).toBeGreaterThan(100);
   });
 
-  test('contract section 2: branch depth is structurally zero and only colouring uses links', () => {
+  test('contract section 2: subsets and fish report no links and no branching', () => {
+    // Techniques in THIS file are all plain patterns: they trace no chain and
+    // assume nothing. Chain and branch reporting for the wings, AIC, forcing
+    // chains and unique rectangles is pinned in
+    // `techniqueSolverWingsChainsUniqueness.test.ts`.
+    const PLAIN: readonly RatingTechniqueId[] = [
+      'FULL_HOUSE',
+      'NAKED_SINGLE',
+      'HIDDEN_SINGLE',
+      'NAKED_PAIR',
+      'HIDDEN_PAIR',
+      'POINTING_PAIR_TRIPLE',
+      'CLAIMING_BOX_LINE',
+      'NAKED_TRIPLE',
+      'HIDDEN_TRIPLE',
+      'NAKED_QUAD',
+      'HIDDEN_QUAD',
+      'X_WING',
+      'SWORDFISH',
+    ];
+
     for (const fixture of [SIMPLE_COLORING_FIXTURE, X_WING_FIXTURE, SWORDFISH_FIXTURE, NAKED_QUAD_FIXTURE]) {
       const r = rate(toGrid(fixture.puzzle), { checkUniqueness: false });
       expect(r.metrics.backtracking_used).toBe(false);
       for (const entry of r.log) {
-        expect(entry.branch_depth).toBe(0);
         expect(entry.placements + entry.eliminations).toBeGreaterThan(0);
         if (entry.technique === 'SIMPLE_COLORING') {
           expect(entry.inference_links).toBeGreaterThan(0);
-        } else {
-          expect(entry.inference_links).toBe(0);
+          expect(entry.branch_depth).toBe(0);
+        } else if (PLAIN.includes(entry.technique)) {
+          expect({ t: entry.technique, links: entry.inference_links, depth: entry.branch_depth }).toEqual({
+            t: entry.technique,
+            links: 0,
+            depth: 0,
+          });
         }
       }
     }

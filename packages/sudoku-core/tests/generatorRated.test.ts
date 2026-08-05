@@ -2,6 +2,7 @@ import { generateRatedFreePlay } from '../src/engine/generatorRated';
 import { countSolutionsUpTo2Fast } from '../src/engine/fastSolve';
 import { rate } from '../src/engine/techniqueSolver/rate';
 import {
+  IMPLEMENTED_TECHNIQUE_IDS,
   TIER_ALLOWED_TECHNIQUES,
   TIER_CLUE_RANGE,
   TIER_SIGNATURE_TECHNIQUES,
@@ -9,12 +10,39 @@ import {
 } from '../src/engine/techniqueSolver/contract';
 import { DIFFICULTIES, type Difficulty } from '../src/engine/difficulty';
 
-const CERTIFIABLE: readonly Difficulty[] = ['novice', 'skilled', 'advanced', 'expert'];
-const FLOOR_ONLY: readonly Difficulty[] = ['fiendish', 'ultimate'];
+const CERTIFIABLE: readonly Difficulty[] = DIFFICULTIES;
 
 describe('generateRatedFreePlay', () => {
   test('the engine only claims signatures for the tiers it implements', () => {
-    expect(Array.from(TIERS_WITH_CERTIFIABLE_SIGNATURE)).toEqual([...CERTIFIABLE]);
+    // All six now. This list is derived from IMPLEMENTED_TECHNIQUE_IDS, not
+    // written down, so deleting a technique withdraws the claim rather than
+    // leaving a tier certifying something it can no longer measure.
+    expect(Array.from(TIERS_WITH_CERTIFIABLE_SIGNATURE)).toEqual([...DIFFICULTIES]);
+  });
+
+  /**
+   * Which technique is actually allowed to do the certifying, per tier. This is
+   * the answer to "what does this difficulty label mean", so it is pinned rather
+   * than left to be inferred. A technique in the contract's signature set but
+   * not implemented can never certify anything, and must not be listed.
+   */
+  test('the certifying techniques per tier are exactly the implemented signature ones', () => {
+    const certifying = (tier: Difficulty) =>
+      Array.from(TIER_SIGNATURE_TECHNIQUES[tier])
+        .filter((id) => (IMPLEMENTED_TECHNIQUE_IDS as readonly string[]).includes(id))
+        .sort();
+
+    expect(certifying('novice')).toEqual(['FULL_HOUSE', 'HIDDEN_SINGLE']);
+    expect(certifying('skilled')).toEqual([
+      'CLAIMING_BOX_LINE',
+      'HIDDEN_PAIR',
+      'NAKED_PAIR',
+      'POINTING_PAIR_TRIPLE',
+    ]);
+    expect(certifying('advanced')).toEqual(['HIDDEN_TRIPLE', 'NAKED_TRIPLE', 'SIMPLE_COLORING']);
+    expect(certifying('expert')).toEqual(['SWORDFISH', 'X_WING']);
+    expect(certifying('fiendish')).toEqual(['FORCING_CHAIN', 'W_WING', 'XYZ_WING', 'XY_WING']);
+    expect(certifying('ultimate')).toEqual(['AIC', 'UNIQUE_RECTANGLE']);
   });
 
   test.each(DIFFICULTIES)('%s: unique solution, givens match solution, rating attached', (difficulty) => {
@@ -61,20 +89,74 @@ describe('generateRatedFreePlay', () => {
     expect(g.rating.techniquesUsed.some((id) => TIER_SIGNATURE_TECHNIQUES[difficulty].has(id))).toBe(true);
   }, 300_000);
 
-  test.each(FLOOR_ONLY)('%s: no signature is claimed; the gate is an honest "harder than expert" floor', (difficulty) => {
-    const g = generateRatedFreePlay(difficulty, { seedString: `floor-${difficulty}` });
+  /**
+   * Fiendish and Ultimate used to be certified by an honest floor — "provably
+   * harder than Expert" — because none of their signature techniques existed.
+   * They now certify real signatures, and this is what that means in practice.
+   *
+   * Note what Fiendish is and is not. Contract section 7 runs AIC (Ultimate)
+   * before forcing chains (Fiendish), so a puzzle that needs any alternating
+   * chain rates Ultimate, and Fiendish is carried in practice by its wings.
+   * That is the fixed priority order doing its job, not a gap in the gate.
+   */
+  test.each(['fiendish', 'ultimate'] as const)(
+    '%s: the gate is a real signature, and the certifying technique is named',
+    (difficulty) => {
+      const g = generateRatedFreePlay(difficulty, { seedString: `signature-${difficulty}` });
 
-    expect(g.signatureCertifiable).toBe(false);
-    expect(g.signatureSatisfied).toBe(false);
+      expect(g.signatureCertifiable).toBe(true);
+      if (!g.tierGateSatisfied) {
+        expect(g.rating.ok && g.rating.tier === difficulty && g.signatureSatisfied).toBe(false);
+        return;
+      }
 
-    if (g.tierGateSatisfied) {
-      expect(g.rating.ok).toBe(false);
-      expect(g.rating.reason).toBe('beyond_implemented_techniques');
-      // No exact tier is asserted, because this engine cannot measure one.
-      expect(g.rating.tier).toBeNull();
-      expect(g.rating.tierFloor).toBe('fiendish');
-    }
-  }, 300_000);
+      expect(g.rating.ok).toBe(true);
+      expect(g.rating.tier).toBe(difficulty);
+      expect(g.signatureSatisfied).toBe(true);
+
+      const signature = g.rating.techniquesUsed.filter((id) =>
+        TIER_SIGNATURE_TECHNIQUES[difficulty].has(id),
+      );
+      expect(signature.length).toBeGreaterThan(0);
+      const allowed =
+        difficulty === 'fiendish'
+          ? ['XY_WING', 'XYZ_WING', 'W_WING', 'FORCING_CHAIN']
+          : ['AIC', 'UNIQUE_RECTANGLE'];
+      for (const id of signature) expect(allowed).toContain(id);
+
+      // B1: nothing outside the tier's technique set.
+      for (const id of g.rating.techniquesUsed) {
+        expect(TIER_ALLOWED_TECHNIQUES[difficulty].has(id)).toBe(true);
+      }
+      // B5: still no searching.
+      expect(g.rating.metrics.backtracking_used).toBe(false);
+    },
+    300_000,
+  );
+
+  /**
+   * Measured at 12/12 for Fiendish and 11/12 for Ultimate over the `measure-*`
+   * seed set. The floor here is deliberately well below that: it is a "still
+   * works" alarm, not a re-statement of the measurement.
+   */
+  test.each(['fiendish', 'ultimate'] as const)(
+    '%s certifies on most seeds, and never lies when it cannot',
+    (difficulty) => {
+      let certified = 0;
+      for (let i = 0; i < 8; i++) {
+        const g = generateRatedFreePlay(difficulty, { seedString: `${difficulty}-signature-${i}` });
+        if (!g.tierGateSatisfied) {
+          expect(g.rating.ok && g.rating.tier === difficulty && g.signatureSatisfied).toBe(false);
+          continue;
+        }
+        certified++;
+        expect(g.rating.tier).toBe(difficulty);
+        expect(g.signatureSatisfied).toBe(true);
+      }
+      expect(certified).toBeGreaterThanOrEqual(5);
+    },
+    900_000,
+  );
 
   /**
    * Expert is a genuinely narrow band under this contract. Section 7 runs simple
