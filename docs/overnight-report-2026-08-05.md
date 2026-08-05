@@ -2,7 +2,7 @@
 
 **Branch:** `wip/overnight` · working tree clean
 **Live on staging:** https://stage.sudoku.cynnix.com
-**Build:** `entry-f36c005aee620d2602bce638fb7dc3be` · deployment `https://0b5303a7.ultimate-sudoku-stage.pages.dev`
+**Build:** `entry-8b2fa647aa9e5c43a7e23528b5244df4` · deployment `https://f47a11ae.ultimate-sudoku-stage.pages.dev`
 **Production:** untouched, still serving `entry-444ff460e60ab12c80163e715e2cb3e4`
 
 > **Sections 1–10 describe the overnight pass.** A follow-up day of work closed
@@ -300,4 +300,30 @@ Visual baselines were regenerated: the Settings screen gained the Sound &
 Haptics card and the Free Play packs were rebuilt, so those snapshots were
 legitimately stale.
 
-**Staging build is now `entry-f36c005aee620d2602bce638fb7dc3be`.**
+**Staging build is now `entry-8b2fa647aa9e5c43a7e23528b5244df4`.**
+
+
+## 11.8 The same bug, found by sweeping instead of waiting
+
+After fixing the home-screen tooltip, a sweep for the same pattern found one
+other `position: fixed` element: the in-game menu's help tooltips, the "i" icons
+next to Auto-advance, Highlights and the rest. It had the same defect, and the
+menu drawer's animated transform was the capturing ancestor this time.
+
+Measured against a real build: the icon's bottom edge sat at y=333, so the
+tooltip asked for y=339 and rendered at **y=577, x=519** instead of x=214.
+Tapping a help icon put its explanation 238px away, over unrelated controls.
+
+This one could not take the same fix. The comment in place explains that it was
+moved to `position: fixed` precisely because `MakeCard`'s `overflow: hidden` was
+clipping the start of every sentence, so plain absolute positioning is not an
+option.
+
+Instead of guessing which ancestor captured it, it now asks the browser where
+the tooltip actually landed and corrects the difference. That converges in one
+pass, is a no-op when nothing captures the element, and survives anyone adding a
+filter or animation anywhere in the tree later. Verified on the deployed build:
+top is exactly 339, left 214.
+
+**No third instance exists** — those were the only two `position: fixed` uses in
+the app.
