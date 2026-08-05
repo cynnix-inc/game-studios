@@ -1,3 +1,6 @@
+// edge-runtime.d.ts declares ambient globals (Deno) and a URL module declaration;
+// an `import` would register neither, so the triple-slash reference is required here.
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="./types/edge-runtime.d.ts" />
 // Behavior tests for the Supabase Edge Function handlers (submit-score, upsert-save).
 // The Deno URL import of supabase-js is mapped to tests/helpers/supabaseJsMock.ts via

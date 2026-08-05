@@ -80,6 +80,9 @@ class MockQueryBuilder implements PromiseLike<MockQueryResult> {
     };
   }
 
+  // The column list is accepted to match supabase-js's signature at call sites, but
+  // this mock records only the operation, so it is intentionally not read.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   select(_columns?: string): this {
     if (!this.opSet) {
       this.call.op = 'select';
