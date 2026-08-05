@@ -107,7 +107,7 @@ function looksLikeJwtAuthHeader(v: string): boolean {
   return true;
 }
 
-export default async function handler(req: Request): Promise<Response> {
+async function handler(req: Request): Promise<Response> {
   const requestId = getRequestId(req);
   const startedAt = edgeStartTimer();
 
@@ -289,4 +289,9 @@ export default async function handler(req: Request): Promise<Response> {
   return res;
 }
 
+// Edge runtime entrypoint. Guarded so importing this module under Jest (node) stays side-effect free.
+if (typeof Deno !== 'undefined' && typeof Deno.serve === 'function') {
+  Deno.serve(handler);
+}
 
+export default handler;

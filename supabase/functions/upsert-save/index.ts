@@ -296,7 +296,7 @@ function mergeByClientUpdatedAt<T extends Record<string, unknown>>(existing: T, 
   return clientUpdatedAtMsOf(existing) > clientUpdatedAtMsOf(incoming) ? existing : incoming;
 }
 
-export default async function handler(req: Request): Promise<Response> {
+async function handler(req: Request): Promise<Response> {
   const requestId = getRequestId(req);
   const startedAt = edgeStartTimer();
 
@@ -651,5 +651,9 @@ export default async function handler(req: Request): Promise<Response> {
   return res;
 }
 
+// Edge runtime entrypoint. Guarded so importing this module under Jest (node) stays side-effect free.
+if (typeof Deno !== 'undefined' && typeof Deno.serve === 'function') {
+  Deno.serve(handler);
+}
 
-
+export default handler;

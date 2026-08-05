@@ -11,4 +11,6 @@ declare module 'https://esm.sh/@supabase/supabase-js@2.49.1' {
 
 declare const Deno: {
   env: { get(name: string): string | undefined };
+  // Present in the edge runtime; absent under Jest (the entrypoint guards on it).
+  serve?: (handler: (req: Request) => Promise<Response> | Response) => unknown;
 };
