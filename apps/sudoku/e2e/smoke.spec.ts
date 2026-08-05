@@ -98,15 +98,11 @@ test('ultimate UI: zen mode hides header status (Make parity)', async ({ page })
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
 
-  // Enable Zen Mode in Settings
-  await page.getByRole('button', { name: 'Settings' }).click();
-  await expect(page.getByRole('switch', { name: 'Zen Mode' })).toBeVisible();
-  await page.getByRole('switch', { name: 'Zen Mode' }).click();
-  await page.getByRole('button', { name: 'Back' }).click();
-
-  // Start a game
+  // Zen is chosen as a mode in Free Play setup (it is no longer a Settings
+  // switch), so pick it on the way into the game.
   await page.getByRole('button', { name: 'Free Play play' }).click();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
+  await page.getByRole('button', { name: 'Mode Zen' }).click();
   await page.getByRole('button', { name: 'Skilled' }).click();
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 

@@ -115,9 +115,14 @@ async function setTheme(page: import('@playwright/test').Page, theme: ThemeType,
 }
 
 async function expectIconsVisible(page: import('@playwright/test').Page) {
-  // Daily: calendar icon + action button with icon
+  // Daily: calendar icon + action button with icon. The action reflects the
+  // card's state, so accept whichever of the three is showing (the Free Play
+  // half below does the same for its own play/resume variants).
   await expect(page.getByRole('button', { name: 'Daily calendar' })).toBeVisible();
-  const dailyAction = page.getByRole('button', { name: 'Daily play' });
+  const dailyAction = page
+    .getByRole('button', { name: 'Daily play' })
+    .or(page.getByRole('button', { name: 'Daily resume' }))
+    .or(page.getByRole('button', { name: 'Daily completed' }));
   await expect(dailyAction).toBeVisible();
   await expect(dailyAction.locator('svg')).toHaveCount(1);
 

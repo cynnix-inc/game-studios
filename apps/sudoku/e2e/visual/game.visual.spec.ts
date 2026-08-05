@@ -6,8 +6,10 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
     await page.getByRole('button', { name: 'Free Play play' }).click();
+    // Free Play routes through variant selection before difficulty.
+    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
     await expect(page.getByText('Select Difficulty')).toBeVisible();
-    await page.getByRole('button', { name: 'Easy' }).click();
+    await page.getByRole('button', { name: 'Novice' }).click();
     await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
   }
 

@@ -30,8 +30,10 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await gotoMenu(page);
 
     await page.getByRole('button', { name: 'Free Play play' }).click();
+    // Free Play routes through variant selection before difficulty.
+    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
     await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Easy' }).click();
+    await page.getByRole('button', { name: 'Novice' }).click();
 
     // Menu closed
     await expect(page.getByRole('button', { name: 'Menu' })).toBeVisible();
@@ -56,8 +58,10 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await gotoMenu(page);
 
     await page.getByRole('button', { name: 'Free Play play' }).click();
+    // Free Play routes through variant selection before difficulty.
+    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
     await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Easy' }).click();
+    await page.getByRole('button', { name: 'Novice' }).click();
 
     const grid = page.getByLabel('Sudoku grid');
     await expect(grid).toBeVisible();
@@ -100,8 +104,10 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await gotoMenu(page);
 
     await page.getByRole('button', { name: 'Free Play play' }).click();
+    // Free Play routes through variant selection before difficulty.
+    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
     await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Easy' }).click();
+    await page.getByRole('button', { name: 'Novice' }).click();
     await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
     // Open in-game menu
@@ -140,7 +146,7 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(startCell).toContainText('5');
 
     // Auto-advance should move selection away from the start cell.
-    await expect(page.getByRole('button', { name: new RegExp(`^${startLabel}, selected$`) })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: new RegExp(`^${startLabel},.*, selected$`) })).toHaveCount(0);
 
     // And some other cell should now be selected.
     await expect(page.getByRole('button', { name: /, selected$/ })).toBeVisible();
@@ -150,8 +156,10 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await gotoMenu(page);
 
     await page.getByRole('button', { name: 'Free Play play' }).click();
+    // Free Play routes through variant selection before difficulty.
+    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
     await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Easy' }).click();
+    await page.getByRole('button', { name: 'Novice' }).click();
     await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
     // Enable lock mode.
@@ -175,7 +183,7 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     expect(targetLabel, 'Expected at least one editable empty cell in the 3x3 top-left region').not.toBeNull();
     if (!targetLabel) return;
 
-    const target = page.getByRole('button', { name: new RegExp(`^${targetLabel}(, selected)?$`) });
+    const target = page.getByRole('button', { name: new RegExp(`^${targetLabel},`) });
     await target.click();
     await expect(target).toContainText('5');
   });
@@ -184,8 +192,10 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await gotoMenu(page);
 
     await page.getByRole('button', { name: 'Free Play play' }).click();
+    // Free Play routes through variant selection before difficulty.
+    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
     await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Easy' }).click();
+    await page.getByRole('button', { name: 'Novice' }).click();
     await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
     // Pick an editable empty cell (A) in the top-left region and fill it with 7 in normal mode.
@@ -203,7 +213,7 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     expect(filledLabel, 'Expected at least one editable empty cell in the 3x3 top-left region').not.toBeNull();
     if (!filledLabel) return;
 
-    const filledCell = page.getByRole('button', { name: new RegExp(`^${filledLabel}(, selected)?$`) });
+    const filledCell = page.getByRole('button', { name: new RegExp(`^${filledLabel},`) });
     await filledCell.click();
     await page.getByRole('button', { name: new RegExp('^Digit 7(,|$)') }).click();
     await expect(filledCell).toContainText('7');
@@ -231,7 +241,7 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     expect(targetLabel, 'Expected a second editable empty cell in the 3x3 top-left region').not.toBeNull();
     if (!targetLabel) return;
 
-    const target = page.getByRole('button', { name: new RegExp(`^${targetLabel}(, selected)?$`) });
+    const target = page.getByRole('button', { name: new RegExp(`^${targetLabel},`) });
     await target.click();
     await expect(target).toContainText('7');
   });

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('make theme: home hub renders glass background + card + primary button', async ({ page }) => {
+test('make theme: home hub renders gradient background + card + primary button', async ({ page }) => {
   await page.goto('/');
 
   const screen = page.getByTestId('make-screen');
@@ -12,8 +12,10 @@ test('make theme: home hub renders glass background + card + primary button', as
   const card = page.getByTestId('make-card').first();
   await expect(card).toBeVisible();
   const cardBg = await card.evaluate((el) => getComputedStyle(el).backgroundColor);
-  // Should be translucent (not fully opaque).
-  expect(cardBg).toContain('rgba');
+  // Midnight Focus replaced the earlier glassmorphism with opaque card surfaces,
+  // so assert the card is actually painted with the theme's card colour rather
+  // than being translucent or unstyled.
+  expect(cardBg).toBe('rgb(26, 35, 40)');
 
   const play = page.getByRole('button', { name: 'Free Play play' });
   await expect(play).toBeVisible();

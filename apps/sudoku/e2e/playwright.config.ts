@@ -25,7 +25,16 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        // Opt-in escape hatch for machines whose installed Chromium build does not
+        // match the one this Playwright version downloads. Set
+        // PLAYWRIGHT_CHROMIUM_EXECUTABLE to a chrome(.exe) path to use it instead.
+        // Unset (the default, including CI) keeps Playwright's own browser.
+        ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+          ? { launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } }
+          : {}),
+      },
     },
   ],
 });

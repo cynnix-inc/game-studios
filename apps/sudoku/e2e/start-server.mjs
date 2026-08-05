@@ -266,10 +266,13 @@ async function exportWebOrDie(env) {
 
   await new Promise((resolve, reject) => {
     // IMPORTANT: clear Metro bundler cache so EXPO_PUBLIC_* changes are reflected in the output.
+    // `shell: true` is required on Windows: corepack resolves to corepack.cmd, and since the
+    // CVE-2024-27980 fix Node refuses to spawn .cmd/.bat without a shell.
     const child = spawn('corepack', ['pnpm', 'exec', 'expo', 'export', '-p', 'web', '--output-dir', 'dist', '-c'], {
       cwd: appRoot,
       env,
       stdio: 'inherit',
+      shell: process.platform === 'win32',
     });
     child.on('exit', (code) => {
       if (code === 0) resolve();
