@@ -14,12 +14,14 @@
 
 ## 1. What to click first
 
-Open https://stage.sudoku.cynnix.com and try these four things — they are the visible changes:
+Open https://stage.sudoku.cynnix.com. These are the visible changes, biggest first:
 
-1. **Start a daily, then press Hint** (with hint mode on Logic). It now names the actual technique — "Naked pair", "Pointing pair", "Box-line reduction" — and explains what it means in a sentence, without telling you the answer.
-2. **Finish a puzzle.** Winning now looks like winning: amber trophy, your time, mistakes and hints. Losing still looks clearly different.
-3. **On a finished daily, press "Share result"** — copies a spoiler-free block you could paste anywhere, Wordle-style.
-4. **Install it.** On a phone browser you should get an "Install this game" hint; the app then runs fullscreen and still opens with no network.
+1. **Free Play → Expert.** Difficulty is real now. Every shipped Free Play puzzle is certified to require the techniques its label claims — an Expert board genuinely contains an X-Wing or Swordfish. Before this work, all 120 shipped puzzles were solvable by simple scanning, including every one in the Ultimate pack.
+2. **Free Play → Sudoku X.** A second variant, fully playable: both diagonals must hold 1–9, they are tinted on the board, and a diagonal clash is flagged like any other.
+3. **Press Hint** (with hint mode on Logic). It names the actual technique and explains what it means in plain English — twenty of them now — without telling you the answer.
+4. **Turn your sound on.** Placement, mistake and win each have a sound, and the Settings screen has a working volume slider with a Test button.
+5. **Finish a puzzle.** Winning looks like winning: amber trophy, your time, mistakes and hints. On a daily, **"Share result"** copies a spoiler-free block, Wordle-style.
+6. **Install it.** On a phone browser you should get an "Install this game" hint; the app then runs fullscreen and still opens with no network.
 
 The home screen also shows your daily streak now, once you have one.
 
@@ -27,16 +29,20 @@ The home screen also shows your daily streak now, once you have one.
 
 ## 2. Verification evidence
 
+Final state, covering the overnight pass and the day-two work in §11:
+
 | Check | Result |
 |---|---|
-| `turbo test typecheck` | 10/10 tasks pass |
-| App test suite | 51 suites, **308 tests** pass (was 30 suites / 111 at branch point) |
+| `turbo test typecheck lint` | **17/17 tasks pass** |
+| App test suite | 59 suites, **595 tests** pass (was 30 suites / 111 at branch point) |
+| Engine test suite | 28 suites, **263 tests** pass |
 | MVP gate suite | 20 suites, 61 tests pass |
-| Daily puzzle integrity | **All 401 shipped dailies byte-identical**, verified by SHA-256 against a pre-work snapshot |
-| Visual baselines | 41/41 regenerated for this machine, stable on a second run |
+| Daily puzzle integrity | **All 401 shipped dailies byte-identical**, verified by SHA-256 against a pre-work snapshot and by a pinning test |
+| Visual baselines | 41/41 regenerated for this machine, stable on a re-run |
+| Playwright e2e | 78 passed, 1 known flake (times out only under 16-way parallel load; 3/3 in isolation) |
 | PWA e2e | 5/5 (manifest, service worker activation, offline shell, install hint) |
 | Staging entry hash | matches local build exactly |
-| Live smoke test | menu loads, service worker registers, daily starts, digits enter, timer ticks 00:00→00:12, **zero console errors, page errors or failed requests** |
+| Live smoke test | menu loads, service worker registers, daily starts, digits enter, timer ticks, **zero console errors, page errors or failed requests** |
 
 ---
 
