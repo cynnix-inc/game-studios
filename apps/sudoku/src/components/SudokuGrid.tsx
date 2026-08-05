@@ -20,20 +20,18 @@ import {
   type CellDiagonal,
   type PlayVariant,
 } from '../ultimate/screens/game/variantRules';
+import Svg, { Line } from 'react-native-svg';
+
 import {
-  DIAGONAL_BOTH_TARGET_RATIO,
-  DIAGONAL_TARGET_RATIO,
-  diagonalTintOpacity,
-} from '../ultimate/screens/game/diagonalTint';
+  DIAGONAL_LINE_WIDTH,
+  diagonalSegments,
+  segmentEndpoints,
+} from '../ultimate/screens/game/diagonalLine';
 
 /**
- * The diagonal tint colour is `board.boxSeparator` — the token the board already uses to mean
- * "structural boundary" (the 3×3 separators). It is a mid-tone neutral in all four themes, so the
- * tint reads in light, dark and grayscale without introducing a colour a theme does not have, and
- * it never competes with the accent that carries interaction.
- *
- * Its OPACITY is computed per theme rather than fixed — see diagonalTint.ts for why a fixed alpha
- * cannot stay subtle on both a near-white and a near-black board.
+ * Sudoku X diagonals are drawn as thin corner-to-corner line segments in the
+ * `board.boxSeparator` token — see diagonalLine.ts for the design rationale
+ * (owner decision 2026-08-05: lines, not shading; backgrounds belong to the player).
  */
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -53,8 +51,6 @@ function Cell({
   given,
   diagonal,
   diagonalPhrase,
-  diagonalOpacity,
-  diagonalOpacityBoth,
   cellSize,
   numberFontSize,
   noteFontSize,
@@ -79,10 +75,6 @@ function Cell({
   diagonal: CellDiagonal;
   /** Pre-built screen-reader phrase for `diagonal` (empty when there is nothing to announce). */
   diagonalPhrase: string;
-  /** Theme-calibrated tint strength for a cell on one diagonal. */
-  diagonalOpacity: number;
-  /** Theme-calibrated tint strength for the centre cell, which is on both. */
-  diagonalOpacityBoth: number;
   cellSize: number;
   numberFontSize: number;
   noteFontSize: number;
@@ -166,20 +158,30 @@ function Cell({
         };
       }}
     >
-      {/* Variant diagonals: a faint structural tint UNDER everything else.
-          Suppressed on a conflicting cell — muting the red that says "this is wrong" to show
-          background structure would trade an alert for decoration. Screen readers still get the
-          diagonal from the label, so no information is lost. */}
+      {/* Variant diagonals: thin corner-to-corner segments UNDER the digit and selection ring.
+          Adjacent cells share corner coordinates so segments join seamlessly; the 2px block gaps
+          are painted in the same token, so the line reads continuous through them. Suppressed on
+          a conflicting cell — drawing structure over the red that says "this is wrong" would trade
+          an alert for decoration. Screen readers still get the diagonal from the label. */}
       {shouldTintDiagonal(diagonal, hasConflict) ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            backgroundColor: board.boxSeparator,
-            opacity: diagonal === 'both' ? diagonalOpacityBoth : diagonalOpacity,
-          }}
-        />
+        <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }}>
+          <Svg width={cellSize} height={cellSize}>
+            {diagonalSegments(diagonal).map((seg) => {
+              const p = segmentEndpoints(seg, cellSize);
+              return (
+                <Line
+                  key={seg}
+                  x1={p.x1}
+                  y1={p.y1}
+                  x2={p.x2}
+                  y2={p.y2}
+                  stroke={board.boxSeparator}
+                  strokeWidth={DIAGONAL_LINE_WIDTH}
+                />
+              );
+            })}
+          </Svg>
+        </View>
       ) : null}
       {/* Selection: inset 2px accent ring (drawn as an overlay so minor lines stay intact). */}
       {selected ? (
@@ -348,16 +350,6 @@ export function SudokuGrid({
     return out;
   }, [autoCandidatesEnabled, puzzle, variant]);
 
-  // Calibrated once per theme from the board's own tokens, so the diagonals read as the same amount
-  // of "quiet" whether the board is near-white or near-black.
-  const diagonalOpacity = useMemo(
-    () => diagonalTintOpacity(makeTheme.board.cell, makeTheme.board.boxSeparator, DIAGONAL_TARGET_RATIO),
-    [makeTheme.board.cell, makeTheme.board.boxSeparator],
-  );
-  const diagonalOpacityBoth = useMemo(
-    () => diagonalTintOpacity(makeTheme.board.cell, makeTheme.board.boxSeparator, DIAGONAL_BOTH_TARGET_RATIO),
-    [makeTheme.board.cell, makeTheme.board.boxSeparator],
-  );
 
   // Variant-aware: a diagonal clash has to be flagged exactly like a row/column/box clash, or the
   // board would silently accept a move that breaks a rule it drew on screen.
@@ -535,8 +527,6 @@ export function SudokuGrid({
                             given={!!givensMask[i]}
                             diagonal={diagonalForCell(variant, i)}
                             diagonalPhrase={diagonalAccessibilityPhrase(variant, i)}
-                            diagonalOpacity={diagonalOpacity}
-                            diagonalOpacityBoth={diagonalOpacityBoth}
                             cellSize={cellSize}
                             numberFontSize={numberFontSize}
                             noteFontSize={noteFontSize}
