@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, useWindowDimensions, View } from 'react-native';
+import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import { ArrowLeft } from 'lucide-react-native';
 
 import { theme } from '@cynnix-studios/ui';
@@ -9,7 +9,7 @@ import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { MakeButton } from '../../components/make/MakeButton';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
-import { VARIANT_DEFINITIONS, type UltimateVariant } from '../variants';
+import { VARIANT_DEFINITIONS, type UltimateVariant, type VariantDefinition } from '../variants';
 
 const USAGE_KEY = 'variantUsageStats'; // Keep Make parity.
 
@@ -71,8 +71,24 @@ export function UltimateVariantSelectScreen({
     [onSelectVariant, usageStats],
   );
 
-  const classic = VARIANT_DEFINITIONS.classic;
-  const classicPlays = usageStats.classic ?? 0;
+  // Cards are built from the definitions, so a variant appears here the moment it is genuinely
+  // playable and never before. `comingSoon` is the single switch.
+  const playable = React.useMemo(
+    () =>
+      (Object.values(VARIANT_DEFINITIONS) as VariantDefinition[])
+        .filter((d) => !d.comingSoon)
+        .sort((a, b) => a.popularityRank - b.popularityRank),
+    [],
+  );
+
+  const upcomingLabel = React.useMemo(() => {
+    const names = (Object.values(VARIANT_DEFINITIONS) as VariantDefinition[])
+      .filter((d) => d.comingSoon)
+      .sort((a, b) => a.popularityRank - b.popularityRank)
+      .map((d) => d.name.replace(/ Sudoku$/, ''));
+    if (names.length === 0) return null;
+    return `${names.slice(0, 2).join(' · ')}${names.length > 2 ? ' · more' : ''}`;
+  }, []);
 
   return (
     <MakeScreen style={{ padding: isMd ? 32 : 16 }} scroll={false}>
@@ -98,75 +114,81 @@ export function UltimateVariantSelectScreen({
           </View>
         </View>
 
-        {/* Classic Sudoku (the one playable variant today) */}
-        <MakeCard style={{ borderRadius: 16 }}>
-          <View style={{ padding: isMd ? 24 : 16, gap: 14 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
-              <MakeText style={{ fontSize: isMd ? 34 : 28 }}>{classic.icon}</MakeText>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <MakeText weight="bold" style={{ fontSize: isMd ? 22 : 18 }}>
-                  {classic.name}
-                </MakeText>
-                <MakeText tone="secondary" style={{ fontSize: 13, marginTop: 2 }}>
-                  {classic.shortDescription}
-                </MakeText>
-              </View>
-              {classicPlays > 0 ? (
-                <View
-                  style={{
-                    borderRadius: 8,
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    backgroundColor: makeTheme.button.secondaryBackground,
-                    borderWidth: 1,
-                    borderColor: makeTheme.card.border,
-                  }}
-                >
-                  <MakeText style={{ fontSize: 11, fontVariant: ['tabular-nums'] }}>{classicPlays}x</MakeText>
+        {/* One card per playable variant. */}
+        <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: theme.spacing.md }}>
+          {playable.map((def) => {
+            const plays = usageStats[def.id] ?? 0;
+            return (
+              <MakeCard key={def.id} style={{ borderRadius: 16 }}>
+                <View style={{ padding: isMd ? 24 : 16, gap: 14 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
+                    <MakeText style={{ fontSize: isMd ? 34 : 28 }}>{def.icon}</MakeText>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <MakeText weight="bold" style={{ fontSize: isMd ? 22 : 18 }}>
+                        {def.name}
+                      </MakeText>
+                      <MakeText tone="secondary" style={{ fontSize: 13, marginTop: 2 }}>
+                        {def.shortDescription}
+                      </MakeText>
+                    </View>
+                    {plays > 0 ? (
+                      <View
+                        style={{
+                          borderRadius: 8,
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          backgroundColor: makeTheme.button.secondaryBackground,
+                          borderWidth: 1,
+                          borderColor: makeTheme.card.border,
+                        }}
+                      >
+                        <MakeText style={{ fontSize: 11, fontVariant: ['tabular-nums'] }}>{plays}x</MakeText>
+                      </View>
+                    ) : null}
+                  </View>
+
+                  <MakeText tone="muted" style={{ fontSize: 13, lineHeight: 18 }}>
+                    {def.description}
+                  </MakeText>
+
+                  <MakeButton
+                    title="Play"
+                    accessibilityLabel={`Play ${def.name}`}
+                    elevation="flat"
+                    radius={12}
+                    onPress={() => handleSelectVariant(def.id)}
+                    contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
+                  />
                 </View>
-              ) : null}
+              </MakeCard>
+            );
+          })}
+
+          {/* Compact teaser for future variants (no placeholder card wall). */}
+          {upcomingLabel ? (
+            <View
+              style={{
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: makeTheme.card.border,
+                paddingVertical: 10,
+                paddingHorizontal: 14,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 6,
+              }}
+            >
+              <MakeText tone="secondary" style={{ fontSize: 13 }} weight="medium">
+                More variants coming
+              </MakeText>
+              <MakeText tone="muted" style={{ fontSize: 12 }}>
+                {upcomingLabel}
+              </MakeText>
             </View>
-
-            <MakeText tone="muted" style={{ fontSize: 13, lineHeight: 18 }}>
-              {classic.description}
-            </MakeText>
-
-            <MakeButton
-              title="Play"
-              accessibilityLabel="Play Classic Sudoku"
-              elevation="flat"
-              radius={12}
-              onPress={() => handleSelectVariant('classic')}
-              contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-            />
-          </View>
-        </MakeCard>
-
-        {/* Compact teaser for future variants (no placeholder card wall). */}
-        <View
-          style={{
-            marginTop: 12,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: makeTheme.card.border,
-            paddingVertical: 10,
-            paddingHorizontal: 14,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 6,
-          }}
-        >
-          <MakeText tone="secondary" style={{ fontSize: 13 }} weight="medium">
-            More variants coming
-          </MakeText>
-          <MakeText tone="muted" style={{ fontSize: 12 }}>
-            Killer · Sudoku X · more
-          </MakeText>
-        </View>
-
-        <View style={{ height: theme.spacing.md }} />
+          ) : null}
+        </ScrollView>
       </View>
     </MakeScreen>
   );

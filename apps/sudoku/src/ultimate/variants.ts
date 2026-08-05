@@ -19,27 +19,37 @@ export type VariantDefinition = {
   shortDescription: string;
   popularityRank: number; // Lower = more popular (1 = most popular)
   comingSoon: boolean;
+  /**
+   * Sub-types the ENGINE can actually generate and enforce.
+   *
+   * Only list an option that exists. This field previously advertised five classic grid sizes and
+   * three Sudoku X diagonal layouts; the engine implements exactly one of each. A chooser built
+   * from that list would have offered options that silently played as something else, which is the
+   * one thing a puzzle game must never do.
+   */
   subVariants?: {
-    type: 'grid-size' | 'diagonal-type';
+    type: 'grid-size';
     options: readonly string[];
     default: string;
     label: string;
   };
 };
 
-// Ported from Make `types/variant.ts`. We keep UI-only metadata here; engine support is still classic-only today.
+// Ported from Make `types/variant.ts`. UI-only metadata; `comingSoon: false` is a promise that the
+// engine can generate the variant, enforce its rules and detect its win state.
 export const VARIANT_DEFINITIONS: Record<UltimateVariant, VariantDefinition> = {
   classic: {
     id: 'classic',
     name: 'Classic Sudoku',
     icon: '🔢',
-    description: 'Classic Sudoku with extra structure. More connections, more "aha" moments.',
+    description: 'Every row, column and 3×3 box holds 1–9 exactly once. The timeless original.',
     shortDescription: 'The timeless original',
     popularityRank: 1,
     comingSoon: false,
+    // 9x9 is the only size the engine generates, solves and rates.
     subVariants: {
       type: 'grid-size',
-      options: ['4x4', '6x6', '9x9', '12x12', '16x16'],
+      options: ['9x9'],
       default: '9x9',
       label: 'Grid Size',
     },
@@ -48,16 +58,13 @@ export const VARIANT_DEFINITIONS: Record<UltimateVariant, VariantDefinition> = {
     id: 'sudoku-x',
     name: 'Sudoku X',
     icon: '⚡',
-    description: 'Normal Sudoku rules, plus diagonals must contain 1–9. Extra structure, more "aha" moments.',
-    shortDescription: 'Diagonals add structure',
+    description:
+      'Normal Sudoku rules, plus both main diagonals must each hold 1–9 exactly once. Two extra units to work with.',
+    shortDescription: 'Both diagonals count too',
     popularityRank: 2,
-    comingSoon: true,
-    subVariants: {
-      type: 'diagonal-type',
-      options: ['single-diagonal', 'double-diagonal', 'diagonal-windoku'],
-      default: 'double-diagonal',
-      label: 'Diagonal Type',
-    },
+    comingSoon: false,
+    // No sub-variants: the engine implements the standard both-diagonals rule and nothing else.
+    // (Single-diagonal and diagonal-windoku were advertised here but were never built.)
   },
   killer: {
     id: 'killer',

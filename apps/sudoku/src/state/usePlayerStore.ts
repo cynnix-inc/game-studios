@@ -2,7 +2,6 @@ import { create } from 'zustand';
 
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 import {
-  candidatesForCell,
   createRunTimer,
   computeScoreMs,
   foldMovesToState,
@@ -23,6 +22,15 @@ import {
 } from '@cynnix-studios/sudoku-core';
 
 import { findLogicHint, type LogicHintOutcome } from '../ultimate/screens/game/logicHint';
+import {
+  candidatesForVariantCell,
+  generateSudokuXPuzzle,
+  isVariantSolved,
+  logicHintUnsupportedForVariant,
+  normalizePlayVariant,
+  subVariantIdForVariant,
+  supportsLogicHint,
+} from '../ultimate/screens/game/variantRules';
 import { loadDailyByDateKey, type DailyLoadUnavailable } from '../services/daily';
 import { freePlayPacksService } from '../services/freeplayPacks';
 import { createClientSubmissionId } from '../services/leaderboard';
@@ -167,44 +175,42 @@ type SudokuState = {
     redoStack?: UndoAction[];
   }) => void;
 
-  getSavePayload: () =>
-    | {
-        v: 1;
-        mode: 'free';
-        deviceId: string | null;
-        revision: number;
-        moves: SudokuMove[];
-        undoStack: UndoAction[];
-        redoStack: UndoAction[];
-        serializedPuzzle: string;
-        serializedSolution: string;
-        givensMask: boolean[];
-        mistakes: number;
-        hintsUsedCount: number;
-        hintBreakdown: Partial<Record<HintType, number>>;
-        runTimer: RunTimer;
-        runStatus: 'running' | 'paused' | 'completed' | 'failed';
-        difficulty: Difficulty;
-      }
-    | {
-        v: 1;
-        mode: 'daily';
-        deviceId: string | null;
-        revision: number;
-        moves: SudokuMove[];
-        undoStack: UndoAction[];
-        redoStack: UndoAction[];
-        dailyDateKey: string;
-        serializedPuzzle: string;
-        givensMask: boolean[];
-        mistakes: number;
-        hintsUsedCount: number;
-        hintBreakdown: Partial<Record<HintType, number>>;
-        runTimer: RunTimer;
-        runStatus: 'running' | 'paused' | 'completed' | 'failed';
-      }
-    | null;
+  getSavePayload: () => SavePayload | null;
 };
+
+/**
+ * Fields every save carries regardless of mode.
+ *
+ * `variantId`/`subVariantId` are the load-bearing ones: without them a Sudoku X save restores as a
+ * classic game — same digits, but the diagonals stop being enforced, stop being drawn, and a board
+ * that breaks one would win. They were already being written at runtime, but the declared type
+ * omitted them, so nothing type-checked that they survived the round trip.
+ */
+type SavePayloadCommon = {
+  v: 1;
+  deviceId: string | null;
+  revision: number;
+  moves: SudokuMove[];
+  undoStack: UndoAction[];
+  redoStack: UndoAction[];
+  serializedPuzzle: string;
+  givensMask: boolean[];
+  mistakes: number;
+  hintsUsedCount: number;
+  hintBreakdown: Partial<Record<HintType, number>>;
+  runTimer: RunTimer;
+  runStatus: 'running' | 'paused' | 'completed' | 'failed';
+  difficulty: Difficulty;
+  runId: string;
+  variantId: string;
+  subVariantId: string | null;
+  statsStartedCounted: boolean;
+  zenModeAtStart: boolean | null;
+};
+
+export type SavePayload =
+  | (SavePayloadCommon & { mode: 'free'; serializedSolution: string })
+  | (SavePayloadCommon & { mode: 'daily'; dailyDateKey: string });
 
 const GAME_KEY = 'sudoku';
 
@@ -415,7 +421,18 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     recordAbandonedIfStarted();
     // Invalidate any daily payload still in flight: it must not overwrite this fresh board.
     beginBoardInstall();
-    const pick = freePlayPacksService.getPuzzleSync(difficulty);
+
+    // When the caller does not name a variant, keep the one already being played. This is what
+    // "New Game" / "Try Again" inside a run do, and defaulting to classic there would have quietly
+    // swapped a Sudoku X player onto a classic board. A classic run stays classic either way.
+    const variant = normalizePlayVariant(meta?.variantId ?? get().variantId);
+
+    // Classic draws from the validated free-play packs (with a generator fallback); Sudoku X has no
+    // packs, so it generates. Measured at 3-25ms per tier, which is why this stays synchronous.
+    const pick =
+      variant === 'sudoku-x'
+        ? generateSudokuXPuzzle(difficulty)
+        : freePlayPacksService.getPuzzleSync(difficulty);
     const givensMask = pick.puzzle.map((v) => v !== 0);
     const nowMs = Date.now();
     set({
@@ -423,8 +440,10 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       dailyDateKey: null,
       dailyLoad: { status: 'idle' },
       dailySource: null,
-      variantId: meta?.variantId ?? 'classic',
-      subVariantId: meta?.subVariantId ?? 'classic:9x9',
+      variantId: variant,
+      // The sub-variant always describes the rule actually in play. The nav layer passes a classic
+      // default for every variant, so normalising here keeps stats buckets honest.
+      subVariantId: variant === 'sudoku-x' ? subVariantIdForVariant(variant) : meta?.subVariantId ?? 'classic:9x9',
       runId: newRunId(),
       statsStartedCounted: false,
       zenModeAtStart: null,
@@ -637,9 +656,11 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       return;
     }
 
-    // Make parity: mark completion as soon as the board matches the solution.
+    // Make parity: mark completion as soon as the board is finished.
     // (Unlocks victory UI + daily submission flows.)
-    const solved = nextPuzzle.every((v, i) => v !== 0 && v === solution[i]);
+    // Variant-aware: Sudoku X checks both diagonals too, so a full board that breaks a diagonal
+    // cannot claim a win.
+    const solved = isVariantSolved({ variant: normalizePlayVariant(get().variantId), puzzle: nextPuzzle, solution });
     if (solved) {
       get().markCompleted({ clientSubmissionId: createClientSubmissionId(), completedAtMs: ts, nowMs: ts });
     }
@@ -852,7 +873,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       redoStack: [],
     });
 
-    const solved = next.every((v, i) => v !== 0 && v === solution[i]);
+    const solved = isVariantSolved({ variant: normalizePlayVariant(get().variantId), puzzle: next, solution });
     if (solved) {
       get().markCompleted({ clientSubmissionId: createClientSubmissionId(), completedAtMs: ts, nowMs: ts });
     }
@@ -861,14 +882,18 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   },
 
   hintShowCandidates: () => {
-    const { selectedIndex, puzzle, givensMask, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
+    const { selectedIndex, puzzle, givensMask, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus, variantId } = get();
     if (runStatus !== 'running') return null;
     if (selectedIndex == null) return null;
     if (givensMask[selectedIndex]) return null;
     if ((puzzle[selectedIndex] ?? 0) !== 0) return null;
     ensureStatsStartedCounted();
 
-    const candidates = new Set<number>(candidatesForCell(puzzle as unknown as number[], selectedIndex));
+    // Variant-aware: on a Sudoku X board the classic candidate set would offer digits the diagonals
+    // forbid — a hint the player pays a score penalty for that then walks them into a mistake.
+    const candidates = new Set<number>(
+      candidatesForVariantCell(normalizePlayVariant(variantId), puzzle as unknown as number[], selectedIndex),
+    );
     if (candidates.size === 0) return null;
 
     const nextBreakdown: Partial<Record<HintType, number>> = { ...hintBreakdown };
@@ -891,9 +916,15 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   },
 
   hintExplainTechnique: () => {
-    const { puzzle, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
+    const { puzzle, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus, variantId } = get();
     if (runStatus !== 'running') return null;
     ensureStatsStartedCounted();
+
+    // The technique solver reasons over rows, columns and boxes only. On a Sudoku X board it would
+    // still produce confident steps, but they would be steps for a different puzzle — it cannot see
+    // the diagonals, so it can neither use them nor avoid contradicting them. Refuse and say why;
+    // nothing is charged, exactly like the classic "no step available" path below.
+    if (!supportsLogicHint(normalizePlayVariant(variantId))) return logicHintUnsupportedForVariant();
 
     // The technique solver decides what the next step is, from the board as it stands. It refuses
     // to answer once the player's own entries have made the board unsolvable, which is exactly the
@@ -1054,8 +1085,14 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       dailyDateKey: null,
       dailyLoad: { status: 'idle' },
       dailySource: null,
-      variantId: meta?.variantId ?? 'classic',
-      subVariantId: meta?.subVariantId ?? 'classic:9x9',
+      // A save written before variants existed has no variantId, and a save from a future build
+      // could name one this build cannot enforce. Both must land on classic rather than restore a
+      // board whose rules we would not apply. `normalizePlayVariant` is that gate.
+      variantId: normalizePlayVariant(meta?.variantId),
+      subVariantId:
+        normalizePlayVariant(meta?.variantId) === 'sudoku-x'
+          ? subVariantIdForVariant('sudoku-x')
+          : meta?.subVariantId ?? 'classic:9x9',
       runId: meta?.runId ?? newRunId(),
       statsStartedCounted: meta?.statsStartedCounted ?? false,
       zenModeAtStart: meta?.zenModeAtStart ?? null,
@@ -1134,7 +1171,9 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       hintBreakdown,
       runTimer: restoredTimer,
       runStatus: restoredStatus,
-      variantId: variantId ?? get().variantId,
+      // Daily is classic-only today, but the save still names its variant; normalise it the same
+      // way free play does so an unrecognised id can never restore as an unenforced variant.
+      variantId: normalizePlayVariant(variantId ?? get().variantId),
       subVariantId: subVariantId ?? get().subVariantId,
       runId: runId ?? get().runId,
       statsStartedCounted: statsStartedCounted ?? get().statsStartedCounted,

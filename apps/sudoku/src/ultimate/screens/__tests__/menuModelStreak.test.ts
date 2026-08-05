@@ -2,7 +2,7 @@ jest.mock('../../../services/backendConfig', () => ({
   isSupabaseConfigured: jest.fn(() => false),
 }));
 
-import { dailyStreakChipValue } from '../menuModel';
+import { dailyStreakChipValue, variantShortLabel } from '../menuModel';
 
 const TODAY = '2026-08-05';
 
@@ -65,5 +65,17 @@ describe('dailyStreakChipValue (menu Daily Challenge streak chip)', () => {
         },
       }),
     ).toBeNull();
+  });
+});
+
+describe('variantShortLabel', () => {
+  it('names Sudoku X so a saved variant game is not described as Classic', () => {
+    expect(variantShortLabel('sudoku-x')).toBe('Sudoku X');
+  });
+
+  it('treats classic, unknown and pre-variant saves as Classic', () => {
+    expect(variantShortLabel('classic')).toBe('Classic');
+    expect(variantShortLabel(undefined)).toBe('Classic');
+    expect(variantShortLabel(null)).toBe('Classic');
   });
 });

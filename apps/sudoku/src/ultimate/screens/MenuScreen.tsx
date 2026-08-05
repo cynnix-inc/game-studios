@@ -20,7 +20,13 @@ import { useSettingsStore } from '../../state/useSettingsStore';
 import { usePlayerStore } from '../../state/usePlayerStore';
 import type { UltimateScreen } from '../navigation/UltimateNavState';
 import { SudokuLogoMark } from '../components/SudokuLogoMark';
-import { dailyCardStatus, dailyStreakChipValue, shouldClearStoreRunStatsFlag, shouldShowSignInButton } from './menuModel';
+import {
+  dailyCardStatus,
+  dailyStreakChipValue,
+  shouldClearStoreRunStatsFlag,
+  shouldShowSignInButton,
+  variantShortLabel,
+} from './menuModel';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 import { getSettingsToggles } from '../../services/settingsModel';
 
@@ -194,7 +200,7 @@ export function UltimateMenuScreen({
         if (saved && saved.mode === 'free' && saved.runStatus !== 'completed') {
           setFreeHasInProgress(true);
           setFreeLastDifficulty(capitalizeDifficulty(saved.difficulty));
-          setFreeLastMode('Classic');
+          setFreeLastMode(variantShortLabel(saved.variantId));
           setFreeMistakes(saved.mistakes);
           setFreeHintsUsedCount(saved.hintsUsedCount);
           setFreeZenAtStart(saved.zenModeAtStart ?? false);

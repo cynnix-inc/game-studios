@@ -37,6 +37,7 @@ import { usePlayerStore } from '../../state/usePlayerStore';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import type { MakeTheme } from '../../theme/makeTheme';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
+import { normalizePlayVariant, subVariantIdForVariant } from './game/variantRules';
 import { MakeCard } from '../../components/make/MakeCard';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
 import {
@@ -421,6 +422,7 @@ export function UltimateGameScreen({
   const containerMaxWidth = isXl ? 1024 : isLg ? 896 : 672;
 
   const difficulty = usePlayerStore((s) => s.difficulty);
+  const variant = usePlayerStore((s) => normalizePlayVariant(s.variantId));
   const puzzle = usePlayerStore((s) => s.puzzle);
   const solution = usePlayerStore((s) => s.solution);
   const givensMask = usePlayerStore((s) => s.givensMask);
@@ -601,6 +603,12 @@ export function UltimateGameScreen({
     const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
     if (g?.__VISUAL_TEST__ === true) return;
     if (gameType !== 'daily') return;
+    // Belt and braces: the ranked daily leaderboard is classic-only. The server scores a classic
+    // board and the wire format has no field for a variant, so a variant run must never reach it.
+    // Today it cannot — Sudoku X is only reachable through Free Play, which sets gameType
+    // 'classic', and loadDaily always installs a classic board — but that is two indirect facts
+    // holding the line. This makes it one direct one that survives a nav change.
+    if (variant !== 'classic') return;
     if (!isComplete) return;
     if (!dailyDateKey) return;
     if (wroteCompletionRef.current) return;
@@ -660,7 +668,7 @@ export function UltimateGameScreen({
         // Unreadable storage: show no streak rather than a made-up one.
       }
     })();
-  }, [completedAtMs, completionClientSubmissionId, dailyDateKey, gameType, hintBreakdown, hintsUsedCount, isComplete, mistakes, nowMs, runTimer]);
+  }, [completedAtMs, completionClientSubmissionId, dailyDateKey, gameType, hintBreakdown, hintsUsedCount, isComplete, mistakes, nowMs, runTimer, variant]);
 
   // Shareable daily result. Built from the givens mask only — see dailyShareText.ts: the solution is
   // not an input, so the block cannot leak an answer. Free Play has no shared date to compare, so
@@ -824,7 +832,10 @@ export function UltimateGameScreen({
   const livesLimit = zenModeEnabled ? 11 : gameplay?.livesLimit ?? 11;
   const livesInfinite = livesLimit === 11;
   const livesRemaining = Math.max(0, livesLimit - mistakes);
-  const headerTitle = gameType === 'daily' ? 'Daily Challenge' : 'Free Play';
+  // Name the variant in the header: two boards that look alike are played under different rules,
+  // so "Free Play" alone would leave the player guessing which one they are on.
+  const variantLabel = variant === 'sudoku-x' ? 'Sudoku X' : 'Classic';
+  const headerTitle = gameType === 'daily' ? 'Daily Challenge' : variant === 'sudoku-x' ? 'Sudoku X' : 'Free Play';
   const headerDate = gameType === 'daily' ? formatDailyHeaderDate(dailyDateKey) : null;
   const headerSubtitle = headerDate ? `${difficultyLabel} · ${headerDate}` : difficultyLabel;
   // Clear ephemeral hint affordances when selection changes or after a short timeout.
@@ -1183,7 +1194,9 @@ export function UltimateGameScreen({
                         setEscalateStep(0);
                         // The new run starts running: never leave a stale "Welcome Back" overlay armed over it.
                         setAutoResumeNeeded(false);
-                        newPuzzle(difficulty);
+                        // Stay on the variant being played: "New Puzzle" in a Sudoku X run must
+                        // deal another Sudoku X board, not quietly drop back to classic.
+                        newPuzzle(difficulty, { variantId: variant, subVariantId: subVariantIdForVariant(variant) });
                       }}
                       elevation="flat"
                       radius={12}
@@ -1611,7 +1624,9 @@ export function UltimateGameScreen({
                       if (key) void usePlayerStore.getState().loadDaily(key);
                       else void usePlayerStore.getState().loadTodayDaily();
                     } else {
-                      usePlayerStore.getState().newPuzzle(difficulty);
+                      usePlayerStore
+                        .getState()
+                        .newPuzzle(difficulty, { variantId: variant, subVariantId: subVariantIdForVariant(variant) });
                     }
                     closeMenu();
                   }}
@@ -1851,7 +1866,7 @@ export function UltimateGameScreen({
                           Game Type
                         </MakeText>
                         <MakeText style={{ fontSize: 13 }}>
-                          {gameType === 'daily' ? 'Daily Challenge' : 'Classic'}
+                          {gameType === 'daily' ? 'Daily Challenge' : variantLabel}
                         </MakeText>
                       </View>
                       {zenModeEnabled ? null : (
@@ -1959,6 +1974,7 @@ export function UltimateGameScreen({
                 <SudokuGrid
                   puzzle={puzzle}
                   givensMask={givensMask}
+                  variant={variant}
                   notes={notes}
                   notesMode={notesMode}
                   selectedIndex={selectedIndex}

@@ -1,17 +1,40 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
-import { candidatesForCell, type Grid } from '@cynnix-studios/sudoku-core';
+import { type Grid } from '@cynnix-studios/sudoku-core';
 
 import type { UiSizingSettings } from '../services/settingsModel';
 import type { MakeTheme } from '../theme/makeTheme';
 
 import { computeGridHighlights } from './gridHighlight';
-import { computeGridConflicts } from './gridConflicts';
 import { MakeText } from './make/MakeText';
 import { useMakeTheme } from './make/MakeThemeProvider';
 import { buildCellAccessibilityLabel, resolveCellNotes } from '../ultimate/screens/game/gridCellDisplay';
 import { resolveGridKeyAction, type GridKeyEvent } from '../ultimate/screens/game/gridKeyAction';
+import {
+  candidatesForVariantCell,
+  conflictCellsForVariant,
+  diagonalAccessibilityPhrase,
+  diagonalForCell,
+  shouldTintDiagonal,
+  type CellDiagonal,
+  type PlayVariant,
+} from '../ultimate/screens/game/variantRules';
+import {
+  DIAGONAL_BOTH_TARGET_RATIO,
+  DIAGONAL_TARGET_RATIO,
+  diagonalTintOpacity,
+} from '../ultimate/screens/game/diagonalTint';
+
+/**
+ * The diagonal tint colour is `board.boxSeparator` — the token the board already uses to mean
+ * "structural boundary" (the 3×3 separators). It is a mid-tone neutral in all four themes, so the
+ * tint reads in light, dark and grayscale without introducing a colour a theme does not have, and
+ * it never competes with the accent that carries interaction.
+ *
+ * Its OPACITY is computed per theme rather than fixed — see diagonalTint.ts for why a fixed alpha
+ * cannot stay subtle on both a near-white and a near-black board.
+ */
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
@@ -28,6 +51,10 @@ function Cell({
   isRightEdge,
   isBottomEdge,
   given,
+  diagonal,
+  diagonalPhrase,
+  diagonalOpacity,
+  diagonalOpacityBoth,
   cellSize,
   numberFontSize,
   noteFontSize,
@@ -48,6 +75,14 @@ function Cell({
   isRightEdge: boolean;
   isBottomEdge: boolean;
   given: boolean;
+  /** Which variant diagonals this cell sits on. `'none'` for every cell in a classic game. */
+  diagonal: CellDiagonal;
+  /** Pre-built screen-reader phrase for `diagonal` (empty when there is nothing to announce). */
+  diagonalPhrase: string;
+  /** Theme-calibrated tint strength for a cell on one diagonal. */
+  diagonalOpacity: number;
+  /** Theme-calibrated tint strength for the centre cell, which is on both. */
+  diagonalOpacityBoth: number;
   cellSize: number;
   numberFontSize: number;
   noteFontSize: number;
@@ -92,14 +127,20 @@ function Cell({
       accessibilityRole="button"
       // The accessible name replaces the rendered digit for assistive tech, so it has to carry the
       // full state of the cell (value/emptiness, notes, given vs entered, conflict, selection).
-      accessibilityLabel={buildCellAccessibilityLabel({
-        index: i,
-        value,
-        given,
-        selected,
-        notes,
-        hasConflict,
-      })}
+      // The diagonal phrase is appended rather than baked into buildCellAccessibilityLabel so the
+      // classic label is character-for-character what it always was. For Sudoku X it is essential:
+      // the tint tells a sighted player why a digit was rejected, and this is the only way a
+      // screen-reader player can learn the same thing.
+      accessibilityLabel={
+        buildCellAccessibilityLabel({
+          index: i,
+          value,
+          given,
+          selected,
+          notes,
+          hasConflict,
+        }) + (diagonalPhrase ? `, ${diagonalPhrase}` : '')
+      }
       style={(state) => {
         const hovered =
           Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
@@ -125,6 +166,21 @@ function Cell({
         };
       }}
     >
+      {/* Variant diagonals: a faint structural tint UNDER everything else.
+          Suppressed on a conflicting cell — muting the red that says "this is wrong" to show
+          background structure would trade an alert for decoration. Screen readers still get the
+          diagonal from the label, so no information is lost. */}
+      {shouldTintDiagonal(diagonal, hasConflict) ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundColor: board.boxSeparator,
+            opacity: diagonal === 'both' ? diagonalOpacityBoth : diagonalOpacity,
+          }}
+        />
+      ) : null}
       {/* Selection: inset 2px accent ring (drawn as an overlay so minor lines stay intact). */}
       {selected ? (
         <View
@@ -186,6 +242,7 @@ type InputMeta = { autoAdvanceDirection?: 'forward' | 'backward' };
 export function SudokuGrid({
   puzzle,
   givensMask,
+  variant = 'classic',
   notes,
   notesMode,
   selectedIndex,
@@ -206,6 +263,11 @@ export function SudokuGrid({
 }: {
   puzzle: Grid;
   givensMask: boolean[];
+  /**
+   * Which rule set the board is played under. Drives conflict detection, auto-candidates and the
+   * diagonal markings. Defaults to classic so every existing caller is unaffected.
+   */
+  variant?: PlayVariant;
   notes?: Array<Set<number>>;
   notesMode?: boolean;
   selectedIndex: number | null;
@@ -280,16 +342,29 @@ export function SudokuGrid({
     const out: Array<ReadonlySet<number>> = Array.from({ length: 81 }, () => new Set<number>());
     for (let i = 0; i < 81; i++) {
       if (puzzle[i] !== 0) continue;
-      const candidates = candidatesForCell(puzzle as unknown as number[], i);
+      const candidates = candidatesForVariantCell(variant, puzzle as unknown as number[], i);
       out[i] = new Set<number>(candidates);
     }
     return out;
-  }, [autoCandidatesEnabled, puzzle]);
+  }, [autoCandidatesEnabled, puzzle, variant]);
 
+  // Calibrated once per theme from the board's own tokens, so the diagonals read as the same amount
+  // of "quiet" whether the board is near-white or near-black.
+  const diagonalOpacity = useMemo(
+    () => diagonalTintOpacity(makeTheme.board.cell, makeTheme.board.boxSeparator, DIAGONAL_TARGET_RATIO),
+    [makeTheme.board.cell, makeTheme.board.boxSeparator],
+  );
+  const diagonalOpacityBoth = useMemo(
+    () => diagonalTintOpacity(makeTheme.board.cell, makeTheme.board.boxSeparator, DIAGONAL_BOTH_TARGET_RATIO),
+    [makeTheme.board.cell, makeTheme.board.boxSeparator],
+  );
+
+  // Variant-aware: a diagonal clash has to be flagged exactly like a row/column/box clash, or the
+  // board would silently accept a move that breaks a rule it drew on screen.
   const conflicts = useMemo(() => {
     if (!showConflicts) return null;
-    return computeGridConflicts(puzzle);
-  }, [puzzle, showConflicts]);
+    return conflictCellsForVariant(variant, puzzle as unknown as number[]);
+  }, [puzzle, showConflicts, variant]);
 
   const handleKey = useCallback(
     (event: GridKeyEvent, preventDefault?: () => void) => {
@@ -347,8 +422,14 @@ export function SudokuGrid({
   return (
     <Pressable
       focusable
-      accessibilityLabel="Sudoku grid"
-      accessibilityHint={`Use arrow keys to move between cells. Use number keys 1 through 9 to enter. Use Backspace or Delete to clear. Notes mode is ${notesMode ? 'on' : 'off'}.`}
+      accessibilityLabel={variant === 'sudoku-x' ? 'Sudoku X grid' : 'Sudoku grid'}
+      // The extra rule is stated up front for Sudoku X: it changes which moves are legal, so a
+      // screen-reader player needs it before they start entering digits, not after a rejection.
+      accessibilityHint={`${
+        variant === 'sudoku-x'
+          ? 'Sudoku X: both main diagonals must each contain 1 through 9, in addition to the usual rows, columns and boxes. '
+          : ''
+      }Use arrow keys to move between cells. Use number keys 1 through 9 to enter. Use Backspace or Delete to clear. Notes mode is ${notesMode ? 'on' : 'off'}.`}
       onFocus={() => {
         // RN-web may focus this wrapper on pointer click; emulate focus-visible by only
         // showing the ring when focus did not originate from a pointer down.
@@ -452,6 +533,10 @@ export function SudokuGrid({
                             isRightEdge={isRightEdge}
                             isBottomEdge={isBottomEdge}
                             given={!!givensMask[i]}
+                            diagonal={diagonalForCell(variant, i)}
+                            diagonalPhrase={diagonalAccessibilityPhrase(variant, i)}
+                            diagonalOpacity={diagonalOpacity}
+                            diagonalOpacityBoth={diagonalOpacityBoth}
                             cellSize={cellSize}
                             numberFontSize={numberFontSize}
                             noteFontSize={noteFontSize}

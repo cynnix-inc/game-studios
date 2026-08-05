@@ -82,3 +82,15 @@ export function dailyStreakChipValue(state: DailyStreakLoadState): number | null
   const streak = computeDailyStreak({ todayKey: state.todayKey, byDateKey: state.byDateKey });
   return streak > 0 ? streak : null;
 }
+
+/**
+ * Label for the Free Play resume card's "difficulty • mode" line.
+ *
+ * The card used to hard-code "Classic", so a saved Sudoku X game was described
+ * as Classic on the home screen even though resuming it correctly restored the
+ * variant. Saves written before variants existed carry no id and are Classic.
+ */
+export function variantShortLabel(variantId: string | null | undefined): string {
+  if (variantId === 'sudoku-x') return 'Sudoku X';
+  return 'Classic';
+}

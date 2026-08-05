@@ -15,6 +15,7 @@ import { updateLocalSettings } from '../../services/settings';
 import { getSettingsToggles, setSettingsToggles } from '../../services/settingsModel';
 import type { UltimateDifficulty } from '../navigation/UltimateNavState';
 import { VARIANT_DEFINITIONS, type UltimateVariant } from '../variants';
+import { exactCluesForVariantDifficulty, normalizePlayVariant } from './game/variantRules';
 
 type Mode = 'classic' | 'zen';
 
@@ -102,6 +103,23 @@ const DIFFICULTIES: readonly DifficultyCard[] = [
   },
 ];
 
+/**
+ * Sudoku X tier descriptions.
+ *
+ * These deliberately describe CLUE COUNT and nothing else. Sudoku X tiers are generated to an exact
+ * clue target with a guaranteed unique solution; they are not technique-rated, so no copy here may
+ * promise which methods a board will need. The classic descriptions above are not reused for the
+ * same reason: they were written for a different, higher clue ladder.
+ */
+const SUDOKU_X_DESCRIPTIONS: Record<UltimateDifficulty, string> = {
+  novice: 'The most clues we give. Room to get used to the diagonals.',
+  skilled: 'Fewer clues than Novice.',
+  advanced: 'Sparser again. The diagonals carry more of the work.',
+  expert: 'Few clues. Expect slower going.',
+  fiendish: 'Very few clues.',
+  ultimate: 'The fewest clues we generate for Sudoku X.',
+};
+
 export function UltimateFreePlaySetupScreen({
   selectedVariant,
   onBack,
@@ -117,6 +135,8 @@ export function UltimateFreePlaySetupScreen({
   const { theme: makeTheme } = useMakeTheme();
 
   const variantDef = VARIANT_DEFINITIONS[selectedVariant];
+  const playVariant = normalizePlayVariant(selectedVariant);
+  const isSudokuX = playVariant === 'sudoku-x';
   const settings = useSettingsStore((s) => s.settings);
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
 
@@ -243,10 +263,26 @@ export function UltimateFreePlaySetupScreen({
           <MakeText weight="semibold" style={{ marginBottom: 10, fontSize: 16 }}>
             Select Difficulty
           </MakeText>
+          {/* Sudoku X tiers are clue-count tiers, not technique-rated ones, and they are a
+              different ladder from Classic's. Saying so here is the difference between a label and
+              a claim we cannot back. */}
+          {isSudokuX ? (
+            <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 17, marginBottom: 10 }}>
+              Sudoku X tiers are set by how many clues you start with, not by which solving
+              techniques a board needs. They are a different scale from Classic — Sudoku X Expert is
+              not the same as Classic Expert. Every board has exactly one solution.
+            </MakeText>
+          ) : null}
           <View style={{ flexDirection: isLg ? 'row' : 'column', flexWrap: isLg ? 'wrap' : 'nowrap', gap: 12 }}>
             {DIFFICULTIES.map((d) => {
               const Icon = d.icon;
               const cardWidth = isLg ? '32%' : isMd ? '48%' : '100%';
+              // Sudoku X has its OWN clue ladder (34/30/27/24/22/20). The classic ranges shown for
+              // the same tier names are much higher and would be plainly wrong here: the two
+              // diagonals are extra constraint, so a classic clue count makes a far easier board.
+              const exactClues = exactCluesForVariantDifficulty(playVariant, d.level);
+              const cluesLabel = exactClues == null ? d.clues : String(exactClues);
+              const description = isSudokuX ? SUDOKU_X_DESCRIPTIONS[d.level] : d.description;
               return (
                 <Pressable
                   key={d.level}
@@ -298,7 +334,7 @@ export function UltimateFreePlaySetupScreen({
                           </View>
 
                           <MakeText tone="secondary" style={{ fontSize: 12, lineHeight: 16 }}>
-                            {d.description}
+                            {description}
                           </MakeText>
 
                           <View
@@ -314,7 +350,7 @@ export function UltimateFreePlaySetupScreen({
                             <MakeText tone="muted" style={{ fontSize: 11 }}>
                               Clues
                             </MakeText>
-                            <MakeText style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>{d.clues}</MakeText>
+                            <MakeText style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>{cluesLabel}</MakeText>
                           </View>
 
                           {Platform.OS === 'web' ? (
@@ -334,10 +370,17 @@ export function UltimateFreePlaySetupScreen({
           </View>
         </View>
 
-        {/* Grid size: only 9×9 exists today, so it reads as quiet text (no disabled option wall). */}
+        {/* Only one grid size and one diagonal layout exist, so both read as quiet statements of
+            fact rather than choosers. There is deliberately no sub-variant picker: offering options
+            the engine cannot generate would mean silently playing something else. */}
         {variantDef.subVariants?.type === 'grid-size' ? (
           <MakeText tone="muted" style={{ fontSize: 12 }}>
             Grid size: 9×9
+          </MakeText>
+        ) : null}
+        {isSudokuX ? (
+          <MakeText tone="muted" style={{ fontSize: 12 }}>
+            Diagonals: both main diagonals, each holding 1–9
           </MakeText>
         ) : null}
 
