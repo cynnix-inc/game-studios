@@ -37,6 +37,7 @@ import { usePlayerStore } from '../../state/usePlayerStore';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import type { MakeTheme } from '../../theme/makeTheme';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
+import { nextCorrection, NO_CORRECTION } from './game/fixedTooltipCorrection';
 import { normalizePlayVariant, subVariantIdForVariant } from './game/variantRules';
 import { MakeCard } from '../../components/make/MakeCard';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
@@ -190,21 +191,44 @@ function MenuInfoHelp({ text, label, theme: makeTheme }: { text: string; label: 
   const [pinned, setPinned] = React.useState(false);
   const [anchor, setAnchor] = React.useState<{ right: number; bottom: number } | null>(null);
   const iconRef = React.useRef<View | null>(null);
+  const tipRef = React.useRef<View | null>(null);
+  // The menu drawer animates with a transform, which makes it a containing block
+  // for `position: fixed` children — so the viewport coordinates below are applied
+  // to the drawer's origin and the tooltip lands elsewhere (measured: 238px off).
+  // Correct by measuring where it actually rendered rather than guessing which
+  // ancestor captured it.
+  const [correction, setCorrection] = React.useState(NO_CORRECTION);
   const { width: windowWidth } = useWindowDimensions();
 
-  if (Platform.OS === 'web') {
-    const isShown = (open || pinned) && anchor != null;
-    // The tooltip used to be anchored inside the row, which the settings card clips
-    // (MakeCard sets overflow: hidden), cutting off the start of every sentence. Position it
-    // against the viewport from the icon's measured position instead, clamped to stay on screen.
-    const tooltipWidth = Math.max(160, Math.min(240, windowWidth - 32));
-    const tooltipLeft = anchor
-      ? Math.max(16, Math.min(anchor.right - tooltipWidth, Math.max(16, windowWidth - tooltipWidth - 16)))
-      : 0;
+  const isShown = (open || pinned) && anchor != null;
+  // The tooltip used to be anchored inside the row, which the settings card clips
+  // (MakeCard sets overflow: hidden), cutting off the start of every sentence. Position it
+  // against the viewport from the icon's measured position instead, clamped to stay on screen.
+  const tooltipWidth = Math.max(160, Math.min(240, windowWidth - 32));
+  const tooltipLeft = anchor
+    ? Math.max(16, Math.min(anchor.right - tooltipWidth, Math.max(16, windowWidth - tooltipWidth - 16)))
+    : 0;
 
+  // Hooks must run unconditionally, so this lives above the platform branch and
+  // no-ops off web (where nothing sets a tooltip ref).
+  React.useLayoutEffect(() => {
+    if (!isShown || !anchor) return;
+    const node = tipRef.current as unknown as { getBoundingClientRect?: () => { top: number; left: number } } | null;
+    if (!node?.getBoundingClientRect) return;
+    const rect = node.getBoundingClientRect();
+    const next = nextCorrection(
+      correction,
+      { x: tooltipLeft, y: anchor.bottom + 6 },
+      { x: rect.left, y: rect.top },
+    );
+    if (next) setCorrection(next);
+  }, [isShown, anchor, tooltipLeft, correction]);
+
+  if (Platform.OS === 'web') {
     const showTooltip = () => {
       iconRef.current?.measureInWindow?.((x, y, w, h) => {
         setAnchor({ right: x + w, bottom: y + h });
+        setCorrection(NO_CORRECTION);
       });
       setOpen(true);
     };
@@ -237,6 +261,7 @@ function MenuInfoHelp({ text, label, theme: makeTheme }: { text: string; label: 
 
         {isShown && anchor ? (
           <View
+            ref={tipRef}
             // hover tooltips should not steal pointer events; keeps hover stable and matches Make's lightweight feel
             pointerEvents="none"
             style={{
@@ -250,8 +275,8 @@ function MenuInfoHelp({ text, label, theme: makeTheme }: { text: string; label: 
               backgroundColor: makeTheme.card.background,
               ...({
                 position: 'fixed',
-                top: anchor.bottom + 6,
-                left: tooltipLeft,
+                top: anchor.bottom + 6 + correction.y,
+                left: tooltipLeft + correction.x,
                 zIndex: 100,
                 backdropFilter: 'blur(14px)',
                 boxShadow: '0 10px 28px rgba(0,0,0,0.25)',
