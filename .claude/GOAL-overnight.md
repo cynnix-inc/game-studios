@@ -48,6 +48,19 @@ create it from `consolidation` and work there.
   enforcement, conflict highlighting, its own difficulty handling, tests, and
   a variant card that works. If it can't get there, skip it and say so — a
   second "Coming Soon" card is forbidden (working agreement #8: no vaporware).
+- **PWA installability (owner-requested, promote to a committed item):** make
+  the web app installable to the home screen and run fullscreen. The manifest
+  (display: standalone) and icons already exist in apps/sudoku/public — add:
+  a service worker (cache-first for the hashed bundle + puzzles, network-first
+  for index.html; registered from the web entry), a maskable icon variant,
+  iOS meta tags (apple-mobile-web-app-capable, status-bar-style matching
+  Midnight #10161A), and a small dismissible "Install this game" hint in the
+  app when the browser reports install eligibility. Verify with Playwright:
+  manifest fetch 200, SW registers, page works offline after first load.
+  NOTE on notifications: full push notifications need server-side subscription
+  storage (a database change — forbidden overnight). Ship the service-worker
+  groundwork now and put a concrete push-notification plan (VAPID, subscription
+  table, daily-reminder sender) in the gap-analysis doc instead.
 - **Cheap high-impact polish candidates** (pick what fits): hint explanations
   that name the technique (pairs with the technique solver), Wordle-style
   shareable daily result (emoji grid + time, copy button on the completion
