@@ -20,7 +20,7 @@ import { useSettingsStore } from '../../state/useSettingsStore';
 import { usePlayerStore } from '../../state/usePlayerStore';
 import type { UltimateScreen } from '../navigation/UltimateNavState';
 import { SudokuLogoMark } from '../components/SudokuLogoMark';
-import { dailyCardStatus, shouldClearStoreRunStatsFlag, shouldShowSignInButton } from './menuModel';
+import { dailyCardStatus, dailyStreakChipValue, shouldClearStoreRunStatsFlag, shouldShowSignInButton } from './menuModel';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 import { getSettingsToggles } from '../../services/settingsModel';
 
@@ -157,7 +157,9 @@ export function UltimateMenuScreen({
   const dailyEntryEnabled = true;
 
   const [dailyStatus, setDailyStatus] = React.useState<'play' | 'resume' | 'completed'>('play');
-  const [dailyStreak, setDailyStreak] = React.useState(0);
+  // null = the local completion index hasn't loaded yet; the card must show no
+  // chip rather than a fake "0" while this is null.
+  const [dailyStreak, setDailyStreak] = React.useState<number | null>(null);
   const [freeLastDifficulty, setFreeLastDifficulty] = React.useState('Medium');
   const [freeLastMode, setFreeLastMode] = React.useState('Classic');
   const [freeHasInProgress, setFreeHasInProgress] = React.useState(false);
@@ -185,8 +187,9 @@ export function UltimateMenuScreen({
         // A failed daily (out of lives) has nothing to resume — offering "Resume"
         // would drop the player straight onto the Game Over overlay.
         setDailyStatus(dailyCardStatus({ todayKey, completedToday: completed, saved }));
-        // The Daily Challenge screen owns the streak stat; the menu card keeps it hidden.
-        setDailyStreak(0);
+        // Same source of truth as the Daily Challenges screen (the local completion
+        // index), routed through the same `computeDailyStreak` — see menuModel.ts.
+        setDailyStreak(dailyStreakChipValue({ status: 'ready', todayKey, byDateKey: completion.byDateKey }));
 
         if (saved && saved.mode === 'free' && saved.runStatus !== 'completed') {
           setFreeHasInProgress(true);

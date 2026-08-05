@@ -44,7 +44,8 @@ export function DailyChallengeCard({
 }: {
   nowMs: number;
   status: 'play' | 'resume' | 'completed';
-  streak: number;
+  /** null = streak not known yet (still loading) — renders no chip, never a fake 0. */
+  streak: number | null;
   onPlay: () => void;
   onOpenCalendar?: () => void;
   dailyEntryEnabled: boolean;
@@ -55,6 +56,7 @@ export function DailyChallengeCard({
   const timeRemaining = formatCountdown(nowMs);
 
   const cardDisabled = !dailyEntryEnabled;
+  const showStreakChip = typeof streak === 'number' && streak > 0;
   const isCompleted = status === 'completed';
   const isResume = status === 'resume';
 
@@ -71,7 +73,7 @@ export function DailyChallengeCard({
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
             <View style={{ width: isMd ? 32 : 28, height: isMd ? 32 : 28, position: 'relative' }}>
               <Calendar width={isMd ? 32 : 28} height={isMd ? 32 : 28} color={makeTheme.accent} />
-              {streak > 0 ? (
+              {showStreakChip ? (
                 <View
                   style={{
                     position: 'absolute',

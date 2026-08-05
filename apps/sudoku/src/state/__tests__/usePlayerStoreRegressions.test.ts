@@ -27,7 +27,7 @@ jest.mock('../../services/freeplayPacks', () => ({
   },
 }));
 
-import { serializeGrid } from '@cynnix-studios/sudoku-core';
+import { generateRatedFreePlay, serializeGrid } from '@cynnix-studios/sudoku-core';
 
 import { usePlayerStore } from '../usePlayerStore';
 import { useSettingsStore } from '../useSettingsStore';
@@ -138,23 +138,59 @@ describe('F6: the Logic hint teaches instead of naming the answer', () => {
     resetStoreForTest();
   });
 
-  it('does not state the digit for a naked single', () => {
-    // Row 0 holds 1..8 in columns 1..8, so cell 0 can only be 9.
-    const puzzle = makeGrid(0);
-    for (let d = 1; d <= 8; d++) puzzle[d] = d;
-    usePlayerStore.setState({ puzzle: puzzle as unknown as never, selectedIndex: 0 } as never);
+  /** A real, uniquely-solvable board — the only kind the technique solver will reason about. */
+  function installRealBoard() {
+    const generated = generateRatedFreePlay('novice', { seedString: 'us3:store-logic-hint:1' });
+    usePlayerStore.setState({
+      puzzle: generated.puzzle as unknown as never,
+      solution: generated.solution as unknown as never,
+      givensMask: generated.givensMask,
+      selectedIndex: null,
+    } as never);
+    return generated;
+  }
+
+  it('names a technique and never states the digit that goes in the square it points at', () => {
+    const generated = installRealBoard();
 
     const res = usePlayerStore.getState().hintExplainTechnique();
 
     expect(res).not.toBeNull();
-    expect(res?.cell).toBe(0);
-    expect(res?.candidates.has(9)).toBe(true);
-    // The explanation is priced as "explain_technique"; it must not sell the placement.
-    expect(res?.explanation).not.toMatch(/9/);
-    expect(res?.explanation.toLowerCase()).toContain('row');
-    expect(res?.explanation.toLowerCase()).toContain('column');
+    if (res?.kind !== 'step') throw new Error('expected a teachable step');
+    // The technique is named, and the square it is about is selected for the player.
+    expect(res.title.length).toBeGreaterThan(0);
+    expect(res.focusCell).not.toBeNull();
+    expect(usePlayerStore.getState().selectedIndex).toBe(res.focusCell);
+
+    // The explanation is priced as "explain_technique"; it must not sell the placement. A step that
+    // places a digit carries no digits at all, so it cannot name the answer even by accident.
+    const answer = generated.solution[res.focusCell as number] as number;
+    expect(res.placesDigit).toBe(true);
+    expect(res.digits).toEqual([]);
+    expect(res.body).not.toMatch(/[0-9]/);
+    expect(res.body).not.toContain(String(answer));
+
     // Still charged as a technique explanation (scoring parity with the server is unchanged).
     expect(usePlayerStore.getState().hintBreakdown.explain_technique).toBe(1);
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(1);
+  });
+
+  it('charges nothing when a wrong entry has made the board unsolvable', () => {
+    const generated = installRealBoard();
+    const puzzle = (generated.puzzle as unknown as number[]).slice();
+    const empty = puzzle.findIndex((v) => v === 0);
+    // Any digit but the true one leaves a board that cannot be finished.
+    puzzle[empty] = (((generated.solution[empty] as number) % 9) + 1) as number;
+    usePlayerStore.setState({ puzzle: puzzle as unknown as never } as never);
+
+    const res = usePlayerStore.getState().hintExplainTechnique();
+
+    expect(res?.kind).toBe('unavailable');
+    if (res?.kind !== 'unavailable') throw new Error('expected an honest refusal');
+    expect(res.body.length).toBeGreaterThan(20);
+    // Nothing was taught, so nothing may be charged.
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(0);
+    expect(usePlayerStore.getState().hintBreakdown.explain_technique).toBeUndefined();
   });
 });
 

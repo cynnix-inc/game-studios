@@ -18,7 +18,14 @@ jest.mock('../../services/daily', () => ({
 import { usePlayerStore } from '../usePlayerStore';
 import { trackEvent } from '../../services/telemetry';
 import { useSettingsStore } from '../../state/useSettingsStore';
-import { assertPuzzleSolutionContract, getRunTimerElapsedMs, serializeGrid, type RunTimer, type SudokuMove } from '@cynnix-studios/sudoku-core';
+import {
+  assertPuzzleSolutionContract,
+  generateRatedFreePlay,
+  getRunTimerElapsedMs,
+  serializeGrid,
+  type RunTimer,
+  type SudokuMove,
+} from '@cynnix-studios/sudoku-core';
 
 function makeGrid(fill: number): number[] {
   return Array.from({ length: 81 }, () => fill);
@@ -183,19 +190,25 @@ describe('usePlayerStore: hint types (Make)', () => {
     expect(usePlayerStore.getState().hintBreakdown.show_candidates).toBe(1);
   });
 
-  it('explain_technique records a hint and selects a suggested cell', () => {
+  it('explain_technique records a hint and selects the square the step is about', () => {
+    // A real, uniquely-solvable board: the technique solver only reasons about those, which is what
+    // stops it teaching a step on a board a wrong entry has already ruined.
+    const generated = generateRatedFreePlay('novice', { seedString: 'us3:store-logic-hint:1' });
     usePlayerStore.setState({
-      puzzle: makeSingleCandidatePuzzle() as unknown as never,
-      selectedIndex: 0,
-      givensMask: Array.from({ length: 81 }, () => false),
+      puzzle: generated.puzzle as unknown as never,
+      solution: generated.solution as unknown as never,
+      givensMask: generated.givensMask,
+      selectedIndex: null,
     } as never);
 
     const res = usePlayerStore.getState().hintExplainTechnique();
 
     expect(res).not.toBeNull();
-    expect(res?.cell).toBe(0);
-    expect(res?.candidates.has(9)).toBe(true);
-    expect(usePlayerStore.getState().selectedIndex).toBe(0);
+    expect(res?.kind).toBe('step');
+    if (res?.kind !== 'step') throw new Error('expected a teachable step');
+    expect(res.title.length).toBeGreaterThan(0);
+    expect(res.focusCell).not.toBeNull();
+    expect(usePlayerStore.getState().selectedIndex).toBe(res.focusCell);
     expect(usePlayerStore.getState().hintsUsedCount).toBe(1);
     expect(usePlayerStore.getState().hintBreakdown.explain_technique).toBe(1);
   });

@@ -4,11 +4,13 @@ import { BlurView } from 'expo-blur';
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
+  Check,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Edit3,
+  Flame,
   Gamepad2,
   Heart,
   Info,
@@ -17,22 +19,19 @@ import {
   LogOut,
   Maximize2,
   Menu,
-  Music,
   Play,
   RotateCcw,
+  Trophy,
   Undo2,
-  Vibrate,
-  Volume2,
 } from 'lucide-react-native';
 
-import { computeScoreMs, getRunTimerElapsedMs } from '@cynnix-studios/sudoku-core';
+import { computeScoreMs, getRunTimerElapsedMs, nowUtcDateKey } from '@cynnix-studios/sudoku-core';
 import { theme } from '@cynnix-studios/ui';
 
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
-import { Slider } from '../../components/Slider';
 import { SudokuGrid } from '../../components/SudokuGrid';
 import { usePlayerStore } from '../../state/usePlayerStore';
 import { useSettingsStore } from '../../state/useSettingsStore';
@@ -42,12 +41,10 @@ import { MakeCard } from '../../components/make/MakeCard';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
 import {
   UI_SIZING_LIMITS,
-  getAudioSettings,
   getGridHighlightSettings,
   getGameplaySettings,
   getSettingsToggles,
   getUiSizingSettings,
-  setAudioSettings,
   setGameplaySettings,
   setSettingsToggles,
   type HintMode,
@@ -65,6 +62,10 @@ import {
 import { MakeDigitPad } from '../components/MakeDigitPad';
 import { runDailyCompletion } from './game/dailyCompletionPipeline';
 import { announceForScreenReaders, trapFocusWithin } from './game/overlayAccessibility';
+import { browserClipboardEnv, copyTextToClipboard } from './game/clipboard';
+import { buildDailyShareText } from './game/dailyShareText';
+import { computeDailyStreak } from './daily/streakModel';
+import { celebrationTimings, type CelebrationTimings } from '../motion/celebration';
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
@@ -93,6 +94,85 @@ function hintModeLabel(mode: HintMode): string {
 
 function Divider({ color }: { color: string }) {
   return <View style={{ height: 1, backgroundColor: color, opacity: 0.9 }} />;
+}
+
+/**
+ * The win badge: a trophy on a warm halo.
+ *
+ * Module scope for the same reason as the components below — the screen re-renders every second
+ * while the timer runs, and a component declared inside it would be a new type on every tick,
+ * restarting the animation forever.
+ *
+ * With reduced motion the badge renders in its final state: same trophy, same halo, no movement.
+ * The celebration is decoration only; every number on the card is text.
+ */
+function CelebrationBadge({ size, color, timings }: { size: number; color: string; timings: CelebrationTimings }) {
+  const pop = React.useRef(new Animated.Value(timings.animate ? 0 : 1)).current;
+  const pulse = React.useRef(new Animated.Value(0)).current;
+
+  React.useEffect(() => {
+    if (!timings.animate) {
+      pop.setValue(1);
+      pulse.setValue(0);
+      return;
+    }
+    const animation = Animated.parallel([
+      Animated.timing(pop, {
+        toValue: 1,
+        duration: timings.iconPopMs,
+        easing: Easing.out(Easing.back(1.6)),
+        useNativeDriver: Platform.OS !== 'web',
+      }),
+      Animated.loop(
+        Animated.timing(pulse, {
+          toValue: 1,
+          duration: timings.ringPulseMs,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+        { iterations: timings.ringPulses },
+      ),
+    ]);
+    animation.start();
+    return () => animation.stop();
+  }, [pop, pulse, timings]);
+
+  const badge = Math.round(size * 1.8);
+
+  return (
+    <View style={{ width: badge, height: badge, alignItems: 'center', justifyContent: 'center' }}>
+      {/* Static halo: present in both motion modes so the badge never depends on animation to read. */}
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          width: badge,
+          height: badge,
+          borderRadius: 999,
+          backgroundColor: color,
+          opacity: 0.14,
+        }}
+      />
+      {timings.animate ? (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            width: badge,
+            height: badge,
+            borderRadius: 999,
+            borderWidth: 2,
+            borderColor: color,
+            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 0] }),
+            transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.45] }) }],
+          }}
+        />
+      ) : null}
+      <Animated.View style={{ transform: [{ scale: pop }] }}>
+        <Trophy width={size} height={size} color={color} />
+      </Animated.View>
+    </View>
+  );
 }
 
 /**
@@ -491,6 +571,13 @@ export function UltimateGameScreen({
   const timeLabel = formatElapsedSecondsMMSS(elapsedSeconds);
   const difficultyLabel = capitalizeDifficulty(difficulty);
 
+  // Daily streak shown on the win card. Null until it has actually been read back from the stored
+  // completion index — the card shows nothing rather than a number we have not verified. The date it
+  // was computed for travels with it, so it can never be shown against a different run.
+  const [dailyStreak, setDailyStreak] = React.useState<{ dateKey: string; value: number } | null>(null);
+  const [shareCopyState, setShareCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
+  const winTimings = celebrationTimings({ reducedMotion });
+
   // Persist daily completion state for the redesigned Daily Challenges screen.
   const wroteCompletionRef = React.useRef(false);
   const completionAttemptsRef = React.useRef(0);
@@ -542,9 +629,58 @@ export function UltimateGameScreen({
       if (outcome.status === 'error') {
         completionAttemptsRef.current += 1;
         if (completionAttemptsRef.current < 3) wroteCompletionRef.current = false;
+        return;
+      }
+
+      // Streak for the win card, read back from the stored completion index AFTER this run was
+      // written to it — so the number on screen is the same one the Daily screen will show.
+      // Archive days do not count towards the streak (the calendar says so), so a replay of an
+      // older date shows no streak at all rather than today's unrelated number.
+      const todayKey = nowUtcDateKey(Date.now());
+      if (dailyDateKey !== todayKey) return;
+      try {
+        const index = await readDailyCompletionIndex();
+        setDailyStreak({ dateKey: todayKey, value: computeDailyStreak({ todayKey, byDateKey: index.byDateKey }) });
+      } catch {
+        // Unreadable storage: show no streak rather than a made-up one.
       }
     })();
   }, [completedAtMs, completionClientSubmissionId, dailyDateKey, gameType, hintBreakdown, hintsUsedCount, isComplete, mistakes, nowMs, runTimer]);
+
+  // Shareable daily result. Built from the givens mask only — see dailyShareText.ts: the solution is
+  // not an input, so the block cannot leak an answer. Free Play has no shared date to compare, so
+  // there is nothing honest to post about it.
+  const shareText = React.useMemo(() => {
+    if (gameType !== 'daily') return null;
+    if (!isComplete) return null;
+    if (!dailyDateKey) return null;
+    return buildDailyShareText({
+      dateKey: dailyDateKey,
+      difficultyLabel,
+      elapsedMs: getRunTimerElapsedMs(runTimer, completedAtMs ?? nowMs),
+      mistakes,
+      hintsUsed: hintsUsedCount,
+      givensMask,
+    });
+  }, [completedAtMs, dailyDateKey, difficultyLabel, gameType, givensMask, hintsUsedCount, isComplete, mistakes, nowMs, runTimer]);
+
+  const onSharePress = React.useCallback(() => {
+    if (!shareText) return;
+    // Native has no clipboard here (no dependency for it): the button is web-only and the block is
+    // rendered for manual selection instead.
+    if (Platform.OS !== 'web') return;
+    void (async () => {
+      const ok = await copyTextToClipboard(shareText, browserClipboardEnv());
+      setShareCopyState(ok ? 'copied' : 'failed');
+      announceForScreenReaders(ok ? 'Result copied to the clipboard.' : 'Copy was blocked. The result text is shown so it can be selected.');
+    })();
+  }, [shareText]);
+
+  React.useEffect(() => {
+    if (shareCopyState === 'idle') return;
+    const t = setTimeout(() => setShareCopyState('idle'), 2500);
+    return () => clearTimeout(t);
+  }, [shareCopyState]);
 
   const openMenu = React.useCallback(() => {
     setMenuOpen(true);
@@ -559,7 +695,9 @@ export function UltimateGameScreen({
 
   const [hintPickerOpen, setHintPickerOpen] = React.useState(false);
   const [hintCandidates, setHintCandidates] = React.useState<{ cell: number; candidates: ReadonlySet<number>; untilMs: number } | null>(null);
-  const [hintLogic, setHintLogic] = React.useState<{ title: string; body: string } | null>(null);
+  // `taught` separates a real technique lesson (title is the technique's name) from the honest
+  // "there is no step here" message, which is deliberately not charged as a hint.
+  const [hintLogic, setHintLogic] = React.useState<{ title: string; body: string; taught: boolean; footer: string | null } | null>(null);
   const [escalateStep, setEscalateStep] = React.useState<0 | 1 | 2>(0);
 
   // Web: allow Esc to close the in-game menu (even when the grid isn't focused).
@@ -613,7 +751,6 @@ export function UltimateGameScreen({
     outputRange: [-Math.max(0, menuPanelHeight), headerHeight],
   });
 
-  const [audioExpanded, setAudioExpanded] = React.useState(false);
   const [gameplayExpanded, setGameplayExpanded] = React.useState(false);
   const [gridCustomizerOpen, setGridCustomizerOpen] = React.useState(false);
 
@@ -666,7 +803,6 @@ export function UltimateGameScreen({
   const settings = useSettingsStore((s) => s.settings);
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
   const toggles = settings ? getSettingsToggles(settings) : null;
-  const audio = settings ? getAudioSettings(settings) : null;
   const gameplay = settings ? getGameplaySettings(settings) : null;
   const zenModeEnabled = !!toggles?.zenMode;
   // Header lives model (mirrors usePlayerStore's getLivesLimit): Zen implies Unlimited; 11 = Unlimited.
@@ -713,23 +849,32 @@ export function UltimateGameScreen({
       setEscalateStep(0);
     }
 
-    function doLogic() {
+    /** True when a technique was actually taught (and therefore charged). */
+    function doLogic(): boolean {
       const res = hintExplainTechnique();
-      if (!res) {
-        // If we can't find a useful "logic" cell, fall back to Assist (candidates).
-        doAssist();
-        return;
-      }
-      setHintLogic({ title: 'Logic Hint', body: res.explanation });
+      if (!res) return false;
       // Logic step doesn't show candidates by default; keep assist cleared.
       setHintCandidates(null);
+      if (res.kind === 'unavailable') {
+        // No step exists on this board. Say so — nothing was charged for it.
+        setHintLogic({ title: res.title, body: res.body, taught: false, footer: null });
+        return false;
+      }
+      setHintLogic({
+        title: res.title,
+        body: res.body,
+        taught: true,
+        footer: res.focusCell != null ? 'Close this to see the square it points at, selected on the board.' : null,
+      });
+      return true;
     }
 
-    function doAssist() {
+    function doAssist(): boolean {
       const c = hintShowCandidates();
-      if (!c || selectedIndex == null) return;
+      if (!c || selectedIndex == null) return false;
       setHintCandidates({ cell: selectedIndex, candidates: c, untilMs: Date.now() + 6000 });
       setHintLogic(null);
+      return true;
     }
 
     if (mode === 'direct') {
@@ -737,6 +882,8 @@ export function UltimateGameScreen({
       return;
     }
     if (mode === 'logic') {
+      // Logic teaches or explains why it can't. It no longer silently spends an Assist hint on the
+      // player's behalf when there is nothing to teach.
       doLogic();
       return;
     }
@@ -747,8 +894,14 @@ export function UltimateGameScreen({
 
     // Escalate: logic → candidates → reveal
     if (escalateStep === 0) {
-      setEscalateStep(1);
-      doLogic();
+      if (doLogic()) {
+        setEscalateStep(1);
+        return;
+      }
+      // Nothing to teach on this board: escalate straight to candidates rather than making the
+      // player press again for a step that does not exist. If that fails too, the honest message
+      // doLogic() just posted stays on screen.
+      if (doAssist()) setEscalateStep(2);
       return;
     }
     if (escalateStep === 1) {
@@ -758,6 +911,12 @@ export function UltimateGameScreen({
     }
     doDirect();
   }, [escalateStep, gameplay, hintExplainTechnique, hintRevealCellValue, hintShowCandidates, selectedIndex]);
+
+  // Direct and Assist act on the selected square, so they need one. Logic reads the whole board and
+  // selects the square it is talking about itself — requiring a selection first would make the
+  // teaching hint the only one you have to set up before you can ask for it.
+  const hintNeedsSelectedCell =
+    gameplay?.hintMode === 'logic' ? false : gameplay?.hintMode === 'escalate' ? escalateStep > 0 : true;
   const sizing = settings ? getUiSizingSettings(settings) : null;
   const gridHighlights = settings ? getGridHighlightSettings(settings) : null;
 
@@ -847,27 +1006,154 @@ export function UltimateGameScreen({
           }}
         >
           {Platform.OS !== 'web' ? <BlurView intensity={24} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
-          <View style={{ width: '100%', maxWidth: 520 }}>
-            <MakeCard style={{ borderRadius: 18, padding: isMd ? 20 : 16 }}>
+          {/* The win card carries more than the old placeholder did (stats, streak, share block), so
+              it scrolls rather than being clipped on short viewports. */}
+          <ScrollView
+            style={{ width: '100%', maxHeight: Math.max(240, height - 32) }}
+            contentContainerStyle={{ alignItems: 'center', justifyContent: 'center', flexGrow: 1 }}
+          >
+            <View style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}>
+            <MakeCard
+              style={{
+                borderRadius: 18,
+                padding: isMd ? 20 : 16,
+                // Winning takes the warm accent the theme reserves for celebration; losing keeps the
+                // destructive red. The two endings must never be mistakable for each other.
+                borderColor: isComplete ? makeTheme.accentWarm : makeTheme.destructive.border,
+              }}
+            >
               <View style={{ alignItems: 'center', gap: 10 }}>
                 {isComplete ? (
-                  <CheckCircle2 width={isMd ? 48 : 40} height={isMd ? 48 : 40} color={makeTheme.accentWarm} />
+                  <CelebrationBadge size={isMd ? 44 : 36} color={makeTheme.accentWarm} timings={winTimings} />
                 ) : (
                   <AlertTriangle width={isMd ? 48 : 40} height={isMd ? 48 : 40} color={makeTheme.board.errorDigit} />
                 )}
-                <MakeText weight="bold" style={{ fontSize: isMd ? 24 : 20, textAlign: 'center' }}>
+                <MakeText
+                  weight="bold"
+                  style={{
+                    fontSize: isMd ? 26 : 21,
+                    textAlign: 'center',
+                    color: isComplete ? makeTheme.accentWarm : makeTheme.text.primary,
+                  }}
+                >
                   {isComplete ? 'Puzzle Complete!' : 'Game Over'}
                 </MakeText>
-                {isFailed ? (
-                  <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center' }}>
-                    You ran out of lives.
-                  </MakeText>
-                ) : null}
-                {zenModeEnabled ? null : (
+                <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center' }}>
+                  {isFailed ? 'You ran out of lives.' : zenModeEnabled ? headerTitle : `${headerTitle} · ${difficultyLabel}`}
+                </MakeText>
+
+                {zenModeEnabled ? null : isComplete ? (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      width: '100%',
+                      marginTop: 4,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: makeTheme.card.border,
+                      paddingVertical: 10,
+                    }}
+                  >
+                    <View accessible accessibilityLabel={`Time: ${timeLabel}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
+                      <MakeText tone="muted" style={{ fontSize: 11 }}>
+                        Time
+                      </MakeText>
+                      <MakeText weight="bold" style={{ fontSize: 18, color: makeTheme.accentWarm, fontVariant: ['tabular-nums'] }}>
+                        {timeLabel}
+                      </MakeText>
+                    </View>
+                    <View accessible accessibilityLabel={`Mistakes: ${mistakes}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
+                      <MakeText tone="muted" style={{ fontSize: 11 }}>
+                        Mistakes
+                      </MakeText>
+                      <MakeText
+                        weight="bold"
+                        style={{
+                          fontSize: 18,
+                          color: mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.primary,
+                          fontVariant: ['tabular-nums'],
+                        }}
+                      >
+                        {mistakes}
+                      </MakeText>
+                    </View>
+                    <View accessible accessibilityLabel={`Hints used: ${hintsUsedCount}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
+                      <MakeText tone="muted" style={{ fontSize: 11 }}>
+                        Hints
+                      </MakeText>
+                      <MakeText weight="bold" style={{ fontSize: 18, fontVariant: ['tabular-nums'] }}>
+                        {hintsUsedCount}
+                      </MakeText>
+                    </View>
+                  </View>
+                ) : (
                   <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
                     Mistakes: {mistakes} • Hints: {hintsUsedCount} • Time: {timeLabel}
                   </MakeText>
                 )}
+
+                {/* Streak is only shown once it has been read back from the stored completion index,
+                    and only for today's daily — archive replays do not count towards it. */}
+                {isComplete && dailyStreak != null && dailyStreak.dateKey === dailyDateKey && dailyStreak.value > 0 ? (
+                  <View
+                    accessible
+                    accessibilityLabel={`Daily streak: ${dailyStreak.value} ${dailyStreak.value === 1 ? 'day' : 'days'}`}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: makeTheme.accentWarm,
+                    }}
+                  >
+                    <Flame width={14} height={14} color={makeTheme.accentWarm} />
+                    <MakeText weight="semibold" style={{ fontSize: 12, color: makeTheme.accentWarm }}>
+                      {dailyStreak.value === 1 ? '1 day streak' : `${dailyStreak.value} day streak`}
+                    </MakeText>
+                  </View>
+                ) : null}
+
+                {shareText ? (
+                  <View style={{ width: '100%', gap: 8, marginTop: 4 }}>
+                    {Platform.OS === 'web' ? (
+                      <MakeButton
+                        title={shareCopyState === 'copied' ? 'Copied' : shareCopyState === 'failed' ? 'Copy blocked' : 'Share result'}
+                        accessibilityLabel={
+                          shareCopyState === 'copied'
+                            ? 'Result copied'
+                            : shareCopyState === 'failed'
+                              ? 'Copy blocked, select the text below'
+                              : 'Share result'
+                        }
+                        variant="secondary"
+                        elevation="flat"
+                        radius={12}
+                        onPress={onSharePress}
+                        leftIcon={
+                          shareCopyState === 'copied' ? (
+                            <Check width={18} height={18} color={makeTheme.accentWarm} />
+                          ) : (
+                            <Copy width={18} height={18} color={makeTheme.text.primary} />
+                          )
+                        }
+                        contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18, borderColor: makeTheme.card.border }}
+                      />
+                    ) : null}
+                    {/* Off the web there is no clipboard to write to, and a blocked copy needs a
+                        manual route: show the block itself so it can be selected. */}
+                    {Platform.OS !== 'web' || shareCopyState === 'failed' ? (
+                      <MakeText selectable tone="secondary" style={{ fontSize: 12, lineHeight: 18, textAlign: 'center' }}>
+                        {shareText}
+                      </MakeText>
+                    ) : null}
+                    <MakeText tone="muted" style={{ fontSize: 11, textAlign: 'center', lineHeight: 15 }}>
+                      Spoiler-free: no digits, just how much of each block you filled in yourself.
+                    </MakeText>
+                  </View>
+                ) : null}
 
                 <View style={{ width: '100%', gap: 10, marginTop: 8 }}>
                   {gameType === 'classic' ? (
@@ -922,7 +1208,8 @@ export function UltimateGameScreen({
                 </View>
               </View>
             </MakeCard>
-          </View>
+            </View>
+          </ScrollView>
         </Pressable>
       ) : null}
 
@@ -1166,12 +1453,23 @@ export function UltimateGameScreen({
           <Pressable accessibilityRole="none" onPress={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 420, alignSelf: 'center' }}>
             <MakeCard style={{ borderRadius: 16 }}>
               <View style={{ padding: 16, gap: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Lightbulb width={16} height={16} color={makeTheme.accent} />
+                  <MakeText tone="muted" style={{ fontSize: 12 }}>
+                    {hintLogic.taught ? 'Logic hint · technique' : 'Logic hint'}
+                  </MakeText>
+                </View>
                 <MakeText weight="bold" style={{ fontSize: 18 }}>
                   {hintLogic.title}
                 </MakeText>
                 <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18 }}>
                   {hintLogic.body}
                 </MakeText>
+                {hintLogic.footer ? (
+                  <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16 }}>
+                    {hintLogic.footer}
+                  </MakeText>
+                ) : null}
                 <MakeButton title="Got it" accessibilityLabel="Got it" onPress={() => setHintLogic(null)} elevation="flat" contentStyle={{ height: 40 }} />
               </View>
             </MakeCard>
@@ -1345,158 +1643,6 @@ export function UltimateGameScreen({
               </View>
 
               {/* Collapsible sections */}
-              <MakeCard style={{ borderRadius: 12 }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Audio Settings"
-                onPress={() => setAudioExpanded((v) => !v)}
-                style={(state) => ({
-                  paddingHorizontal: 16,
-                  paddingVertical: 12,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                          backgroundColor:
-                            Platform.OS === 'web' && 'hovered' in state && (state as unknown as { hovered?: boolean }).hovered ? menuHoverBg : 'transparent',
-                })}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <Volume2 width={20} height={20} color={makeTheme.accent} />
-                  <MakeText>Audio Settings</MakeText>
-                </View>
-                {audioExpanded ? <ChevronUp width={20} height={20} color={makeTheme.text.muted} /> : <ChevronDown width={20} height={20} color={makeTheme.text.muted} />}
-              </Pressable>
-              {audioExpanded ? (
-                <View style={{ paddingHorizontal: 16, paddingBottom: 14, gap: 10 }}>
-                  <Divider color={makeTheme.card.border} />
-                  {!settings || !toggles || !audio ? (
-                    <MakeText tone="muted" style={{ fontSize: 12 }}>
-                      Loading settings…
-                    </MakeText>
-                  ) : (
-                    <View style={{ paddingTop: 12, gap: 10 }}>
-                      <SwitchRow
-                        theme={makeTheme}
-                        hoverBg={menuHoverBg}
-                        hoverBgSoft={menuHoverBgSoft}
-                        label="Sound Effects"
-                        icon={Volume2}
-                        value={toggles.soundEnabled}
-                        right={
-                          toggles.soundEnabled ? (
-                            <MakeText tone="secondary" style={{ fontSize: 12 }}>
-                              {Math.round(audio.soundVolume)}%
-                            </MakeText>
-                          ) : null
-                        }
-                        onToggle={() => {
-                          const next = setSettingsToggles(settings, { soundEnabled: !toggles.soundEnabled }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                          updateLocalSettings(next);
-                        }}
-                      />
-                      {toggles.soundEnabled ? (
-                        <View style={{ paddingLeft: 22 }}>
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                            <MakeText tone="muted" style={{ fontSize: 12 }}>
-                              Volume
-                            </MakeText>
-                            <MakeText tone="muted" style={{ fontSize: 12 }}>
-                              {Math.round(audio.soundVolume)}%
-                            </MakeText>
-                          </View>
-                          <Slider
-                            accessibilityLabel="Sound volume"
-                            value={audio.soundVolume}
-                            min={0}
-                            max={100}
-                            step={1}
-                            onChange={(soundVolume) => {
-                              const next = setAudioSettings(settings, { soundVolume }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                              updateLocalSettings(next);
-                            }}
-                          />
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-                            <MakeText tone="muted" style={{ fontSize: 11 }}>
-                              0%
-                            </MakeText>
-                            <MakeText tone="muted" style={{ fontSize: 11 }}>
-                              100%
-                            </MakeText>
-                          </View>
-                        </View>
-                      ) : null}
-
-                      <SwitchRow
-                        theme={makeTheme}
-                        hoverBg={menuHoverBg}
-                        hoverBgSoft={menuHoverBgSoft}
-                        label="Music"
-                        icon={Music}
-                        value={toggles.musicEnabled}
-                        right={
-                          toggles.musicEnabled ? (
-                            <MakeText tone="secondary" style={{ fontSize: 12 }}>
-                              {Math.round(audio.musicVolume)}%
-                            </MakeText>
-                          ) : null
-                        }
-                        onToggle={() => {
-                          const next = setSettingsToggles(settings, { musicEnabled: !toggles.musicEnabled }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                          updateLocalSettings(next);
-                        }}
-                      />
-                      {toggles.musicEnabled ? (
-                        <View style={{ paddingLeft: 22 }}>
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                            <MakeText tone="muted" style={{ fontSize: 12 }}>
-                              Volume
-                            </MakeText>
-                            <MakeText tone="muted" style={{ fontSize: 12 }}>
-                              {Math.round(audio.musicVolume)}%
-                            </MakeText>
-                          </View>
-                          <Slider
-                            accessibilityLabel="Music volume"
-                            value={audio.musicVolume}
-                            min={0}
-                            max={100}
-                            step={1}
-                            onChange={(musicVolume) => {
-                              const next = setAudioSettings(settings, { musicVolume }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                              updateLocalSettings(next);
-                            }}
-                          />
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-                            <MakeText tone="muted" style={{ fontSize: 11 }}>
-                              0%
-                            </MakeText>
-                            <MakeText tone="muted" style={{ fontSize: 11 }}>
-                              100%
-                            </MakeText>
-                          </View>
-                        </View>
-                      ) : null}
-
-                      <Divider color={makeTheme.card.border} />
-
-                      <SwitchRow
-                        theme={makeTheme}
-                        hoverBg={menuHoverBg}
-                        hoverBgSoft={menuHoverBgSoft}
-                        label="Haptics"
-                        icon={Vibrate}
-                        value={toggles.hapticsEnabled}
-                        onToggle={() => {
-                          const next = setSettingsToggles(settings, { hapticsEnabled: !toggles.hapticsEnabled }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                          updateLocalSettings(next);
-                        }}
-                      />
-                    </View>
-                  )}
-                </View>
-              ) : null}
-            </MakeCard>
-
               <MakeCard style={{ borderRadius: 12 }}>
               <Pressable
                 accessibilityRole="button"
@@ -1890,7 +2036,7 @@ export function UltimateGameScreen({
                     elevation="flat"
                     radius={6}
                     onPress={onHintPress}
-                    disabled={isComplete || selectedIndex == null}
+                    disabled={isComplete || (hintNeedsSelectedCell && selectedIndex == null)}
                     leftIcon={
                       <View style={{ alignItems: 'center', gap: 2 }}>
                         <Lightbulb width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />

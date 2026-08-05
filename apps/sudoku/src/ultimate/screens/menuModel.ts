@@ -1,6 +1,7 @@
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 
 import { isSupabaseConfigured } from '../../services/backendConfig';
+import { computeDailyStreak, type DailyCompletionMapLike } from './daily/streakModel';
 
 // v1 web ships offline-first (guest play). When no backend is configured,
 // sign-in simply is not available: hide the CTA entirely instead of dead-ending.
@@ -61,4 +62,23 @@ export function shouldClearStoreRunStatsFlag(args: {
   // in-progress run, so treat it as the same run.
   if (args.savedRunId == null) return true;
   return args.savedRunId === args.storeRunId;
+}
+
+/**
+ * Value to feed the menu's Daily Challenge streak chip.
+ *
+ * Reuses `computeDailyStreak` (the same source of truth as the Daily
+ * Challenges screen) so the two numbers can never disagree. Returns `null`
+ * — never a fake `0` — while the local completion index has not loaded yet,
+ * and also once loaded when the real streak is 0, so the chip only ever
+ * renders a genuine "streak >= 1".
+ */
+export type DailyStreakLoadState =
+  | { status: 'loading' }
+  | { status: 'ready'; todayKey: string; byDateKey: DailyCompletionMapLike };
+
+export function dailyStreakChipValue(state: DailyStreakLoadState): number | null {
+  if (state.status === 'loading') return null;
+  const streak = computeDailyStreak({ todayKey: state.todayKey, byDateKey: state.byDateKey });
+  return streak > 0 ? streak : null;
 }

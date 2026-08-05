@@ -1,0 +1,69 @@
+jest.mock('../../../services/backendConfig', () => ({
+  isSupabaseConfigured: jest.fn(() => false),
+}));
+
+import { dailyStreakChipValue } from '../menuModel';
+
+const TODAY = '2026-08-05';
+
+function sameDay(dateKey: string, hourUtc = 12): { completedAtMs: number } {
+  return { completedAtMs: Date.parse(`${dateKey}T${String(hourUtc).padStart(2, '0')}:00:00.000Z`) };
+}
+
+describe('dailyStreakChipValue (menu Daily Challenge streak chip)', () => {
+  it('is null while the completion index has not loaded (no fake 0 flicker)', () => {
+    expect(dailyStreakChipValue({ status: 'loading' })).toBeNull();
+  });
+
+  it('is null once loaded when there is no streak, so the chip stays hidden', () => {
+    expect(dailyStreakChipValue({ status: 'ready', todayKey: TODAY, byDateKey: {} })).toBeNull();
+  });
+
+  it('is null for a brand-new player who has never completed a daily', () => {
+    expect(
+      dailyStreakChipValue({
+        status: 'ready',
+        todayKey: TODAY,
+        byDateKey: { '2026-08-01': sameDay('2026-08-01') },
+      }),
+    ).toBeNull();
+  });
+
+  it('surfaces the real streak once it is at least 1', () => {
+    expect(
+      dailyStreakChipValue({
+        status: 'ready',
+        todayKey: TODAY,
+        byDateKey: { [TODAY]: sameDay(TODAY) },
+      }),
+    ).toBe(1);
+  });
+
+  it('matches computeDailyStreak exactly for a multi-day run (same source of truth as the calendar screen)', () => {
+    expect(
+      dailyStreakChipValue({
+        status: 'ready',
+        todayKey: TODAY,
+        byDateKey: {
+          [TODAY]: sameDay(TODAY),
+          '2026-08-04': sameDay('2026-08-04'),
+          '2026-08-03': sameDay('2026-08-03'),
+        },
+      }),
+    ).toBe(3);
+  });
+
+  it('does not count archive replays, matching the calendar’s "won’t affect streak" promise', () => {
+    expect(
+      dailyStreakChipValue({
+        status: 'ready',
+        todayKey: TODAY,
+        byDateKey: {
+          // Both back-filled from the calendar today, not played live.
+          '2026-08-04': { completedAtMs: Date.parse(`${TODAY}T09:00:00.000Z`) },
+          '2026-08-03': { completedAtMs: Date.parse(`${TODAY}T09:05:00.000Z`) },
+        },
+      }),
+    ).toBeNull();
+  });
+});

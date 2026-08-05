@@ -22,6 +22,7 @@ import {
   type SudokuMove,
 } from '@cynnix-studios/sudoku-core';
 
+import { findLogicHint, type LogicHintOutcome } from '../ultimate/screens/game/logicHint';
 import { loadDailyByDateKey, type DailyLoadUnavailable } from '../services/daily';
 import { freePlayPacksService } from '../services/freeplayPacks';
 import { createClientSubmissionId } from '../services/leaderboard';
@@ -99,10 +100,17 @@ type SudokuState = {
   hintShowCandidates: () => ReadonlySet<number> | null;
   /**
    * Hint type: explain_technique (Make: Logic)
-   * Records a hint in the move log + scoring breakdown, selects a suggested cell,
-   * and returns a short explanation + candidate context for UI to display.
+   *
+   * Finds the next logical step on the CURRENT board, names the technique in plain English and
+   * selects the square it applies to. A step costs one `explain_technique` hint, exactly as before.
+   *
+   * When there is no step to teach — the board was broken by a wrong entry, or the next move needs
+   * a technique the engine does not implement — the outcome says so and NOTHING is charged: the
+   * player gets no puzzle information, so they must not pay a hint penalty for it.
+   *
+   * Returns null only when the run is not accepting input.
    */
-  hintExplainTechnique: () => { cell: number; candidates: ReadonlySet<number>; explanation: string } | null;
+  hintExplainTechnique: () => LogicHintOutcome | null;
   pauseRun: (nowMs?: number) => void;
   resumeRun: (nowMs?: number) => void;
   markCompleted: (args: { clientSubmissionId: string; completedAtMs?: number; nowMs?: number }) => void;
@@ -883,63 +891,17 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   },
 
   hintExplainTechnique: () => {
-    const { selectedIndex, puzzle, givensMask, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
+    const { puzzle, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
     if (runStatus !== 'running') return null;
     ensureStatsStartedCounted();
 
-    function candidatesForEmptyCell(i: number): Set<number> | null {
-      if (givensMask[i]) return null;
-      if ((puzzle[i] ?? 0) !== 0) return null;
-      const set = new Set<number>(candidatesForCell(puzzle as unknown as number[], i));
-      if (set.size === 0) return null;
-      return set;
-    }
+    // The technique solver decides what the next step is, from the board as it stands. It refuses
+    // to answer once the player's own entries have made the board unsolvable, which is exactly the
+    // case we must report honestly instead of inventing a step.
+    const outcome = findLogicHint({ puzzle: puzzle as unknown as number[] });
 
-    // Make "Logic" hint: highlight a solvable cell.
-    // MVP technique: naked single (one candidate).
-    let chosenCell: number | null = null;
-    let chosenCandidates: Set<number> | null = null;
-
-    if (selectedIndex != null) {
-      const c = candidatesForEmptyCell(selectedIndex);
-      if (c && c.size === 1) {
-        chosenCell = selectedIndex;
-        chosenCandidates = c;
-      }
-    }
-
-    if (chosenCell == null) {
-      for (let i = 0; i < 81; i++) {
-        const c = candidatesForEmptyCell(i);
-        if (!c) continue;
-        if (c.size !== 1) continue;
-        chosenCell = i;
-        chosenCandidates = c;
-        break;
-      }
-    }
-
-    // Fallback: if no naked singles exist, explain the currently selected empty cell (or first empty cell).
-    if (chosenCell == null) {
-      const fallbackCell =
-        selectedIndex != null && !givensMask[selectedIndex] && (puzzle[selectedIndex] ?? 0) === 0
-          ? selectedIndex
-          : (() => {
-              for (let i = 0; i < 81; i++) {
-                if (givensMask[i]) continue;
-                if ((puzzle[i] ?? 0) !== 0) continue;
-                return i;
-              }
-              return null;
-            })();
-      if (fallbackCell == null) return null;
-      const c = candidatesForEmptyCell(fallbackCell);
-      if (!c) return null;
-      chosenCell = fallbackCell;
-      chosenCandidates = c;
-    }
-
-    if (chosenCell == null || !chosenCandidates) return null;
+    // Nothing was taught, so nothing is charged and no move-log hint entry is written.
+    if (outcome.kind !== 'step') return outcome;
 
     const nextBreakdown: Partial<Record<HintType, number>> = { ...hintBreakdown };
     nextBreakdown.explain_technique = (nextBreakdown.explain_technique ?? 0) + 1;
@@ -950,16 +912,12 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       : moves;
 
     // Logic is the "teach me" hint and is priced far below Direct (explain_technique vs
-    // reveal_cell_value). It must therefore point at the reasoning, never state the placement:
-    // naming the digit here would sell a Direct reveal at a quarter of its score penalty, and the
-    // ranked daily leaderboard compares both strategies against each other.
-    const explanation =
-      chosenCandidates.size === 1
-        ? "Naked single: every other value already appears in this cell's row, column, or 3×3 box. Scan those three groups to find the one value still missing."
-        : `Try this cell next. Candidates: ${Array.from(chosenCandidates).join(', ')}.`;
-
+    // reveal_cell_value). It points at the reasoning and never states the placement: naming the
+    // digit here would sell a Direct reveal at a fraction of its score penalty, and the ranked
+    // daily leaderboard compares both strategies against each other. `findLogicHint` strips the
+    // digits out of any step that places one.
     set({
-      selectedIndex: chosenCell,
+      ...(outcome.focusCell != null ? { selectedIndex: outcome.focusCell } : {}),
       hintsUsedCount: hintsUsedCount + 1,
       hintBreakdown: nextBreakdown,
       revision: deviceId ? revision + 1 : revision,
@@ -967,7 +925,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     });
 
     void trackEvent({ name: 'hint_used', props: { type: 'explain_technique' } });
-    return { cell: chosenCell, candidates: chosenCandidates, explanation };
+    return outcome;
   },
 
   pauseRun: (nowMs) => {

@@ -46,49 +46,10 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(page.getByLabel('Close menu')).toHaveCount(0);
   });
 
-  test('in-game menu sliders are interactive (music volume updates)', async ({ page }) => {
-    await gotoMenu(page);
-
-    await page.getByRole('button', { name: 'Free Play play' }).click();
-    await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Easy' }).click();
-
-    // Open in-game menu
-    await page.getByRole('button', { name: 'Menu' }).click();
-    await expect(page.getByLabel('Close menu')).toBeVisible();
-
-    // Expand audio section
-    await page.getByRole('button', { name: 'Audio Settings' }).click();
-
-    // Wait for settings-backed controls to render (settings load is async on first boot).
-    await expect(page.getByRole('switch', { name: 'Music' })).toBeVisible();
-
-    // Ensure Music is enabled so the slider is visible
-    const musicSwitch = page.getByRole('switch', { name: 'Music' });
-    // RN-web may render aria-checked; if it's missing for any reason, click once and proceed.
-    const checked0 = await musicSwitch.getAttribute('aria-checked');
-    if (checked0 !== 'true') {
-      await musicSwitch.click();
-      const checked1 = await musicSwitch.getAttribute('aria-checked');
-      if (checked1 !== 'true') {
-        // One more attempt to force "on".
-        await musicSwitch.click();
-      }
-    }
-
-    // Adjust the range input; on web this is a real <input type="range">.
-    const musicVolume = page.locator('input[aria-label="Music volume"]');
-    await expect(musicVolume).toBeVisible();
-    await musicVolume.evaluate((el) => {
-      const input = el as HTMLInputElement;
-      input.value = '12';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-
-    // UI label next to the slider should update to the new percent.
-    await expect(page.getByText('12%')).toBeVisible();
-  });
+  // The 'in-game menu sliders are interactive (music volume updates)' test was
+  // removed with the Audio Settings card: sound, music and haptics controls were
+  // deleted because nothing consumed them. Restore a test here only when there is
+  // real audio behaviour to drive.
 
   test('game layout: grid does not overflow viewport width (no horizontal scroll) on mobile', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
