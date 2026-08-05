@@ -52,7 +52,6 @@ export function FreePlayCard({
   const [abandonOpen, setAbandonOpen] = React.useState(false);
   const [hovered, setHovered] = React.useState(false);
   const anchorRef = React.useRef<View>(null);
-  const [anchorRect, setAnchorRect] = React.useState<{ x: number; y: number; width: number; height: number } | null>(null);
 
   const progressClamped = Math.max(0, Math.min(100, Math.round(progressPct ?? 0)));
   const showTooltip = Platform.OS === 'web' && hasGameInProgress && hovered;
@@ -77,21 +76,6 @@ export function FreePlayCard({
       </MakeText>
     </>
   );
-
-  const measureAnchor = React.useCallback(() => {
-    if (Platform.OS !== 'web') return;
-    const node = anchorRef.current as unknown as { measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void };
-    if (!node?.measureInWindow) return;
-    node.measureInWindow((x, y, width, height) => {
-      setAnchorRect({ x, y, width, height });
-    });
-  }, []);
-
-  React.useEffect(() => {
-    if (!showTooltip) return;
-    // Measure after hover renders to ensure layout is stable.
-    requestAnimationFrame(() => measureAnchor());
-  }, [showTooltip, measureAnchor]);
 
   return (
     // Allow overflow so hover tooltip can escape the card bounds (Make parity).
@@ -149,7 +133,6 @@ export function FreePlayCard({
                   onPress={onPrimary}
                   onHoverIn={() => {
                     setHovered(true);
-                    requestAnimationFrame(() => measureAnchor());
                   }}
                   onHoverOut={() => setHovered(false)}
                 >
@@ -190,32 +173,24 @@ export function FreePlayCard({
                       backgroundColor: makeTheme.card.background,
                       paddingHorizontal: 12,
                       paddingVertical: 6,
-                      ...(Platform.OS === 'web' && anchorRect
+                      // Positioned inside the card. `position: fixed` was tried here to
+                      // escape clipping, but MakeCard's backdrop-filter makes the card a
+                      // containing block, so fixed coordinates were measured from the card
+                      // and the tooltip landed hundreds of pixels away. The card sets
+                      // overflow: visible precisely so an absolutely positioned tooltip can
+                      // escape it, which needs no measurement and cannot drift.
+                      ...(Platform.OS === 'web'
                         ? ({
-                            position: 'fixed',
-                            left: anchorRect.x + anchorRect.width / 2,
-                            top: anchorRect.y - 2,
-                            transform: 'translate(-50%, -100%)',
                             boxShadow: '0 12px 32px rgba(0,0,0,0.25)',
                             backdropFilter: 'blur(24px)',
                             WebkitBackdropFilter: 'blur(24px)',
+                            left: '50%',
+                            transform: 'translateX(-50%)',
                             // Make tooltip is w-fit (web-only)
                             width: 'fit-content',
                             maxWidth: 320,
-                            zIndex: 2147483647,
                           } as unknown as object)
-                        : Platform.OS === 'web'
-                          ? ({
-                              boxShadow: '0 12px 32px rgba(0,0,0,0.25)',
-                              backdropFilter: 'blur(24px)',
-                              WebkitBackdropFilter: 'blur(24px)',
-                              left: '50%',
-                              transform: 'translateX(-50%)',
-                              // Make tooltip is w-fit (web-only)
-                              width: 'fit-content',
-                              maxWidth: 320,
-                            } as unknown as object)
-                          : null),
+                        : null),
                     }}
                   >
                     <View
