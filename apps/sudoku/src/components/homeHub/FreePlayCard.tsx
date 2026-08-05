@@ -9,6 +9,18 @@ import { MakeText } from '../make/MakeText';
 import { useMakeTheme } from '../make/MakeThemeProvider';
 import { MakePrimaryIconProgressButton } from '../make/MakePrimaryIconProgressButton';
 
+function rgbaFromHex(hex: string, alpha: number): string {
+  const h = hex.startsWith('#') ? hex.slice(1) : hex;
+  const expanded =
+    h.length === 3 ? `${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}` : h.length === 6 ? h : null;
+  if (!expanded) return `rgba(0,0,0,${alpha})`;
+  const r = Number.parseInt(expanded.slice(0, 2), 16);
+  const g = Number.parseInt(expanded.slice(2, 4), 16);
+  const b = Number.parseInt(expanded.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return `rgba(0,0,0,${alpha})`;
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
 export function FreePlayCard({
   isMd,
   lastDifficultyLabel,
@@ -148,7 +160,7 @@ export function FreePlayCard({
                       height: 6,
                       borderRadius: 999,
                       overflow: 'hidden',
-                      backgroundColor: 'rgba(0,0,0,0.55)',
+                      backgroundColor: rgbaFromHex(makeTheme.button.textOnPrimary, 0.2),
                     }}
                   >
                     <View
@@ -156,7 +168,8 @@ export function FreePlayCard({
                         width: `${Math.max(10, progressClamped)}%`,
                         height: '100%',
                         minWidth: 6,
-                        backgroundColor: '#facc15',
+                        backgroundColor: makeTheme.button.textOnPrimary,
+                        opacity: 0.8,
                       }}
                     />
                   </View>

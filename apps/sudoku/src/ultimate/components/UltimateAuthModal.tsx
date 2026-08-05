@@ -1,7 +1,7 @@
 import React from 'react';
-import { Modal, Platform, Pressable, TextInput, View } from 'react-native';
+import { Modal, Platform, Pressable, View } from 'react-native';
 import { BlurView } from 'expo-blur';
-import { Loader2, Mail, X } from 'lucide-react-native';
+import { Loader2, X } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { MakeButton } from '../../components/make/MakeButton';
@@ -54,11 +54,9 @@ export function UltimateAuthModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const { theme: makeTheme, resolvedThemeType } = useMakeTheme();
-  const [loading, setLoading] = React.useState<'none' | 'apple' | 'google' | 'email'>('none');
+  const { theme: makeTheme } = useMakeTheme();
+  const [loading, setLoading] = React.useState<'none' | 'apple' | 'google'>('none');
   const [error, setError] = React.useState<string>('');
-  const [email, setEmail] = React.useState('');
-  const [magicLinkSent] = React.useState(false);
 
   // Match Make: max-w-md (448px)
   const cardMaxWidth = 448;
@@ -67,20 +65,6 @@ export function UltimateAuthModal({
   const sectionGap = 24;
   const providerGap = 12;
   const buttonHeight = 48; // Make: h-12
-  const inputHeight = 48; // Latest Make AuthModal: input is h-12
-  const inputRadius = 8; // Make: rounded-md (approx)
-
-  // Make ThemeContext: inputs differ from button secondary background (notably light theme).
-  const inputBg =
-    resolvedThemeType === 'light'
-      ? 'rgba(255,255,255,0.60)'
-      : resolvedThemeType === 'dark'
-        ? 'rgba(255,255,255,0.05)'
-        : 'rgba(255,255,255,0.10)';
-  const inputBorder = makeTheme.card.border;
-
-  const emailEnabled = false; // Backend contract: magic link not implemented yet.
-  const emailDisabledReason = 'Email sign-in is not available yet.';
 
   // Web: allow Esc to close the auth modal when idle.
   React.useEffect(() => {
@@ -131,79 +115,6 @@ export function UltimateAuthModal({
     onClose();
   }
 
-  // Latest Make has a "magic link sent" success view; keep structure, but we won't reach it until email is enabled.
-  if (magicLinkSent) {
-    return (
-      <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close auth modal"
-          onPress={closeIfIdle}
-          style={{
-            flex: 1,
-            backgroundColor: 'rgba(0,0,0,0.50)',
-            ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(12px)' } as unknown as object) : null),
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-        >
-          {Platform.OS !== 'web' ? <BlurView intensity={18} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
-          <View style={{ width: '100%', maxWidth: cardMaxWidth }}>
-            <MakeCard style={{ borderRadius: 24 }}>
-              <View style={{ paddingHorizontal: padX, paddingVertical: 32, alignItems: 'center', gap: 24 }}>
-                <View
-                  style={{
-                    width: 64,
-                    height: 64,
-                    borderRadius: 32,
-                    overflow: 'hidden',
-                  }}
-                >
-                  <MakeButton
-                    title=""
-                    accessibilityLabel="Email sent"
-                    disabled
-                    contentStyle={{
-                      width: 64,
-                      height: 64,
-                      paddingHorizontal: 0,
-                      paddingVertical: 0,
-                    }}
-                    leftIcon={<Mail width={32} height={32} color={makeTheme.button.textOnPrimary} />}
-                  />
-                </View>
-
-                <View style={{ alignItems: 'center', gap: 8 }}>
-                  <MakeText weight="semibold" style={{ fontSize: 18 }}>
-                    Check your email
-                  </MakeText>
-                  <MakeText tone="secondary" style={{ textAlign: 'center' }}>
-                    We&apos;ve sent a magic link to <MakeText weight="semibold">{email}</MakeText>
-                  </MakeText>
-                  <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center' }}>
-                    Click the link in the email to sign in instantly.
-                  </MakeText>
-                </View>
-
-                <MakeButton
-                  title="Close"
-                  variant="secondary"
-                  elevation="flat"
-                  radius={12}
-                  disabled={isLoading}
-                  onPress={closeIfIdle}
-                  contentStyle={{ height: buttonHeight, paddingVertical: 0, paddingHorizontal: 18 }}
-                  titleStyle={{ lineHeight: 18 }}
-                />
-              </View>
-            </MakeCard>
-          </View>
-        </Pressable>
-      </Modal>
-    );
-  }
-
   return (
     <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
       <Pressable
@@ -219,7 +130,7 @@ export function UltimateAuthModal({
           padding: 16,
         }}
       >
-        {/* Native: approximate Make's backdrop blur (web uses CSS backdrop-filter above). */}
+        {/* Native: approximate the backdrop blur (web uses CSS backdrop-filter above). */}
         {Platform.OS !== 'web' ? <BlurView intensity={18} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
 
         <Pressable
@@ -234,7 +145,7 @@ export function UltimateAuthModal({
           <MakeCard
             style={[
               { borderRadius: 24 },
-              // Make parity: shadow-2xl for modal cards.
+              // Modal cards float above the dimmed ground: deep, soft shadow.
               Platform.select({
                 ios: {
                   shadowColor: '#000',
@@ -277,11 +188,7 @@ export function UltimateAuthModal({
                     alignItems: 'center',
                     justifyContent: 'center',
                     backgroundColor:
-                      Platform.OS === 'web' && hovered
-                        ? makeTheme.card.background
-                        : state.pressed
-                          ? 'rgba(255,255,255,0.08)'
-                          : 'transparent',
+                      (Platform.OS === 'web' && hovered) || state.pressed ? makeTheme.card.hoverBackground : 'transparent',
                     opacity: isLoading ? 0.5 : 1,
                     ...(Platform.OS === 'web'
                       ? ({
@@ -308,25 +215,26 @@ export function UltimateAuthModal({
 
             {/* Content */}
             <View style={{ paddingHorizontal: padX, paddingBottom: padY, gap: sectionGap }}>
-              {/* Error Message (Make: red tint box) */}
+              {/* Error Message */}
               {error ? (
                 <View
                   style={{
                     paddingHorizontal: 12,
                     paddingVertical: 10,
                     borderRadius: 10,
-                    backgroundColor: 'rgba(239,68,68,0.10)',
+                    backgroundColor: makeTheme.feedback.errorBackground,
                     borderWidth: 1,
-                    borderColor: 'rgba(239,68,68,0.20)',
+                    borderColor: makeTheme.feedback.errorBorder,
                   }}
                 >
-                  <MakeText style={{ fontSize: 14, lineHeight: 21 }}>{error}</MakeText>
+                  <MakeText style={{ fontSize: 14, lineHeight: 21, color: makeTheme.feedback.errorText }}>{error}</MakeText>
                 </View>
               ) : null}
 
-              {/* Provider buttons */}
+              {/* Provider buttons (v1.1: Google + Apple only). White backgrounds are provider
+                  brand treatments (Apple/Google sign-in guidelines), not theme surfaces. */}
               <View style={{ gap: providerGap }}>
-                {/* Apple Sign In - Outline Style (Make: white bg, black border) */}
+                {/* Apple Sign In - Outline Style (brand: white bg, black border) */}
                 <MakeButton
                   accessibilityLabel="Sign in with Apple"
                   title={isLoading ? 'Signing in…' : 'Sign in with Apple'}
@@ -366,7 +274,7 @@ export function UltimateAuthModal({
                   titleStyle={{ fontSize: 16, lineHeight: 24, color: '#000000' }}
                 />
 
-                {/* Google Sign In - Standard light style */}
+                {/* Google Sign In - Standard light style (brand: white bg, gray border) */}
                 <MakeButton
                   accessibilityLabel="Sign in with Google"
                   title={isLoading ? 'Signing in…' : 'Sign in with Google'}
@@ -415,81 +323,6 @@ export function UltimateAuthModal({
                   }}
                   titleStyle={{ fontSize: 16, lineHeight: 24, color: '#374151' }}
                 />
-              </View>
-
-              {/* Divider (Make: line with centered label) */}
-              <View style={{ position: 'relative', height: 20, justifyContent: 'center' }}>
-                <View style={{ position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: makeTheme.card.border }} />
-                <View style={{ alignSelf: 'center', paddingHorizontal: 16, backgroundColor: makeTheme.card.background }}>
-                  <MakeText tone="muted" style={{ fontSize: 14, lineHeight: 20 }}>
-                    or use email
-                  </MakeText>
-                </View>
-              </View>
-
-              {/* Email Section (Make: magic link) — UI matches, but disabled until backend exists */}
-              <View style={{ gap: 12, opacity: emailEnabled ? 1 : 0.75 }}>
-                <View style={{ gap: 8 }}>
-                  <MakeText tone="secondary" weight="medium" style={{ fontSize: 16, lineHeight: 24 }}>
-                    Email
-                  </MakeText>
-                  <TextInput
-                    editable={emailEnabled && !isLoading}
-                    value={email}
-                    onChangeText={(t) => {
-                      setEmail(t);
-                      if (error) setError('');
-                    }}
-                    placeholder="you@example.com"
-                    placeholderTextColor={makeTheme.text.muted}
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                    style={{
-                      height: inputHeight,
-                      borderWidth: 1,
-                      borderColor: inputBorder,
-                      backgroundColor: inputBg,
-                      color: makeTheme.text.primary,
-                      borderRadius: inputRadius,
-                      paddingHorizontal: 12,
-                      paddingVertical: 0,
-                    }}
-                  />
-                </View>
-
-                <MakeButton
-                  title={isLoading && loading === 'email' ? 'Sending...' : 'Send Magic Link'}
-                  disabled={!emailEnabled || isLoading}
-                  onPress={() => {
-                    // Keep the UI deterministic: until backend supports it, show a consistent message.
-                    setError(emailDisabledReason);
-                  }}
-                  elevation="flat"
-                  radius={12}
-                  leftIcon={
-                    isLoading && loading === 'email' ? (
-                      <Loader2 width={18} height={18} color={makeTheme.button.textOnPrimary} />
-                    ) : (
-                      <Mail width={18} height={18} color={makeTheme.button.textOnPrimary} />
-                    )
-                  }
-                  contentStyle={{ height: buttonHeight, paddingVertical: 0, paddingHorizontal: 18 }}
-                  titleStyle={{ fontSize: 16, lineHeight: 24 }}
-                />
-              </View>
-
-              {/* Footer (Make) */}
-              <View>
-                <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 18, textAlign: 'center' }}>
-                  By signing in, you agree to our{' '}
-                  <MakeText tone="secondary" style={{ textDecorationLine: 'underline' }}>
-                    Terms
-                  </MakeText>
-                  {' & '}
-                  <MakeText tone="secondary" style={{ textDecorationLine: 'underline' }}>
-                    Privacy
-                  </MakeText>
-                </MakeText>
               </View>
             </View>
           </MakeCard>

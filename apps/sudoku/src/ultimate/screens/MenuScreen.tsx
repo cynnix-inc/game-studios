@@ -1,7 +1,6 @@
 import React from 'react';
-import { Animated, Easing, Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { BarChart3, LogIn, Settings, Trophy, User } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 
 import { theme } from '@cynnix-studios/ui';
 import { getRunTimerElapsedMs, nowUtcDateKey, parseGrid } from '@cynnix-studios/sudoku-core';
@@ -23,6 +22,18 @@ import type { UltimateScreen } from '../navigation/UltimateNavState';
 import { SudokuLogoMark } from '../components/SudokuLogoMark';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 import { getSettingsToggles } from '../../services/settingsModel';
+
+function rgbaFromHex(hex: string, alpha: number): string {
+  const h = hex.startsWith('#') ? hex.slice(1) : hex;
+  const expanded =
+    h.length === 3 ? `${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}` : h.length === 6 ? h : null;
+  if (!expanded) return `rgba(0,0,0,${alpha})`;
+  const r = Number.parseInt(expanded.slice(0, 2), 16);
+  const g = Number.parseInt(expanded.slice(2, 4), 16);
+  const b = Number.parseInt(expanded.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return `rgba(0,0,0,${alpha})`;
+  return `rgba(${r},${g},${b},${alpha})`;
+}
 
 function capitalizeDifficulty(d: string): string {
   const lower = d.toLowerCase();
@@ -78,7 +89,7 @@ function TileButton({
           ...(Platform.OS === 'web'
             ? ({
                 boxShadow: `${hovered ? '0 18px 44px rgba(0,0,0,0.25)' : '0 12px 32px rgba(0,0,0,0.20)'}${
-                  focused ? `, 0 0 0 3px rgba(192,132,252,0.35)` : ''
+                  focused ? `, 0 0 0 3px ${rgbaFromHex(makeTheme.accent, 0.35)}` : ''
                 }`,
                 transform: hovered ? 'scale(1.02)' : 'scale(1)',
                 transition: reducedMotion
@@ -135,7 +146,7 @@ export function UltimateMenuScreen({
   const { width } = useWindowDimensions();
   const isMd = width >= 768;
   const isLg = width >= 1024;
-  const { theme: makeTheme, reducedMotion } = useMakeTheme();
+  const { theme: makeTheme } = useMakeTheme();
 
   const signedIn = profile?.mode === 'supabase';
   const username = usernameFromProfile(profile);
@@ -206,26 +217,6 @@ export function UltimateMenuScreen({
     };
   }, [nowMs, saveCheckNonce]);
 
-  const shimmer = React.useRef(new Animated.Value(0)).current;
-  React.useEffect(() => {
-      if (reducedMotion) return;
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.delay(2000),
-          Animated.timing(shimmer, {
-            toValue: 1,
-            duration: 1000,
-            easing: Easing.inOut(Easing.quad),
-            useNativeDriver: Platform.OS !== 'web',
-          }),
-          Animated.timing(shimmer, { toValue: 0, duration: 0, useNativeDriver: Platform.OS !== 'web' }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [reducedMotion, shimmer]);
-  const shimmerX = shimmer.interpolate({ inputRange: [0, 1], outputRange: [-320, 320] });
-
   // Match Make vertical rhythm:
   // - root: space-y-6 (24) / md:space-y-8 (32), py-8 (32)
   // - logo block: space-y-3 (12)
@@ -256,7 +247,7 @@ export function UltimateMenuScreen({
         {/* Logo/Title */}
         <View style={{ alignItems: 'center', gap: logoGap }}>
           <View style={{ alignItems: 'center' }}>
-            <SudokuLogoMark size="md" animated darkMode={false} isMd={isMd} />
+            <SudokuLogoMark size="md" animated isMd={isMd} />
           </View>
 
           <MakeText accessibilityRole="header" style={{ fontSize: titleSize }} weight="bold">
@@ -362,26 +353,6 @@ export function UltimateMenuScreen({
                 contentStyle={{ height: isMd ? 48 : 40, paddingVertical: 0, paddingHorizontal: 14 }}
                 titleStyle={{ fontSize: isMd ? 13 : 12, lineHeight: 16 }}
               />
-              {!reducedMotion ? (
-                <Animated.View
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    bottom: 0,
-                    width: 160,
-                    transform: [{ translateX: shimmerX }],
-                    opacity: 0.9,
-                    pointerEvents: 'none',
-                  }}
-                >
-                  <LinearGradient
-                    colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.20)', 'rgba(255,255,255,0)']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={{ flex: 1 }}
-                  />
-                </Animated.View>
-              ) : null}
             </View>
           ) : null}
 
@@ -402,8 +373,8 @@ export function UltimateMenuScreen({
 
         {/* Footer (Make: text-sm) */}
         <View style={{ alignItems: 'center' }}>
-          <MakeText tone="muted" style={{ fontSize: 14 }}>
-            Cynnix Studios © 2025
+          <MakeText tone="muted" style={{ fontSize: 14, fontVariant: ['tabular-nums'] }}>
+            Cynnix Studios © {new Date(nowMs).getFullYear()}
           </MakeText>
         </View>
       </View>

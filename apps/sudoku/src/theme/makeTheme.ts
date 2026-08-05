@@ -33,6 +33,18 @@ export type MakeTheme = {
   accent: string;
   /** Warm accent reserved for hearts/streak/celebration affordances only. */
   accentWarm: string;
+  /** Destructive action styling (e.g. Exit / delete affordances). */
+  destructive: {
+    background: string;
+    border: string;
+    text: string;
+  };
+  /** Inline error feedback outside the board (banners, form validation). */
+  feedback: {
+    errorText: string;
+    errorBackground: string;
+    errorBorder: string;
+  };
   /** Game board tokens (grid frame, cells, digits, selection/error states, keypad digits). */
   board: {
     frame: string;
@@ -108,6 +120,17 @@ const makeThemeDefault: MakeTheme = {
   accent: '#2FC4D6',
   // Reserved for hearts/streak/celebration accents only.
   accentWarm: '#FFB347',
+  // Flat red destructive surface (same family as board.errorCell/errorDigit).
+  destructive: {
+    background: '#3A1E1D',
+    border: '#5C2E2B',
+    text: '#FF8B80',
+  },
+  feedback: {
+    errorText: '#FF8B80',
+    errorBackground: 'rgba(255, 139, 128, 0.10)',
+    errorBorder: 'rgba(255, 139, 128, 0.28)',
+  },
   board: {
     frame: '#0A0E11',
     minorLine: '#2A3438',
@@ -167,6 +190,16 @@ const makeThemeLight: MakeTheme = {
   },
   accent: '#9333ea',
   accentWarm: '#d97706',
+  destructive: {
+    background: '#fee2e2',
+    border: '#fca5a5',
+    text: '#b91c1c',
+  },
+  feedback: {
+    errorText: '#dc2626',
+    errorBackground: 'rgba(220, 38, 38, 0.08)',
+    errorBorder: 'rgba(220, 38, 38, 0.25)',
+  },
   // Board tokens derived from this variant's existing palette (not part of Midnight Focus).
   board: {
     frame: '#cbd5e1',
@@ -227,6 +260,16 @@ const makeThemeDark: MakeTheme = {
   },
   accent: '#cbd5e1',
   accentWarm: '#FFB347',
+  destructive: {
+    background: 'rgba(239, 68, 68, 0.15)',
+    border: 'rgba(239, 68, 68, 0.45)',
+    text: '#f87171',
+  },
+  feedback: {
+    errorText: '#f87171',
+    errorBackground: 'rgba(248, 113, 113, 0.10)',
+    errorBorder: 'rgba(248, 113, 113, 0.25)',
+  },
   // Board tokens derived from this variant's existing palette (not part of Midnight Focus).
   board: {
     frame: '#09090b',
@@ -288,6 +331,17 @@ const makeThemeGrayscale: MakeTheme = {
   accent: '#d1d5db',
   // Grayscale stays colorless: warm accent maps to a neutral gray.
   accentWarm: '#d1d5db',
+  // Destructive keeps a muted red even in grayscale (matches this variant's errorDigit).
+  destructive: {
+    background: '#3b2626',
+    border: '#5d3a3a',
+    text: '#fca5a5',
+  },
+  feedback: {
+    errorText: '#fca5a5',
+    errorBackground: 'rgba(252, 165, 165, 0.10)',
+    errorBorder: 'rgba(252, 165, 165, 0.28)',
+  },
   // Board tokens derived from this variant's existing palette (not part of Midnight Focus).
   board: {
     frame: '#030712',

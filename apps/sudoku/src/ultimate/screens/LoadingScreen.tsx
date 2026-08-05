@@ -1,6 +1,5 @@
 import React from 'react';
 import { Animated, Easing, Platform, View, useWindowDimensions } from 'react-native';
-import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import { MakeText } from '../../components/make/MakeText';
@@ -40,7 +39,7 @@ export function UltimateLoadingScreen({
    */
   progress01?: number | null;
 }) {
-  const { reducedMotion } = useMakeTheme();
+  const { theme: makeTheme, reducedMotion } = useMakeTheme();
   const { width } = useWindowDimensions();
   const isMd = width >= 768;
 
@@ -73,45 +72,18 @@ export function UltimateLoadingScreen({
 
   return (
     <View style={{ flex: 1 }}>
-      <LinearGradient colors={['#020617', '#0f172a', '#020617']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1 }}>
-        {/* Background particles */}
-        <View style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
-          <View
-            style={{
-              position: 'absolute',
-              top: '25%',
-              left: '25%',
-              width: 256,
-              height: 256,
-              borderRadius: 999,
-              backgroundColor: 'rgba(168, 85, 247, 0.20)',
-              ...(Platform.OS === 'web' ? ({ filter: 'blur(48px)' } as unknown as object) : null),
-            }}
-          />
-          <View
-            style={{
-              position: 'absolute',
-              bottom: '25%',
-              right: '25%',
-              width: 384,
-              height: 384,
-              borderRadius: 999,
-              backgroundColor: 'rgba(59, 130, 246, 0.20)',
-              ...(Platform.OS === 'web' ? ({ filter: 'blur(64px)' } as unknown as object) : null),
-            }}
-          />
-        </View>
-
+      {/* Midnight Focus: solid, calm ground (theme stops are near-identical on purpose). */}
+      <LinearGradient colors={makeTheme.backgroundGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1 }}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
           <View style={{ alignItems: 'center', gap: 32 }}>
             <Animated.View style={{ opacity: logoOpacity }}>
               <View style={{ padding: 24, borderRadius: 16 }}>
-                <SudokuLogoMark size="md" animated={showAnimatedLogo} darkMode isMd={isMd} />
+                <SudokuLogoMark size="md" animated={showAnimatedLogo} isMd={isMd} />
               </View>
             </Animated.View>
 
             <Animated.View style={{ opacity: titleOpacity }}>
-              <MakeText weight="bold" style={{ fontSize: isMd ? 56 : 36, color: '#ffffff', textAlign: 'center' }}>
+              <MakeText weight="bold" style={{ fontSize: isMd ? 56 : 36, color: makeTheme.text.primary, textAlign: 'center' }}>
                 Ultimate Sudoku
               </MakeText>
             </Animated.View>
@@ -121,33 +93,32 @@ export function UltimateLoadingScreen({
                 style={{
                   height: 8,
                   borderRadius: 999,
-                  backgroundColor: 'rgba(255,255,255,0.10)',
+                  backgroundColor: makeTheme.input.background,
                   borderWidth: 1,
-                  borderColor: 'rgba(255,255,255,0.20)',
+                  borderColor: makeTheme.card.border,
                   overflow: 'hidden',
                 }}
               >
-                <BlurView intensity={18} tint="dark" style={{ position: 'absolute', inset: 0 }} />
-                <Animated.View style={{ width: barWidth, height: '100%', borderRadius: 999, overflow: 'hidden' }}>
-                  <LinearGradient
-                    colors={['#a855f7', '#3b82f6']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={{ flex: 1 }}
-                  />
-                </Animated.View>
+                <Animated.View
+                  style={{
+                    width: barWidth,
+                    height: '100%',
+                    borderRadius: 999,
+                    backgroundColor: makeTheme.accent,
+                  }}
+                />
               </View>
             </Animated.View>
 
             <Animated.View style={{ opacity: textOpacity }}>
-              <MakeText style={{ fontSize: isMd ? 16 : 14, color: 'rgba(255,255,255,0.70)', textAlign: 'center' }}>
+              <MakeText tone="secondary" style={{ fontSize: isMd ? 16 : 14, textAlign: 'center' }}>
                 {message}
               </MakeText>
             </Animated.View>
 
             {/* Hook point for download progress (optional) */}
             {pct != null ? (
-              <MakeText style={{ fontSize: 12, color: 'rgba(255,255,255,0.55)', textAlign: 'center' }}>
+              <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
                 {Math.round(pct * 100)}%
               </MakeText>
             ) : null}

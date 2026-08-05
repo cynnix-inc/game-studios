@@ -1,8 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { PanResponder, Platform, Pressable, View, type LayoutChangeEvent } from 'react-native';
 
-import { theme } from '@cynnix-studios/ui';
-
+import { useMakeTheme } from './make/MakeThemeProvider';
 import { ratioFromValue, valueFromDragDx, valueFromX } from './sliderMath';
 
 type SliderProps = {
@@ -24,6 +23,7 @@ export function Slider({ value, min, max, step, onChange, accessibilityLabel, di
 }
 
 function SliderWeb({ value, min, max, step, onChange, accessibilityLabel, disabled }: SliderProps) {
+  const { theme: makeTheme } = useMakeTheme();
   // Web: use a native <input type="range"> for reliable pointer/keyboard support.
   // PanResponder drag behavior can be flaky on web across browsers.
   const handle = (e: unknown) => {
@@ -53,7 +53,7 @@ function SliderWeb({ value, min, max, step, onChange, accessibilityLabel, disabl
           height: 32,
           cursor: disabled ? 'not-allowed' : 'pointer',
           // Modern browsers support this for range inputs.
-          accentColor: theme.colors.accent,
+          accentColor: makeTheme.accent,
           background: 'transparent',
         } as unknown,
       })}
@@ -62,6 +62,7 @@ function SliderWeb({ value, min, max, step, onChange, accessibilityLabel, disabl
 }
 
 function SliderNative({ value, min, max, step, onChange, accessibilityLabel, disabled }: SliderProps) {
+  const { theme: makeTheme } = useMakeTheme();
   const [trackWidth, setTrackWidth] = useState(0);
   const activeThumbStartValueRef = useRef(value);
 
@@ -137,9 +138,7 @@ function SliderNative({ value, min, max, step, onChange, accessibilityLabel, dis
         style={{
           height: 6,
           width: '100%',
-          backgroundColor: theme.colors.surface2,
-          borderColor: theme.colors.border,
-          borderWidth: 1,
+          backgroundColor: makeTheme.card.border,
           borderRadius: 999,
         }}
       >
@@ -147,7 +146,7 @@ function SliderNative({ value, min, max, step, onChange, accessibilityLabel, dis
           style={{
             width: `${ratio * 100}%`,
             height: '100%',
-            backgroundColor: theme.colors.accent,
+            backgroundColor: makeTheme.accent,
             borderRadius: 999,
           }}
         />
@@ -159,9 +158,9 @@ function SliderNative({ value, min, max, step, onChange, accessibilityLabel, dis
           width: 20,
           height: 20,
           borderRadius: 999,
-          backgroundColor: theme.colors.text,
+          backgroundColor: makeTheme.text.primary,
           borderWidth: 2,
-          borderColor: theme.colors.surface,
+          borderColor: makeTheme.card.background,
         }}
       />
     </Pressable>

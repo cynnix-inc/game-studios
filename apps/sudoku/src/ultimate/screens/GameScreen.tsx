@@ -10,6 +10,7 @@ import {
   Clock,
   Edit3,
   Gamepad2,
+  Heart,
   Info,
   Lightbulb,
   Lock,
@@ -20,7 +21,6 @@ import {
   Play,
   RotateCcw,
   Undo2,
-  User,
   Vibrate,
   Volume2,
 } from 'lucide-react-native';
@@ -65,15 +65,20 @@ import { MakeDigitPad } from '../components/MakeDigitPad';
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
-function difficultyBadge(difficulty: string): { bg: string; border: string; text: string } {
-  if (difficulty === 'novice') return { bg: 'rgba(34,197,94,0.20)', border: 'rgba(34,197,94,0.30)', text: '#4ade80' };
-  if (difficulty === 'skilled') return { bg: 'rgba(59,130,246,0.20)', border: 'rgba(59,130,246,0.30)', text: '#60a5fa' };
-  if (difficulty === 'advanced') return { bg: 'rgba(249,115,22,0.20)', border: 'rgba(249,115,22,0.30)', text: '#fb923c' };
-  if (difficulty === 'expert') return { bg: 'rgba(239,68,68,0.20)', border: 'rgba(239,68,68,0.30)', text: '#f87171' };
-  if (difficulty === 'fiendish') return { bg: 'rgba(244,63,94,0.20)', border: 'rgba(244,63,94,0.30)', text: '#fb7185' };
-  if (difficulty === 'ultimate') return { bg: 'rgba(190,18,60,0.20)', border: 'rgba(190,18,60,0.30)', text: '#fca5a5' };
-  // Fallback styling (should be unreachable unless a new difficulty is introduced).
-  return { bg: 'rgba(255,255,255,0.10)', border: 'rgba(255,255,255,0.20)', text: 'rgba(255,255,255,0.80)' };
+function capitalizeDifficulty(difficulty: string): string {
+  if (!difficulty) return difficulty;
+  return difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
+}
+
+/** Formats a daily date key ("YYYY-MM-DD") as a short header date, e.g. "Aug 4". */
+function formatDailyHeaderDate(dateKey: string | null): string | null {
+  if (!dateKey) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!m) return null;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const month = months[Number(m[2]) - 1];
+  if (!month) return null;
+  return `${month} ${Number(m[3])}`;
 }
 
 function hintModeLabel(mode: HintMode): string {
@@ -88,16 +93,15 @@ function Divider({ color }: { color: string }) {
 }
 
 export function UltimateGameScreen({
-  username,
   gameType,
   onExitToMenu,
 }: {
+  /** Kept for API compatibility; the redesigned header no longer shows the player name. */
   username: string;
   gameType: 'classic' | 'daily';
   onExitToMenu: () => void;
 }) {
   const { width, height } = useWindowDimensions();
-  const isSm = width >= 640;
   const isMd = width >= 768;
   const isLg = width >= 1024;
   const isXl = width >= 1280;
@@ -256,7 +260,7 @@ export function UltimateGameScreen({
 
   const elapsedSeconds = Math.floor(getRunTimerElapsedMs(runTimer, nowMs) / 1000);
   const timeLabel = formatElapsedSecondsMMSS(elapsedSeconds);
-  const badge = difficultyBadge(difficulty);
+  const difficultyLabel = capitalizeDifficulty(difficulty);
 
   // Persist daily completion state for the redesigned Daily Challenges screen.
   const wroteCompletionRef = React.useRef(false);
@@ -386,6 +390,13 @@ export function UltimateGameScreen({
   const audio = settings ? getAudioSettings(settings) : null;
   const gameplay = settings ? getGameplaySettings(settings) : null;
   const zenModeEnabled = !!toggles?.zenMode;
+  // Header lives model (mirrors usePlayerStore's getLivesLimit): Zen implies Unlimited; 11 = Unlimited.
+  const livesLimit = zenModeEnabled ? 11 : gameplay?.livesLimit ?? 11;
+  const livesInfinite = livesLimit === 11;
+  const livesRemaining = Math.max(0, livesLimit - mistakes);
+  const headerTitle = gameType === 'daily' ? 'Daily Challenge' : 'Free Play';
+  const headerDate = gameType === 'daily' ? formatDailyHeaderDate(dailyDateKey) : null;
+  const headerSubtitle = headerDate ? `${difficultyLabel} · ${headerDate}` : difficultyLabel;
   // Clear ephemeral hint affordances when selection changes or after a short timeout.
   React.useEffect(() => {
     if (!hintCandidates) return;
@@ -728,6 +739,7 @@ export function UltimateGameScreen({
             justifyContent: 'center',
             alignItems: 'center',
             padding: 16,
+            ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(18px)' } as unknown as object) : null),
           }}
         >
           {Platform.OS !== 'web' ? <BlurView intensity={24} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
@@ -814,8 +826,8 @@ export function UltimateGameScreen({
           <View style={{ height: headerHeight, paddingHorizontal: isMd ? 24 : 12, justifyContent: 'center' }}>
             <View style={{ maxWidth: headerContentMaxWidth, alignSelf: 'center', width: '100%' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: isMd ? 16 : 10 }}>
-                {/* Left: menu + difficulty (hidden in Zen Mode) */}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: isMd ? 16 : 8 }}>
+                {/* Left: menu + title/subtitle (subtitle hidden in Zen Mode) */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: isMd ? 16 : 8, flexShrink: 1, minWidth: 0 }}>
                   <Pressable
                     accessibilityRole="button"
                     // Show "Resume" only when the in-game menu panel is open.
@@ -848,131 +860,77 @@ export function UltimateGameScreen({
                     )}
                   </Pressable>
 
-                  {zenModeEnabled ? null : isSm ? (
-                    <View style={{ gap: 3 }}>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        {gameType === 'daily' ? 'Daily Challenge' : 'Classic'}
+                  {/* Title + one-line subtitle (difficulty · date for daily; difficulty only for free play) */}
+                  <View style={{ flexShrink: 1 }}>
+                    <MakeText weight="semibold" numberOfLines={1} style={{ fontSize: isMd ? 16 : 14 }}>
+                      {headerTitle}
+                    </MakeText>
+                    {zenModeEnabled ? null : (
+                      <MakeText tone="muted" numberOfLines={1} style={{ fontSize: 12 }}>
+                        {headerSubtitle}
                       </MakeText>
-                      <View
-                        style={{
-                          alignSelf: 'flex-start',
-                          paddingHorizontal: 8,
-                          paddingVertical: 2,
-                          borderRadius: 999,
-                          backgroundColor: badge.bg,
-                          borderWidth: 1,
-                          borderColor: badge.border,
-                        }}
-                      >
-                        <MakeText style={{ fontSize: 12, color: badge.text, textTransform: 'capitalize' }} weight="semibold">
-                          {difficulty}
-                        </MakeText>
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={{ justifyContent: 'center', alignItems: 'flex-start' }}>
-                      <MakeText tone="muted" style={{ fontSize: 12, marginBottom: 2 }}>
-                        {gameType === 'daily' ? 'Daily' : 'Classic'}
-                      </MakeText>
-                      <View
-                        style={{
-                          alignSelf: 'flex-start',
-                          paddingHorizontal: 8,
-                          paddingVertical: 2,
-                          borderRadius: 10,
-                          backgroundColor: badge.bg,
-                          borderWidth: 1,
-                          borderColor: badge.border,
-                        }}
-                      >
-                        <MakeText style={{ fontSize: 12, color: badge.text, textTransform: 'capitalize' }} weight="semibold">
-                          {difficulty}
-                        </MakeText>
-                      </View>
-                    </View>
-                  )}
+                    )}
+                  </View>
                 </View>
 
-                {/* Center: mistakes/hints/time */}
+                {/* Right: hearts (finite lives) or mistakes count (unlimited lives), above the timer */}
                 {zenModeEnabled ? null : (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: isMd ? 24 : 12 }}>
-                  {/* Mistakes */}
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <AlertTriangle width={isMd ? 20 : 16} height={isMd ? 20 : 16} color={mistakes > 3 ? makeTheme.board.errorDigit : makeTheme.text.muted} />
-                    <View>
-                      {isMd ? (
-                        <MakeText tone="muted" style={{ fontSize: 12 }}>
-                          Mistakes
-                        </MakeText>
-                      ) : null}
-                      <MakeText
-                        style={{ fontSize: isMd ? 16 : 14, color: mistakes > 3 ? makeTheme.board.errorDigit : makeTheme.text.primary, fontVariant: ['tabular-nums'] }}
-                        weight="semibold"
+                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                    {livesInfinite ? (
+                      <View
+                        accessible
+                        accessibilityLabel={`Mistakes: ${mistakes}`}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
                       >
-                        {mistakes}
-                      </MakeText>
-                    </View>
-                  </View>
-
-                  {/* Hints */}
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Lightbulb width={isMd ? 20 : 16} height={isMd ? 20 : 16} color={makeTheme.text.muted} />
-                    <View>
-                      {isMd ? (
-                        <MakeText tone="muted" style={{ fontSize: 12 }}>
-                          Hints
+                        <AlertTriangle
+                          width={isMd ? 16 : 14}
+                          height={isMd ? 16 : 14}
+                          color={mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.muted}
+                        />
+                        <MakeText
+                          weight="semibold"
+                          style={{
+                            fontSize: isMd ? 14 : 13,
+                            fontVariant: ['tabular-nums'],
+                            color: mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.secondary,
+                          }}
+                        >
+                          {mistakes}
                         </MakeText>
-                      ) : null}
-                      <MakeText style={{ fontSize: isMd ? 16 : 14, fontVariant: ['tabular-nums'] }} weight="semibold">
-                        {hintsUsedCount}
-                      </MakeText>
-                    </View>
-                  </View>
+                      </View>
+                    ) : (
+                      <View
+                        accessible
+                        accessibilityLabel={`Lives: ${livesRemaining} of ${livesLimit} remaining`}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}
+                      >
+                        {Array.from({ length: livesLimit }).map((_, i) => {
+                          const lost = i >= livesRemaining;
+                          return (
+                            <View key={String(i)} style={{ opacity: lost ? 0.35 : 1 }}>
+                              <Heart
+                                width={isMd ? 16 : 14}
+                                height={isMd ? 16 : 14}
+                                color={lost ? makeTheme.text.muted : makeTheme.accentWarm}
+                                fill={lost ? 'none' : makeTheme.accentWarm}
+                              />
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
 
-                  {/* Timer */}
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Clock width={isMd ? 20 : 16} height={isMd ? 20 : 16} color={makeTheme.text.muted} />
-                    <View>
-                      {isMd ? (
-                        <MakeText tone="muted" style={{ fontSize: 12 }}>
-                          Time
-                        </MakeText>
-                      ) : null}
-                      <MakeText style={{ fontSize: isMd ? 16 : 14, color: makeTheme.accent, fontVariant: ['tabular-nums'] }} weight="semibold">
+                    <View accessible accessibilityLabel={`Time: ${timeLabel}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                      <Clock width={isMd ? 16 : 14} height={isMd ? 16 : 14} color={makeTheme.text.muted} />
+                      <MakeText
+                        weight="semibold"
+                        style={{ fontSize: isMd ? 16 : 14, color: makeTheme.accent, fontVariant: ['tabular-nums'] }}
+                      >
                         {timeLabel}
                       </MakeText>
                     </View>
                   </View>
-                </View>
                 )}
-
-                {/* Right: profile */}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  {isMd ? (
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        Player
-                      </MakeText>
-                      <MakeText style={{ fontSize: 14 }} numberOfLines={1}>
-                        {username || 'Guest'}
-                      </MakeText>
-                    </View>
-                  ) : null}
-                  <View
-                    style={{
-                      width: isMd ? 40 : 36,
-                      height: isMd ? 40 : 36,
-                      borderRadius: isMd ? 20 : 18,
-                      borderWidth: 1,
-                      borderColor: makeTheme.card.border,
-                      backgroundColor: makeTheme.card.background,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <User width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />
-                  </View>
-                </View>
               </View>
             </View>
           </View>
@@ -1149,6 +1107,45 @@ export function UltimateGameScreen({
                 }}
               />
               <View style={{ gap: 12 }}>
+              {/* Run summary: keeps time/mistakes/hints reachable now that the header is compact. */}
+              {zenModeEnabled ? null : (
+                <MakeCard style={{ borderRadius: 12 }}>
+                  <View style={{ paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row' }}>
+                    <View accessible accessibilityLabel={`Time: ${timeLabel}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
+                      <MakeText tone="muted" style={{ fontSize: 12 }}>
+                        Time
+                      </MakeText>
+                      <MakeText weight="semibold" style={{ fontSize: 16, color: makeTheme.accent, fontVariant: ['tabular-nums'] }}>
+                        {timeLabel}
+                      </MakeText>
+                    </View>
+                    <View accessible accessibilityLabel={`Mistakes: ${mistakes}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
+                      <MakeText tone="muted" style={{ fontSize: 12 }}>
+                        Mistakes
+                      </MakeText>
+                      <MakeText
+                        weight="semibold"
+                        style={{
+                          fontSize: 16,
+                          color: mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.primary,
+                          fontVariant: ['tabular-nums'],
+                        }}
+                      >
+                        {mistakes}
+                      </MakeText>
+                    </View>
+                    <View accessible accessibilityLabel={`Hints used: ${hintsUsedCount}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
+                      <MakeText tone="muted" style={{ fontSize: 12 }}>
+                        Hints
+                      </MakeText>
+                      <MakeText weight="semibold" style={{ fontSize: 16, fontVariant: ['tabular-nums'] }}>
+                        {hintsUsedCount}
+                      </MakeText>
+                    </View>
+                  </View>
+                </MakeCard>
+              )}
+
               {/* Action buttons */}
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <MakeButton
@@ -1201,21 +1198,20 @@ export function UltimateGameScreen({
                     justifyContent: 'center',
                     flexDirection: 'row',
                     gap: 10,
-                    backgroundColor: 'rgba(239,68,68,0.40)',
-                    borderWidth: 2,
-                    borderColor: 'rgba(239,68,68,0.85)',
+                    backgroundColor: makeTheme.destructive.background,
+                    borderWidth: 1,
+                    borderColor: makeTheme.destructive.border,
                     opacity: state.pressed ? 0.92 : 1,
                     ...(Platform.OS === 'web'
                       ? ({
-                          boxShadow: '0 14px 36px rgba(239,68,68,0.16)',
-                          transition: 'opacity 150ms ease, box-shadow 200ms ease',
+                          transition: 'opacity 150ms ease',
                         } as unknown as object)
                       : null),
                   })}
                 >
-                  <LogOut width={18} height={18} color="#fee2e2" />
+                  <LogOut width={18} height={18} color={makeTheme.destructive.text} />
                   {isMd ? (
-                    <MakeText weight="semibold" style={{ color: '#fee2e2' }}>
+                    <MakeText weight="semibold" style={{ color: makeTheme.destructive.text }}>
                       Exit
                     </MakeText>
                   ) : null}
@@ -1491,10 +1487,12 @@ export function UltimateGameScreen({
               top: 0,
               bottom: 0,
               zIndex: 80,
-              backgroundColor: 'rgba(0,0,0,0.80)',
+              // Board must be hidden while paused: same dim + blur treatment as the manual pause menu.
+              backgroundColor: 'rgba(0,0,0,0.78)',
               justifyContent: 'center',
               alignItems: 'center',
               padding: 16,
+              ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(18px)' } as unknown as object) : null),
             }}
           >
             {Platform.OS !== 'web' ? <BlurView intensity={24} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
@@ -1559,20 +1557,9 @@ export function UltimateGameScreen({
                             <MakeText tone="secondary" style={{ fontSize: 13 }}>
                               Difficulty
                             </MakeText>
-                            <View
-                              style={{
-                                paddingHorizontal: 8,
-                                paddingVertical: 2,
-                                borderRadius: 999,
-                                backgroundColor: badge.bg,
-                                borderWidth: 1,
-                                borderColor: badge.border,
-                              }}
-                            >
-                              <MakeText style={{ fontSize: 12, color: badge.text, textTransform: 'capitalize' }} weight="semibold">
-                                {difficulty}
-                              </MakeText>
-                            </View>
+                            <MakeText weight="semibold" style={{ fontSize: 13 }}>
+                              {difficultyLabel}
+                            </MakeText>
                           </View>
                           <View style={{ height: 1, backgroundColor: makeTheme.card.border, opacity: 0.8 }} />
                           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>

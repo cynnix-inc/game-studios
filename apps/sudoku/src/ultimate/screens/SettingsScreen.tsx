@@ -12,7 +12,6 @@ import {
   Maximize2,
   Music,
   Palette,
-  Sparkles,
   Volume2,
   Vibrate,
 } from 'lucide-react-native';
@@ -63,9 +62,9 @@ function MakeSwitch({
         borderRadius: 999,
         padding: 2,
         justifyContent: 'center',
-        backgroundColor: value ? makeTheme.accent : makeTheme.input.background,
+        backgroundColor: value ? makeTheme.accent : makeTheme.card.border,
         borderWidth: 1,
-        borderColor: value ? makeTheme.accent : makeTheme.input.border,
+        borderColor: value ? makeTheme.accent : makeTheme.card.border,
         opacity: disabled ? 0.5 : pressed ? 0.92 : 1,
       })}
     >
@@ -432,26 +431,8 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
                 />
               </View>
 
-              <View style={{ width: isLg ? '48%' : '100%', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <Sparkles width={16} height={16} color={toggles.zenMode ? makeTheme.accent : makeTheme.text.muted} />
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
-                  <MakeText tone={toggles.zenMode ? 'secondary' : 'muted'} style={{ fontSize: 14 }}>
-                    Zen Mode
-                  </MakeText>
-                  <InfoHelp
-                    label="Zen Mode help"
-                    text="A calmer experience: • Hides timer, Lives, difficulty, and status. • Runs don't update stats or best times. • Daily puzzles keep fixed Lives. • Sets Lives to Unlimited and disables the Lives slider."
-                  />
-                </View>
-                <MakeSwitch
-                  accessibilityLabel="Zen Mode"
-                  value={toggles.zenMode}
-                  onChange={(zenMode) => {
-                    const next = setSettingsToggles(settings, { zenMode }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                updateLocalSettings(next);
-              }}
-                />
-              </View>
+              {/* Zen Mode toggle removed: Zen is chosen as a mode in Free Play setup, which writes the
+                  same zenMode setting — keeping a second toggle here duplicated that control. */}
 
               <View style={{ width: isLg ? '48%' : '100%', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Lightbulb width={16} height={16} color={makeTheme.accent} />

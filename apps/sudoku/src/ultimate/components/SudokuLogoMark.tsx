@@ -18,20 +18,30 @@ function fontForSize(size: 'sm' | 'md' | 'lg', isMd: boolean): { cell: number; n
   return { cell: isMd ? 18 : 14, notes: isMd ? 9 : 7 };
 }
 
+function rgbaFromHex(hex: string, alpha: number): string {
+  const h = hex.startsWith('#') ? hex.slice(1) : hex;
+  const expanded =
+    h.length === 3 ? `${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}` : h.length === 6 ? h : null;
+  if (!expanded) return `rgba(0,0,0,${alpha})`;
+  const r = Number.parseInt(expanded.slice(0, 2), 16);
+  const g = Number.parseInt(expanded.slice(2, 4), 16);
+  const b = Number.parseInt(expanded.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return `rgba(0,0,0,${alpha})`;
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
 /**
  * Make-style animated Sudoku logo, ported to RN styles.
  * - Home screen uses `size="md"`, `animated`
- * - Loading screen uses `darkMode`
+ * - Fully theme-driven (Midnight Focus: teal-on-midnight); used by home + loading screens.
  */
 export function SudokuLogoMark({
   size = 'md',
   animated = false,
-  darkMode = false,
   isMd = false,
 }: {
   size?: 'sm' | 'md' | 'lg';
   animated?: boolean;
-  darkMode?: boolean;
   /**
    * Pass from screen breakpoint (since RN doesn't have CSS media queries).
    */
@@ -111,13 +121,13 @@ export function SudokuLogoMark({
   const solutions: Record<number, number> = { 1: 3, 3: 2, 4: 6, 7: 9 };
   const pencilMarks: Record<number, number[]> = { 1: [3, 6, 9], 3: [2, 9], 4: [6, 9], 7: [3, 9] };
 
-  const outerBg = darkMode ? 'rgba(255,255,255,0.10)' : theme.card.background;
-  const outerBorder = darkMode ? 'rgba(255,255,255,0.20)' : theme.card.border;
-  const cellBg = darkMode ? 'rgba(255,255,255,0.10)' : theme.card.background;
-  const cellBorder = darkMode ? 'rgba(255,255,255,0.30)' : theme.card.border;
-  const text = darkMode ? '#ffffff' : theme.text.primary;
-  const notes = darkMode ? 'rgba(255,255,255,0.50)' : theme.text.muted;
-  const accent = darkMode ? 'rgb(216,180,254)' : theme.accent;
+  const outerBg = theme.card.background;
+  const outerBorder = theme.card.border;
+  const cellBg = theme.card.background;
+  const cellBorder = theme.card.border;
+  const text = theme.text.primary;
+  const notes = theme.text.muted;
+  const accent = theme.accent;
 
   // Web: approximate Make's pop-in animation with a quick scale/opacity on solve.
   const pop = React.useRef(new Animated.Value(1)).current;
@@ -147,7 +157,6 @@ export function SudokuLogoMark({
           borderColor: outerBorder,
           backgroundColor: outerBg,
           padding: outerPad,
-          ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(10px)' } as unknown as object) : null),
         }}
       >
         <View style={{ width: gridDim, height: gridDim, marginLeft: gridOffset, marginTop: gridOffset }}>
@@ -175,7 +184,7 @@ export function SudokuLogoMark({
                       justifyContent: 'center',
                       overflow: 'hidden',
                       ...(Platform.OS === 'web' && isComplete && isSolving
-                        ? ({ boxShadow: '0 0 12px rgba(168, 85, 247, 0.4)' } as unknown as object)
+                        ? ({ boxShadow: `0 0 12px ${rgbaFromHex(accent, 0.35)}` } as unknown as object)
                         : null),
                     }}
                   >
@@ -215,22 +224,6 @@ export function SudokuLogoMark({
             </View>
           ))}
         </View>
-
-        {/* Completion glow */}
-        {phase === 'complete' ? (
-          <View
-            style={{
-              position: 'absolute',
-              inset: 0,
-              borderRadius: 12,
-              ...(Platform.OS === 'web'
-                ? ({ background: 'radial-gradient(circle, rgba(168, 85, 247, 0.1) 0%, transparent 70%)' } as unknown as object)
-                : null),
-              opacity: 1,
-              pointerEvents: 'none',
-            }}
-          />
-        ) : null}
       </View>
     </Animated.View>
   );

@@ -1,6 +1,6 @@
 import React from 'react';
 import { View } from 'react-native';
-import { ArrowLeft, Award, Clock, Target, TrendingUp, Trophy, Zap } from 'lucide-react-native';
+import { ArrowLeft, BarChart3, CheckCircle2, Clock, Target, Timer, TrendingUp } from 'lucide-react-native';
 
 import { theme } from '@cynnix-studios/ui';
 
@@ -11,9 +11,10 @@ import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 import { loadLocalStats } from '../../services/stats';
-import { computeScoreMs } from '@cynnix-studios/sudoku-core';
+import { summarizeStats, winRatePct, type StatsSummary } from '../../services/statsSummary';
 import { getSettingsToggles } from '../../services/settingsModel';
 import { useSettingsStore } from '../../state/useSettingsStore';
+import { formatElapsedSecondsMMSS } from './game/formatTime';
 
 function usernameFromProfile(profile: PlayerProfile | null): string {
   if (!profile) return '';
@@ -21,24 +22,34 @@ function usernameFromProfile(profile: PlayerProfile | null): string {
   return profile.displayName;
 }
 
-function ProgressBar({ valuePct }: { valuePct: number }) {
-  const clamped = Math.max(0, Math.min(100, valuePct));
-  return (
-    <View
-      accessibilityLabel="Progress"
-      style={{
-        height: 10,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface2,
-        overflow: 'hidden',
-      }}
-    >
-      <View style={{ width: `${clamped}%`, height: '100%', backgroundColor: theme.colors.accent }} />
-    </View>
-  );
+function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  if (hours <= 0) return `${minutes}m`;
+  return `${hours}h ${minutes.toString().padStart(2, '0')}m`;
 }
+
+function formatAvgSolve(completedTimeMs: number, completedCount: number): string {
+  if (completedCount <= 0) return '—';
+  return formatElapsedSecondsMMSS(Math.floor(completedTimeMs / completedCount / 1000));
+}
+
+function difficultyLabel(difficulty: string): string {
+  if (difficulty === 'unknown') return 'Other';
+  return difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
+}
+
+const EMPTY_SUMMARY: StatsSummary = {
+  startedCount: 0,
+  completedCount: 0,
+  abandonedCount: 0,
+  playTimeMs: 0,
+  completedTimeMs: 0,
+  mistakesCount: 0,
+  hintsUsedCount: 0,
+  byDifficulty: [],
+};
 
 export function UltimateStatsScreen({ profile, onBack }: { profile: PlayerProfile | null; onBack: () => void }) {
   const { theme: makeTheme } = useMakeTheme();
@@ -49,12 +60,7 @@ export function UltimateStatsScreen({ profile, onBack }: { profile: PlayerProfil
 
   const [excludeZen, setExcludeZen] = React.useState(true);
   const [loading, setLoading] = React.useState(true);
-  const [summary, setSummary] = React.useState<{
-    puzzlesSolved: number;
-    totalScoreMs: number;
-    playTimeMs: number;
-    startedCount: number;
-  }>({ puzzlesSolved: 0, totalScoreMs: 0, playTimeMs: 0, startedCount: 0 });
+  const [summary, setSummary] = React.useState<StatsSummary>(EMPTY_SUMMARY);
 
   React.useEffect(() => {
     let alive = true;
@@ -62,30 +68,7 @@ export function UltimateStatsScreen({ profile, onBack }: { profile: PlayerProfil
       setLoading(true);
       const stats = await loadLocalStats();
       if (!alive) return;
-
-      let puzzlesSolved = 0;
-      let startedCount = 0;
-      let playTimeMs = 0;
-      let totalScoreMs = 0;
-
-      for (const dev of Object.values(stats.devices)) {
-        for (const [bucketKey, bucket] of Object.entries(dev.buckets)) {
-          const zenFlag = bucketKey.split('::')[4] ?? '0';
-          const isZen = zenFlag === '1';
-          if (excludeZen && isZen) continue;
-
-          startedCount += bucket.startedCount;
-          puzzlesSolved += bucket.completedCount;
-          playTimeMs += bucket.completed.totalTimeMs + bucket.abandoned.totalTimeMs;
-          totalScoreMs += computeScoreMs({
-            raw_time_ms: bucket.completed.totalTimeMs,
-            mistakes_count: bucket.completed.totalMistakesCount,
-            hint_breakdown: bucket.completed.hintBreakdown,
-          });
-        }
-      }
-
-      setSummary({ puzzlesSolved, totalScoreMs, playTimeMs, startedCount });
+      setSummary(summarizeStats(stats, { includeZen: !excludeZen }));
       setLoading(false);
     })();
 
@@ -94,35 +77,18 @@ export function UltimateStatsScreen({ profile, onBack }: { profile: PlayerProfil
     };
   }, [excludeZen]);
 
-  function formatDuration(ms: number): string {
-    const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-    const hours = Math.floor(totalSeconds / 3600);
-    const minutes = Math.floor((totalSeconds % 3600) / 60);
-    if (hours <= 0) return `${minutes}m`;
-    return `${hours}h ${minutes.toString().padStart(2, '0')}m`;
-  }
+  const hasAnyStats = summary.startedCount > 0 || summary.completedCount > 0;
 
-  function formatScoreMs(totalMs: number): string {
-    // Score is "lower is better" but this screen is a lifetime aggregate; show total seconds as an easy-to-read number.
-    const seconds = Math.max(0, Math.floor(totalMs / 1000));
-    return seconds.toLocaleString();
-  }
-
-  const completionRatePct = summary.startedCount > 0 ? Math.round((summary.puzzlesSolved / summary.startedCount) * 100) : 0;
-
-  const stats = [
-    { label: 'Puzzles Solved', value: loading ? '—' : String(summary.puzzlesSolved), icon: Target, color: '#60a5fa' },
-    ...(zenModeEnabled ? [] : [{ label: 'Total Score', value: loading ? '—' : formatScoreMs(summary.totalScoreMs), icon: Trophy, color: '#facc15' }]),
-    ...(zenModeEnabled ? [] : [{ label: 'Play Time', value: loading ? '—' : formatDuration(summary.playTimeMs), icon: Clock, color: '#a78bfa' }]),
-    { label: 'Completion Rate', value: loading ? '—' : `${completionRatePct}%`, icon: TrendingUp, color: '#4ade80' },
-  ] as const;
-
-  const achievements = [
-    { name: 'First Puzzle', description: 'Complete your first Sudoku', progress: 100 },
-    { name: 'Century Club', description: 'Solve 100 puzzles', progress: 100 },
-    { name: 'Speed Demon', description: 'Complete expert in under 30 min', progress: 75 },
-    { name: 'Marathon', description: 'Play for 50 hours', progress: 84 },
-    { name: 'Perfect Game', description: 'Complete without hints or mistakes', progress: 33 },
+  // Zen Mode hides time-pressure numbers (parity with the in-game HUD): keep counts, drop times.
+  const tiles = [
+    { label: 'Puzzles Solved', value: loading ? '—' : summary.completedCount.toLocaleString(), icon: Target, emphasis: true },
+    { label: 'Win Rate', value: loading ? '—' : `${winRatePct(summary)}%`, icon: TrendingUp, emphasis: false },
+    ...(zenModeEnabled
+      ? []
+      : [
+          { label: 'Play Time', value: loading ? '—' : formatDuration(summary.playTimeMs), icon: Clock, emphasis: false },
+          { label: 'Avg Solve Time', value: loading ? '—' : formatAvgSolve(summary.completedTimeMs, summary.completedCount), icon: Timer, emphasis: false },
+        ]),
   ] as const;
 
   return (
@@ -157,13 +123,20 @@ export function UltimateStatsScreen({ profile, onBack }: { profile: PlayerProfil
           />
         </View>
 
-        {/* Stats Grid */}
+        {/* Overview tiles */}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
-          {stats.map(({ label, value, icon: Icon, color }) => (
+          {tiles.map(({ label, value, icon: Icon, emphasis }) => (
             <MakeCard key={label} style={{ borderRadius: 18, width: '48%' as unknown as number }}>
               <View style={{ padding: 16, gap: 10 }}>
-                <Icon width={28} height={28} color={color} />
-                <MakeText weight="bold" style={{ fontSize: 26 }}>
+                <Icon width={20} height={20} color={makeTheme.text.muted} />
+                <MakeText
+                  weight="bold"
+                  style={{
+                    fontSize: 26,
+                    fontVariant: ['tabular-nums'],
+                    color: emphasis ? makeTheme.accent : makeTheme.text.primary,
+                  }}
+                >
                   {value}
                 </MakeText>
                 <MakeText tone="muted" style={{ fontSize: 12 }}>
@@ -174,68 +147,73 @@ export function UltimateStatsScreen({ profile, onBack }: { profile: PlayerProfil
           ))}
         </View>
 
-        {/* Level progress */}
-        <MakeCard style={{ borderRadius: 18, marginBottom: 16 }}>
-          <View style={{ padding: 16, gap: 12 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <View>
-                <MakeText weight="semibold" style={{ fontSize: 18 }}>
-                  Level 24
-                </MakeText>
-                <MakeText tone="muted" style={{ fontSize: 12 }}>
-                  2,450 / 3,000 XP to Level 25
-                </MakeText>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Zap width={22} height={22} color="#facc15" />
-                <MakeText weight="bold" style={{ fontSize: 20 }}>
-                  24
-                </MakeText>
-              </View>
-            </View>
-            <ProgressBar valuePct={81.67} />
-          </View>
-        </MakeCard>
-
-        {/* Achievements */}
-        {zenModeEnabled ? null : (
+        {/* Per-difficulty results */}
+        {!loading && !hasAnyStats ? (
           <MakeCard style={{ borderRadius: 18 }}>
-            <View style={{ padding: 16, gap: 14 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <Award width={20} height={20} color={makeTheme.accent} />
-                <MakeText weight="semibold" style={{ fontSize: 18 }}>
-                  Achievements
-                </MakeText>
-              </View>
-
-              {achievements.map((a) => (
-                <View key={a.name} style={{ gap: 6 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <View style={{ flex: 1 }}>
-                      <MakeText weight="semibold">{a.name}</MakeText>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        {a.description}
-                      </MakeText>
-                    </View>
-                    <MakeText tone="secondary" style={{ marginLeft: 12 }}>
-                      {a.progress}%
-                    </MakeText>
-                  </View>
-                  <ProgressBar valuePct={a.progress} />
-                </View>
-              ))}
-
-              <MakeText tone="muted" style={{ fontSize: 12 }}>
-                Stats are local-first and sync when signed in; Zen runs are tracked but can be excluded.
+            <View style={{ padding: 20, gap: 8, alignItems: 'center' }}>
+              <CheckCircle2 width={24} height={24} color={makeTheme.text.muted} />
+              <MakeText weight="semibold" style={{ fontSize: 16 }}>
+                No stats yet
+              </MakeText>
+              <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center' }}>
+                Finish a puzzle and your results will show up here.
               </MakeText>
             </View>
           </MakeCard>
+        ) : (
+          <MakeCard style={{ borderRadius: 18 }}>
+            <View style={{ padding: 16, gap: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <BarChart3 width={20} height={20} color={makeTheme.accent} />
+                <MakeText weight="semibold" style={{ fontSize: 18 }}>
+                  By Difficulty
+                </MakeText>
+              </View>
+
+              {loading ? (
+                <MakeText tone="muted" style={{ fontSize: 12 }}>
+                  Loading…
+                </MakeText>
+              ) : (
+                summary.byDifficulty.map((row) => {
+                  const pct = winRatePct(row);
+                  return (
+                    <View key={row.difficulty} style={{ gap: 6 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <MakeText weight="semibold">{difficultyLabel(row.difficulty)}</MakeText>
+                        <MakeText tone="secondary" style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>
+                          {zenModeEnabled
+                            ? `${row.completedCount}/${row.startedCount} solved`
+                            : `${row.completedCount}/${row.startedCount} solved • avg ${formatAvgSolve(row.completedTimeMs, row.completedCount)}`}
+                        </MakeText>
+                      </View>
+                      <View
+                        accessibilityLabel={`${difficultyLabel(row.difficulty)} win rate ${pct}%`}
+                        style={{
+                          height: 6,
+                          borderRadius: 999,
+                          backgroundColor: makeTheme.input.background,
+                          borderWidth: 1,
+                          borderColor: makeTheme.card.border,
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <View style={{ width: `${Math.max(0, Math.min(100, pct))}%`, height: '100%', backgroundColor: makeTheme.accent }} />
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+          </MakeCard>
         )}
+
+        <MakeText tone="muted" style={{ fontSize: 12, marginTop: 12 }}>
+          Stats are stored on this device and sync when you’re signed in.
+        </MakeText>
 
         <View style={{ height: theme.spacing.lg }} />
       </View>
     </MakeScreen>
   );
 }
-
-

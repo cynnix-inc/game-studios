@@ -16,6 +16,15 @@ import { readDailyCompletionIndex } from '../../services/dailyCompletion';
 import { getSettingsToggles } from '../../services/settingsModel';
 import { useSettingsStore } from '../../state/useSettingsStore';
 
+/** Derive an rgba() string from a #RRGGBB theme token (keeps accents theme-driven). */
+function withAlpha(hex: string, alpha: number): string {
+  const digits = /^#([0-9a-fA-F]{6})$/.exec(hex)?.[1];
+  if (!digits) return hex;
+  const n = parseInt(digits, 16);
+  // eslint-disable-next-line no-bitwise
+  return `rgba(${(n >> 16) & 0xff},${(n >> 8) & 0xff},${n & 0xff},${alpha})`;
+}
+
 export function UltimateDailyChallengesScreen({
   onBack,
   onPlayDaily,
@@ -166,13 +175,14 @@ export function UltimateDailyChallengesScreen({
     return `${mins}:${String(secs).padStart(2, '0')}`;
   }
 
+  // Matches the difficulty badge palette on the game screen (Midnight Focus: no purple).
   function difficultyColors(difficulty: Difficulty) {
     if (difficulty === 'novice') return { bg: 'rgba(34,197,94,0.20)', border: 'rgba(34,197,94,0.30)', text: '#4ade80', dot: '#4ade80' };
     if (difficulty === 'skilled') return { bg: 'rgba(59,130,246,0.20)', border: 'rgba(59,130,246,0.30)', text: '#60a5fa', dot: '#60a5fa' };
-    if (difficulty === 'advanced') return { bg: 'rgba(234,179,8,0.20)', border: 'rgba(234,179,8,0.30)', text: '#facc15', dot: '#facc15' };
-    if (difficulty === 'expert') return { bg: 'rgba(249,115,22,0.20)', border: 'rgba(249,115,22,0.30)', text: '#fb923c', dot: '#fb923c' };
-    if (difficulty === 'fiendish') return { bg: 'rgba(239,68,68,0.20)', border: 'rgba(239,68,68,0.30)', text: '#f87171', dot: '#f87171' };
-    return { bg: 'rgba(168,85,247,0.20)', border: 'rgba(168,85,247,0.30)', text: '#c084fc', dot: '#c084fc' };
+    if (difficulty === 'advanced') return { bg: 'rgba(249,115,22,0.20)', border: 'rgba(249,115,22,0.30)', text: '#fb923c', dot: '#fb923c' };
+    if (difficulty === 'expert') return { bg: 'rgba(239,68,68,0.20)', border: 'rgba(239,68,68,0.30)', text: '#f87171', dot: '#f87171' };
+    if (difficulty === 'fiendish') return { bg: 'rgba(244,63,94,0.20)', border: 'rgba(244,63,94,0.30)', text: '#fb7185', dot: '#fb7185' };
+    return { bg: 'rgba(190,18,60,0.20)', border: 'rgba(190,18,60,0.30)', text: '#fca5a5', dot: '#fca5a5' };
   }
 
   function difficultyLabel(difficulty: Difficulty): string {
@@ -328,7 +338,7 @@ export function UltimateDailyChallengesScreen({
             Next in
           </MakeText>
         </View>
-        <MakeText tone="muted" style={{ fontSize: 12 }}>
+        <MakeText tone="muted" style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>
           {timeLeft.hours}h {timeLeft.minutes}m {timeLeft.seconds}s
         </MakeText>
       </View>
@@ -364,7 +374,7 @@ export function UltimateDailyChallengesScreen({
           <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
             {(
               [
-              { key: 'streak', icon: Flame, iconColor: '#f97316', value: String(currentStreak), label: 'Streak' },
+              { key: 'streak', icon: Flame, iconColor: makeTheme.accentWarm, value: String(currentStreak), label: 'Streak' },
               { key: 'month', icon: Calendar, iconColor: makeTheme.accent, value: `${completedThisMonth}/${daysInThisMonth}`, label: 'Month' },
               ...(zenModeEnabled ? [] : [{ key: 'best', icon: Clock, iconColor: makeTheme.accent, value: bestTimeSeconds > 0 ? formatTime(bestTimeSeconds) : '--', label: 'Best' }]),
               { key: 'total', icon: Trophy, iconColor: makeTheme.accent, value: String(completedKeys.size), label: 'Total' },
@@ -375,7 +385,7 @@ export function UltimateDailyChallengesScreen({
                 <MakeCard key={s.key} style={{ borderRadius: 12, flex: 1 }}>
                   <View style={{ padding: 12, alignItems: 'center', gap: 4 }}>
                     <Icon width={20} height={20} color={s.iconColor} />
-                    <MakeText style={{ fontSize: 20 }} weight="bold">
+                    <MakeText style={{ fontSize: 20, fontVariant: ['tabular-nums'] }} weight="bold">
                       {s.value}
                     </MakeText>
                     <MakeText tone="muted" style={{ fontSize: 12 }}>
@@ -393,7 +403,7 @@ export function UltimateDailyChallengesScreen({
               // Make completed state: p-8, space-y-6
               <View style={{ padding: 32, alignItems: 'center', gap: 24 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <CheckCircle width={28} height={28} color="#22c55e" />
+                  <CheckCircle width={28} height={28} color={makeTheme.accentWarm} />
                   <MakeText style={{ fontSize: 24 }} weight="bold">
                     Challenge Complete!
                   </MakeText>
@@ -413,7 +423,7 @@ export function UltimateDailyChallengesScreen({
                             <MakeText tone="muted" style={{ fontSize: 12 }}>
                               {x.label}
                             </MakeText>
-                            <MakeText style={{ fontSize: 24 }} weight="bold">
+                            <MakeText style={{ fontSize: 24, fontVariant: ['tabular-nums'] }} weight="bold">
                               {x.value}
                             </MakeText>
                           </View>
@@ -489,8 +499,8 @@ export function UltimateDailyChallengesScreen({
                             ? ({
                                 transform: showHover ? 'scale(1.02)' : 'scale(1)',
                                 boxShadow: showHover
-                                  ? '0 0 34px rgba(139, 92, 246, 0.34), 0 10px 30px rgba(0, 0, 0, 0.32)'
-                                  : '0 0 30px rgba(139, 92, 246, 0.30), 0 8px 25px rgba(0, 0, 0, 0.30)',
+                                  ? `0 0 34px ${withAlpha(makeTheme.accent, 0.34)}, 0 10px 30px rgba(0, 0, 0, 0.32)`
+                                  : `0 0 30px ${withAlpha(makeTheme.accent, 0.3)}, 0 8px 25px rgba(0, 0, 0, 0.30)`,
                                 transition: reducedMotion ? 'none' : 'transform 250ms ease, box-shadow 250ms ease, opacity 150ms ease',
                               } as unknown as object)
                             : null),
@@ -557,8 +567,8 @@ export function UltimateDailyChallengesScreen({
                             Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
                           const showHover = Platform.OS === 'web' && hovered && !disabled;
                           const completedRing = d.completed && !d.isToday;
-                          const ringShadow = completedRing ? '0 0 0 2px rgba(34,197,94,0.25)' : 'none';
-                          const ringShadowHover = completedRing ? '0 0 0 3px rgba(34,197,94,0.35)' : ringShadow;
+                          const ringShadow = completedRing ? `0 0 0 2px ${withAlpha(makeTheme.accentWarm, 0.35)}` : 'none';
+                          const ringShadowHover = completedRing ? `0 0 0 3px ${withAlpha(makeTheme.accentWarm, 0.45)}` : ringShadow;
                           const todayShadow = d.isToday ? '0 12px 32px rgba(0,0,0,0.25)' : 'none';
                           const todayShadowHover = d.isToday ? '0 18px 44px rgba(0,0,0,0.28)' : todayShadow;
                           const bg =
@@ -578,7 +588,8 @@ export function UltimateDailyChallengesScreen({
                           backgroundColor: bg,
                           alignItems: 'center',
                           justifyContent: 'center',
-                          opacity: disabled ? 0.35 : state.pressed ? 0.92 : 1,
+                          // Locked/unavailable days stay muted but legible.
+                          opacity: disabled ? 0.55 : state.pressed ? 0.92 : 1,
                           ...(Platform.OS === 'web'
                             ? ({
                                   // Make: today cells hover ~scale-105, others hover ~scale-105.
@@ -610,7 +621,7 @@ export function UltimateDailyChallengesScreen({
                               ) : null}
                               <MakeText
                                 weight="semibold"
-                                style={{ color: d.isToday ? makeTheme.button.textOnPrimary : makeTheme.text.primary, fontSize: 14 }}
+                                style={{ color: d.isToday ? makeTheme.button.textOnPrimary : makeTheme.text.primary, fontSize: 14, fontVariant: ['tabular-nums'] }}
                               >
                                 {d.dayOfMonth}
                               </MakeText>
@@ -628,7 +639,7 @@ export function UltimateDailyChallengesScreen({
                               ) : null}
                               {d.completed ? (
                                 <View style={{ position: 'absolute', top: 4, right: 4 }}>
-                                  <CheckCircle width={14} height={14} color={d.isToday ? makeTheme.button.textOnPrimary : '#22c55e'} />
+                                  <CheckCircle width={14} height={14} color={d.isToday ? makeTheme.button.textOnPrimary : makeTheme.accentWarm} />
                                 </View>
                               ) : null}
                               {difficulty ? (
@@ -754,12 +765,12 @@ export function UltimateDailyChallengesScreen({
                           const completedRing = completion === 'completed' && !isToday;
                           const todayRing = isToday;
                           const ringShadow = completedRing
-                            ? '0 0 0 2px rgba(34,197,94,0.25)'
+                            ? `0 0 0 2px ${withAlpha(makeTheme.accentWarm, 0.35)}`
                             : todayRing
                               ? '0 0 0 2px rgba(255,255,255,0.20)'
                               : 'none';
                           const ringShadowHover = completedRing
-                            ? '0 0 0 3px rgba(34,197,94,0.35)'
+                            ? `0 0 0 3px ${withAlpha(makeTheme.accentWarm, 0.45)}`
                             : todayRing
                               ? '0 0 0 3px rgba(255,255,255,0.26)'
                               : ringShadow;
@@ -778,7 +789,8 @@ export function UltimateDailyChallengesScreen({
                             alignItems: 'center',
                             justifyContent: 'center',
                             backgroundColor: bg,
-                            opacity: disabled ? 0.3 : state.pressed ? 0.92 : 1,
+                            // Locked future days stay muted but legible.
+                            opacity: disabled ? 0.55 : state.pressed ? 0.92 : 1,
                             ...(Platform.OS === 'web'
                               ? ({
                                   transform: showHover ? `scale(${hoverScale})` : 'scale(1)',
@@ -809,14 +821,14 @@ export function UltimateDailyChallengesScreen({
 
                               <MakeText
                                 weight="semibold"
-                                style={{ color: isToday ? makeTheme.button.textOnPrimary : makeTheme.text.primary, fontSize: 13 }}
+                                style={{ color: isToday ? makeTheme.button.textOnPrimary : makeTheme.text.primary, fontSize: 13, fontVariant: ['tabular-nums'] }}
                               >
                                 {cell.day}
                               </MakeText>
 
                               {completion === 'completed' ? (
                                 <View style={{ position: 'absolute', top: 4, right: 4 }}>
-                                  <CheckCircle width={14} height={14} color={isToday ? makeTheme.button.textOnPrimary : '#22c55e'} />
+                                  <CheckCircle width={14} height={14} color={isToday ? makeTheme.button.textOnPrimary : makeTheme.accentWarm} />
                                 </View>
                               ) : null}
 

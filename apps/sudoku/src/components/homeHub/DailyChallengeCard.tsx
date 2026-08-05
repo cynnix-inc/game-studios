@@ -83,12 +83,13 @@ export function DailyChallengeCard({
                     paddingHorizontal: 6,
                     paddingVertical: 2,
                     borderRadius: 999,
-                    backgroundColor: '#f97316',
+                    // Warm accent is reserved for streak/celebration affordances like this chip.
+                    backgroundColor: makeTheme.accentWarm,
                     ...(Platform.OS === 'web' ? ({ boxShadow: '0 10px 18px rgba(0,0,0,0.25)' } as unknown as object) : null),
                   }}
                 >
-                  <Flame width={10} height={10} color="#ffffff" />
-                  <MakeText weight="bold" style={{ fontSize: 10, color: '#ffffff' }}>
+                  <Flame width={10} height={10} color={makeTheme.button.textOnPrimary} />
+                  <MakeText weight="bold" style={{ fontSize: 10, color: makeTheme.button.textOnPrimary, fontVariant: ['tabular-nums'] }}>
                     {streak}
                   </MakeText>
                 </View>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { Platform, useWindowDimensions, View } from 'react-native';
 import { ArrowLeft } from 'lucide-react-native';
 
 import { theme } from '@cynnix-studios/ui';
@@ -9,7 +9,7 @@ import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { MakeButton } from '../../components/make/MakeButton';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
-import { VARIANT_DEFINITIONS, getSortedVariants, type UltimateVariant } from '../variants';
+import { VARIANT_DEFINITIONS, type UltimateVariant } from '../variants';
 
 const USAGE_KEY = 'variantUsageStats'; // Keep Make parity.
 
@@ -42,8 +42,6 @@ export function UltimateVariantSelectScreen({
 }) {
   const { width } = useWindowDimensions();
   const isMd = width >= 768;
-  const isLg = width >= 1024;
-  const isXl = width >= 1280;
   const { theme: makeTheme } = useMakeTheme();
 
   const [usageStats, setUsageStats] = React.useState<Partial<Record<UltimateVariant, number>>>(() => ({}));
@@ -52,8 +50,6 @@ export function UltimateVariantSelectScreen({
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     setUsageStats(readUsageStatsWeb());
   }, []);
-
-  const sortedVariants = React.useMemo(() => getSortedVariants(usageStats), [usageStats]);
 
   const handleSelectVariant = React.useCallback(
     (variant: UltimateVariant) => {
@@ -75,11 +71,12 @@ export function UltimateVariantSelectScreen({
     [onSelectVariant, usageStats],
   );
 
-  const cols = isXl ? 4 : isLg ? 3 : isMd ? 2 : 1;
+  const classic = VARIANT_DEFINITIONS.classic;
+  const classicPlays = usageStats.classic ?? 0;
 
   return (
     <MakeScreen style={{ padding: isMd ? 32 : 16 }} scroll={false}>
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, width: '100%', maxWidth: 672, alignSelf: 'center' }}>
         {/* Header */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: isMd ? 24 : 16 }}>
           <MakeButton
@@ -101,110 +98,72 @@ export function UltimateVariantSelectScreen({
           </View>
         </View>
 
-        {/* Grid */}
-        <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingBottom: 8 }}>
-            {sortedVariants.map((variantId) => {
-              const variant = VARIANT_DEFINITIONS[variantId];
-              const usageCount = usageStats[variantId] ?? 0;
-              const isComingSoon = variant.comingSoon;
-              const cardWidth = cols === 1 ? '100%' : cols === 2 ? '48%' : cols === 3 ? '32%' : '24%';
-
-              return (
-                <Pressable
-                  key={variant.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={variant.name}
-                  disabled={isComingSoon}
-                  onPress={() => handleSelectVariant(variant.id)}
-                  style={(state) => {
-                    const hovered =
-                      Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-                    return {
-                      width: cardWidth as unknown as number,
-                      opacity: isComingSoon ? 0.6 : state.pressed ? 0.96 : 1,
-                      ...(Platform.OS === 'web'
-                        ? ({
-                            cursor: isComingSoon ? 'not-allowed' : 'pointer',
-                            transform: hovered && !isComingSoon ? 'scale(1.02)' : 'scale(1)',
-                            transition: 'transform 250ms ease, opacity 150ms ease',
-                          } as unknown as object)
-                        : null),
-                    };
+        {/* Classic Sudoku (the one playable variant today) */}
+        <MakeCard style={{ borderRadius: 16 }}>
+          <View style={{ padding: isMd ? 24 : 16, gap: 14 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
+              <MakeText style={{ fontSize: isMd ? 34 : 28 }}>{classic.icon}</MakeText>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <MakeText weight="bold" style={{ fontSize: isMd ? 22 : 18 }}>
+                  {classic.name}
+                </MakeText>
+                <MakeText tone="secondary" style={{ fontSize: 13, marginTop: 2 }}>
+                  {classic.shortDescription}
+                </MakeText>
+              </View>
+              {classicPlays > 0 ? (
+                <View
+                  style={{
+                    borderRadius: 8,
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    backgroundColor: makeTheme.button.secondaryBackground,
+                    borderWidth: 1,
+                    borderColor: makeTheme.card.border,
                   }}
                 >
-                  {(state) => {
-                    const hovered =
-                      Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-                    return (
-                      <MakeCard style={{ borderRadius: 16 }}>
-                        <View style={{ padding: 14, gap: 10 }}>
-                          {/* Badges */}
-                          {isComingSoon ? (
-                            <View
-                              style={{
-                                position: 'absolute',
-                                top: 10,
-                                right: 10,
-                                borderRadius: 8,
-                                paddingHorizontal: 8,
-                                paddingVertical: 3,
-                                backgroundColor: 'rgba(168, 85, 247, 0.18)',
-                                borderWidth: 1,
-                                borderColor: 'rgba(236, 72, 153, 0.18)',
-                              }}
-                            >
-                              <MakeText style={{ fontSize: 11, color: makeTheme.text.primary }}>Coming Soon</MakeText>
-                            </View>
-                          ) : usageCount > 0 ? (
-                            <View
-                              style={{
-                                position: 'absolute',
-                                top: 10,
-                                right: 10,
-                                borderRadius: 8,
-                                paddingHorizontal: 8,
-                                paddingVertical: 3,
-                                backgroundColor: makeTheme.button.secondaryBackground,
-                                borderWidth: 1,
-                                borderColor: makeTheme.card.border,
-                              }}
-                            >
-                              <MakeText style={{ fontSize: 11 }}>{usageCount}x</MakeText>
-                            </View>
-                          ) : null}
+                  <MakeText style={{ fontSize: 11, fontVariant: ['tabular-nums'] }}>{classicPlays}x</MakeText>
+                </View>
+              ) : null}
+            </View>
 
-                          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-                            <MakeText style={{ fontSize: 22 }}>{variant.icon}</MakeText>
-                            <View style={{ flex: 1, minWidth: 0 }}>
-                              <MakeText weight="semibold" style={{ fontSize: 14 }}>
-                                {variant.name}
-                              </MakeText>
-                              <MakeText tone="secondary" style={{ fontSize: 12, marginTop: 2 }}>
-                                {variant.shortDescription}
-                              </MakeText>
-                            </View>
-                          </View>
+            <MakeText tone="muted" style={{ fontSize: 13, lineHeight: 18 }}>
+              {classic.description}
+            </MakeText>
 
-                          <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16 }}>
-                            {variant.description}
-                          </MakeText>
-
-                          {!isComingSoon && Platform.OS === 'web' ? (
-                            <View style={{ alignItems: 'flex-end', paddingTop: 2 }}>
-                              <MakeText style={{ fontSize: 12, color: makeTheme.accent, opacity: hovered ? 1 : 0 }}>
-                                →
-                              </MakeText>
-                            </View>
-                          ) : null}
-                        </View>
-                      </MakeCard>
-                    );
-                  }}
-                </Pressable>
-              );
-            })}
+            <MakeButton
+              title="Play"
+              accessibilityLabel="Play Classic Sudoku"
+              elevation="flat"
+              radius={12}
+              onPress={() => handleSelectVariant('classic')}
+              contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
+            />
           </View>
+        </MakeCard>
+
+        {/* Compact teaser for future variants (no placeholder card wall). */}
+        <View
+          style={{
+            marginTop: 12,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: makeTheme.card.border,
+            paddingVertical: 10,
+            paddingHorizontal: 14,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 6,
+          }}
+        >
+          <MakeText tone="secondary" style={{ fontSize: 13 }} weight="medium">
+            More variants coming
+          </MakeText>
+          <MakeText tone="muted" style={{ fontSize: 12 }}>
+            Killer · Sudoku X · more
+          </MakeText>
         </View>
 
         <View style={{ height: theme.spacing.md }} />
@@ -212,6 +171,3 @@ export function UltimateVariantSelectScreen({
     </MakeScreen>
   );
 }
-
-
-

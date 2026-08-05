@@ -89,7 +89,10 @@ export function MakeButton({
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: contentGap }}>
             {leftIcon}
             {title ? (
-              <MakeText weight="semibold" style={titleStyle}>
+              <MakeText
+                weight="semibold"
+                style={[variant === 'primary' ? { color: theme.button.textOnPrimary } : null, titleStyle]}
+              >
                 {title}
               </MakeText>
             ) : null}

@@ -1,7 +1,6 @@
 import React from 'react';
 import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { ArrowLeft, Flame, Skull, Target, Zap } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 
 import { theme } from '@cynnix-studios/ui';
 
@@ -15,10 +14,14 @@ import type { UltimateDifficulty } from '../navigation/UltimateNavState';
 type DifficultyCard = {
   level: UltimateDifficulty;
   title: string;
+  /** Clue range shown under the title. These ranges are real (they drive the generator). */
   description: string;
+  /** One honest personality line — no invented stats, no technique promises. */
+  blurb: string;
   icon: React.ComponentType<{ width?: number; height?: number; color?: string }>;
   iconColor: string;
-  gradient: [string, string];
+  iconBg: string;
+  iconBorder: string;
 };
 
 const DIFFICULTIES: DifficultyCard[] = [
@@ -26,49 +29,61 @@ const DIFFICULTIES: DifficultyCard[] = [
     level: 'novice',
     title: 'Novice',
     description: '36–40 clues',
+    blurb: 'Gentle warm-up. Mostly obvious placements.',
     icon: Zap,
     iconColor: '#4ade80',
-    gradient: ['rgba(34,197,94,0.20)', 'rgba(16,185,129,0.20)'],
+    iconBg: 'rgba(34,197,94,0.20)',
+    iconBorder: 'rgba(34,197,94,0.30)',
   },
   {
     level: 'skilled',
     title: 'Skilled',
     description: '30–34 clues',
+    blurb: 'Standard play. A few deductions per row.',
     icon: Target,
     iconColor: '#60a5fa',
-    gradient: ['rgba(59,130,246,0.20)', 'rgba(34,211,238,0.20)'],
+    iconBg: 'rgba(59,130,246,0.20)',
+    iconBorder: 'rgba(59,130,246,0.30)',
   },
   {
     level: 'advanced',
     title: 'Advanced',
     description: '26–30 clues',
+    blurb: 'Fewer freebies. Plan before you place.',
     icon: Flame,
     iconColor: '#fb923c',
-    gradient: ['rgba(249,115,22,0.20)', 'rgba(239,68,68,0.20)'],
+    iconBg: 'rgba(249,115,22,0.20)',
+    iconBorder: 'rgba(249,115,22,0.30)',
   },
   {
     level: 'expert',
     title: 'Expert',
     description: '22–26 clues',
+    blurb: 'Sparse clues. Patience required.',
     icon: Skull,
     iconColor: '#f87171',
-    gradient: ['rgba(239,68,68,0.20)', 'rgba(244,63,94,0.20)'],
+    iconBg: 'rgba(239,68,68,0.20)',
+    iconBorder: 'rgba(239,68,68,0.30)',
   },
   {
     level: 'fiendish',
     title: 'Fiendish',
     description: '20–24 clues',
+    blurb: 'Very sparse. Long chains of reasoning.',
     icon: Skull,
     iconColor: '#fb7185',
-    gradient: ['rgba(244,63,94,0.20)', 'rgba(239,68,68,0.20)'],
+    iconBg: 'rgba(244,63,94,0.20)',
+    iconBorder: 'rgba(244,63,94,0.30)',
   },
   {
     level: 'ultimate',
     title: 'Ultimate',
     description: '17–22 clues',
+    blurb: 'Minimal clues. The hardest boards we generate.',
     icon: Skull,
     iconColor: '#fca5a5',
-    gradient: ['rgba(239,68,68,0.22)', 'rgba(190,18,60,0.22)'],
+    iconBg: 'rgba(190,18,60,0.20)',
+    iconBorder: 'rgba(190,18,60,0.30)',
   },
 ];
 
@@ -142,61 +157,32 @@ export function UltimateDifficultyScreen({
                     return (
                     <MakeCard style={{ borderRadius: 24 }}>
                       <View style={{ padding: 32, gap: 16 }}>
-                        <LinearGradient
-                          colors={d.gradient}
-                          start={{ x: 0, y: 0 }}
-                          end={{ x: 1, y: 1 }}
-                          style={{ padding: 16, borderRadius: 16, alignSelf: 'flex-start' }}
+                        <View
+                          style={{
+                            padding: 16,
+                            borderRadius: 16,
+                            alignSelf: 'flex-start',
+                            backgroundColor: d.iconBg,
+                            borderWidth: 1,
+                            borderColor: d.iconBorder,
+                          }}
                         >
                           <Icon width={40} height={40} color={d.iconColor} />
-                        </LinearGradient>
+                        </View>
 
                         <View>
                           <MakeText style={{ fontSize: isMd ? 30 : 24 }} weight="bold">
                             {d.title}
                           </MakeText>
-                          <MakeText tone="muted" style={{ marginTop: 4, fontSize: 14 }}>
+                          <MakeText tone="muted" style={{ marginTop: 4, fontSize: 14, fontVariant: ['tabular-nums'] }}>
                             {d.description}
                           </MakeText>
                         </View>
 
-                        <View style={{ borderTopWidth: 1, borderTopColor: makeTheme.card.border, paddingTop: 16, gap: 10 }}>
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                              Completion Rate
-                            </MakeText>
-                            <MakeText style={{ fontSize: 14 }}>
-                              {d.level === 'novice'
-                                ? '95%'
-                                : d.level === 'skilled'
-                                  ? '80%'
-                                  : d.level === 'advanced'
-                                    ? '55%'
-                                    : d.level === 'expert'
-                                      ? '35%'
-                                      : d.level === 'fiendish'
-                                        ? '20%'
-                                        : '10%'}
-                            </MakeText>
-                          </View>
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                              Avg. Time
-                            </MakeText>
-                            <MakeText style={{ fontSize: 14 }}>
-                              {d.level === 'novice'
-                                ? '8-12 min'
-                                : d.level === 'skilled'
-                                  ? '15-25 min'
-                                  : d.level === 'advanced'
-                                    ? '25-40 min'
-                                    : d.level === 'expert'
-                                      ? '40-60 min'
-                                      : d.level === 'fiendish'
-                                        ? '60-90 min'
-                                        : '90+ min'}
-                            </MakeText>
-                          </View>
+                        <View style={{ borderTopWidth: 1, borderTopColor: makeTheme.card.border, paddingTop: 16 }}>
+                          <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 20 }}>
+                            {d.blurb}
+                          </MakeText>
                         </View>
 
                         {/* Hover-only indicator (web) */}
@@ -228,22 +214,22 @@ export function UltimateDifficultyScreen({
               </MakeText>
               <View style={{ gap: 8 }}>
                 <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                  • <MakeText>Novice:</MakeText> Great for warm-up and learning patterns
+                  • <MakeText>Novice:</MakeText> Gentle warm-up. Mostly obvious placements.
                 </MakeText>
                 <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                  • <MakeText>Skilled:</MakeText> Standard play with basic patterns
+                  • <MakeText>Skilled:</MakeText> Standard play. A few deductions per row.
                 </MakeText>
                 <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                  • <MakeText>Advanced:</MakeText> Requires deeper scanning and control
+                  • <MakeText>Advanced:</MakeText> Fewer freebies. Plan before you place.
                 </MakeText>
                 <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                  • <MakeText>Expert:</MakeText> Harder patterns and more complex deductions
+                  • <MakeText>Expert:</MakeText> Sparse clues. Patience required.
                 </MakeText>
                 <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                  • <MakeText>Fiendish:</MakeText> Logic warrior tier
+                  • <MakeText>Fiendish:</MakeText> Very sparse. Long chains of reasoning.
                 </MakeText>
                 <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                  • <MakeText>Ultimate:</MakeText> Legend mode
+                  • <MakeText>Ultimate:</MakeText> Minimal clues. The hardest boards we generate.
                 </MakeText>
               </View>
             </View>
