@@ -1,88 +1,158 @@
-import { generateContractGated, generateUnique } from '../src/engine/generator';
 import { getDailyDifficultyForDateKey, seedForDateKey } from '../src/engine/dailyDifficultySchedule';
+import { generateRatedFreePlay } from '../src/engine/generatorRated';
+import { rate } from '../src/engine/techniqueSolver/rate';
+import {
+  tierRank,
+  TIER_SIGNATURE_TECHNIQUES,
+  TIERS_WITH_CERTIFIABLE_SIGNATURE,
+} from '../src/engine/techniqueSolver/contract';
 import type { Difficulty } from '../src/engine/difficulty';
 
 /**
  * DAILY INTEGRITY PIN — DO NOT WEAKEN OR DELETE.
  *
- * Production leaderboards depend on the daily puzzle for a given date staying
- * byte-identical across rebuilds. The daily pipeline (scripts/generate-daily-static.ts)
- * is:
+ * ── Deliberate break from v1, 2026-08-05 ──────────────────────────────────────
+ * This test used to pin the policyVersion **v1** pipeline, whose puzzles came
+ * from the singles-only `generateContractGated` and whose difficulty label came
+ * from the schedule alone — the label was never checked against the puzzle, so
+ * an "Expert" day routinely shipped a board solvable with singles.
  *
- *   difficulty = getDailyDifficultyForDateKey({ dateKey, policyVersion })
- *   seed       = seedForDateKey({ dateKey, policyVersion })
- *   puzzle     = try generateContractGated(difficulty, { seed, maxAttempts: 50 })
- *                catch generateUnique(difficulty, { seed, maxAttempts: 200 })
+ * On 2026-08-05 the owner explicitly decided that historical dailies do NOT need
+ * preserving, and that every daily (past and future) should be regenerated under
+ * **v2**, where the puzzle is certified at the difficulty it is labelled with.
+ * The v1 puzzles no longer ship; leaderboard scores recorded against them refer
+ * to puzzles that no longer exist, and that was accepted knowingly. The fixtures
+ * below were therefore REPLACED, not repaired.
+ *
+ * That was a one-time, owner-approved break. This test's job is unchanged: it
+ * catches ACCIDENTAL rewrites of already-published dailies. If it goes red
+ * without an equally explicit decision behind it, a change has silently rewritten
+ * live dailies — revert the change, do not update the fixtures.
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * The daily pipeline (scripts/generate-daily-static.ts) under v2 is:
+ *
+ *   difficulty = getDailyDifficultyForDateKey({ dateKey, policyVersion: 'v2' })
+ *   baseSeed   = seedForDateKey({ dateKey, policyVersion: 'v2' })
+ *   for round = 0.. :
+ *     seedString = `daily:v2:${dateKey}:${baseSeed.toString(36)}:r${round}`
+ *     candidate  = generateRatedFreePlay(difficulty, { seedString, maxAttempts: V2_ATTEMPTS[difficulty] })
+ *     accept when candidate.tierGateSatisfied AND an independent uncapped
+ *     re-rating of the puzzle alone says it is exactly `difficulty`
  *
  * The fixtures below were read from the puzzles shipped on disk at
- * apps/sudoku/public/puzzles/daily/daily/<dateKey>.json. If this test ever goes
- * red, a change has rewritten already-published dailies. Revert the change; do
- * not update the fixtures.
+ * apps/sudoku/public/puzzles/daily/daily/<dateKey>.json. They cover one date per
+ * tier the v2 schedule produces, and 2026-07-07 deliberately pins a date that
+ * needs a second seed round — so the retry ladder itself is pinned, not just the
+ * happy path.
  */
 
-const POLICY_VERSION = 'v1';
+const POLICY_VERSION = 'v2';
+
+/**
+ * Byte-for-byte replica of V2_ATTEMPTS_PER_ROUND in
+ * scripts/generate-daily-static.ts. Pinned here as literals for the same reason
+ * they are pinned there: the attempt budget is part of the puzzle's identity.
+ */
+const V2_ATTEMPTS_PER_ROUND: Readonly<Record<Difficulty, number>> = {
+  novice: 12,
+  skilled: 32,
+  advanced: 384,
+  expert: 512,
+  fiendish: 96,
+  ultimate: 512,
+};
+
+const V2_MAX_ROUNDS = 50;
 
 type DailyFixture = {
   dateKey: string;
   difficulty: Difficulty;
   puzzle: string;
   solution: string;
+  /** Deterministic seed rounds this date consumes; 1 means it certified first try. */
+  rounds: number;
 };
 
 const FIXTURES: readonly DailyFixture[] = [
   {
-    dateKey: '2026-08-01',
-    difficulty: 'novice',
+    dateKey: '2026-07-06',
+    difficulty: 'advanced',
     puzzle:
-      '500312900000000051980040000172006008348150060009080070206008437835001690094020800',
+      '060800070810000003002640000040019000009000500200500009900082006000736050000000008',
     solution:
-      '567312984423869751981745326172936548348157269659284173216598437835471692794623815',
+      '365891274814275693792643185547319862639428517281567439953182746428736951176954328',
+    rounds: 1,
   },
   {
-    dateKey: '2026-08-02',
+    dateKey: '2026-07-07',
     difficulty: 'skilled',
     puzzle:
-      '000432908040600000802010600050807060084900001600120004038090406006080305005001000',
+      '000300009700508000032600010913000508275000100006001020007180406591004000000000000',
     solution:
-      '561432978349678152872519643153847269284956731697123584738295416916784325425361897',
+      '154372689769518342832649715913426578275893164486751923327185496591264837648937251',
+    rounds: 2,
   },
   {
-    dateKey: '2026-08-03',
-    difficulty: 'advanced',
+    dateKey: '2026-07-13',
+    difficulty: 'novice',
     puzzle:
-      '000000030500063020460700001020005010601007080000001076096024000107000962850000000',
+      '005600832403100076000300050200005390506000000834010060948500703057003620360971500',
     solution:
-      '278419635519863427463752891724685319631297584985341276396124758147538962852976143',
+      '715694832483152976629387451271465398596238147834719265948526713157843629362971584',
+    rounds: 1,
   },
   {
-    dateKey: '2026-08-04',
-    difficulty: 'advanced',
+    dateKey: '2026-07-16',
+    difficulty: 'expert',
     puzzle:
-      '000007008030000005850306790001790040500081960700004010065400000070003000300000170',
+      '000408010020760000045390000650084000091000000000000700002900600009005080300000009',
     solution:
-      '216957438937148625854326791621795843543281967798634512165472389479813256382569174',
+      '976458312823761945145392867657284193291673458438519726582947631769135284314826579',
+    rounds: 1,
   },
   {
-    dateKey: '2026-08-05',
-    difficulty: 'advanced',
+    dateKey: '2026-07-17',
+    difficulty: 'fiendish',
     puzzle:
-      '568040700070089000049000000600007025857020300000003074090570000000000000702408003',
+      '900000005460000020000000019000400000370160000009000032000030046000002500010870003',
     solution:
-      '568342719273189546149765238634817925857924361921653874396571482485236197712498653',
+      '921386475467915328853247619185423967372169854649758132298531746734692581516874293',
+    rounds: 1,
   },
 ];
 
-/** Byte-for-byte replica of generatePuzzleForDateKey in scripts/generate-daily-static.ts. */
-function generatePuzzleForDateKey(dateKey: string, difficulty: Difficulty) {
-  const seed = seedForDateKey({ dateKey, policyVersion: POLICY_VERSION });
-  try {
-    return { generated: generateContractGated(difficulty, { seed, maxAttempts: 50 }), usedFallback: false };
-  } catch {
-    return { generated: generateUnique(difficulty, { seed, maxAttempts: 200 }), usedFallback: true };
+/**
+ * Byte-for-byte replica of `certifiesAt` in scripts/generate-daily-static.ts:
+ * the honesty check, run on the puzzle alone with no tier cap.
+ */
+function certifiesAt(puzzle: ReadonlyArray<number>, difficulty: Difficulty): boolean {
+  const rating = rate(puzzle, { checkUniqueness: true });
+  if (TIERS_WITH_CERTIFIABLE_SIGNATURE.includes(difficulty)) {
+    if (!rating.ok || rating.tier !== difficulty) return false;
+    const signatures = TIER_SIGNATURE_TECHNIQUES[difficulty];
+    return rating.techniquesUsed.some((id) => signatures.has(id));
   }
+  return rating.reason === 'beyond_implemented_techniques' && tierRank(rating.tierFloor) <= tierRank(difficulty);
 }
 
-describe('daily pipeline pinning (policyVersion v1)', () => {
+/** Byte-for-byte replica of generatePuzzleForDateKeyV2 in scripts/generate-daily-static.ts. */
+function generatePuzzleForDateKey(dateKey: string, difficulty: Difficulty) {
+  const baseSeed = seedForDateKey({ dateKey, policyVersion: POLICY_VERSION });
+  for (let round = 0; round < V2_MAX_ROUNDS; round++) {
+    const seedString = `daily:${POLICY_VERSION}:${dateKey}:${(baseSeed >>> 0).toString(36)}:r${round}`;
+    const candidate = generateRatedFreePlay(difficulty, {
+      seedString,
+      maxAttempts: V2_ATTEMPTS_PER_ROUND[difficulty],
+    });
+    if (candidate.tierGateSatisfied && certifiesAt(candidate.puzzle, difficulty)) {
+      return { generated: candidate, rounds: round + 1 };
+    }
+  }
+  throw new Error(`no ${difficulty} puzzle certified for ${dateKey} in ${V2_MAX_ROUNDS} rounds`);
+}
+
+describe('daily pipeline pinning (policyVersion v2)', () => {
   test.each(FIXTURES.map((f) => [f.dateKey, f] as const))(
     '%s reproduces the shipped daily byte-for-byte',
     (_dateKey, fixture) => {
@@ -92,17 +162,31 @@ describe('daily pipeline pinning (policyVersion v1)', () => {
       });
       expect(difficulty).toBe(fixture.difficulty);
 
-      const { generated, usedFallback } = generatePuzzleForDateKey(fixture.dateKey, difficulty);
-
-      // The daily path never reaches generateUnique: generateContractGated cannot
-      // throw (its attempt-0 removal loop always yields a singles-solvable puzzle,
-      // and singles-solvable implies a unique solution, so its uniqueness gate
-      // always passes). This assertion is what makes it safe to change
-      // generateUnique's per-seed output.
-      expect(usedFallback).toBe(false);
+      const { generated, rounds } = generatePuzzleForDateKey(fixture.dateKey, difficulty);
 
       expect(generated.puzzle.join('')).toBe(fixture.puzzle);
       expect(generated.solution.join('')).toBe(fixture.solution);
+      // The number of deterministic seed rounds is part of the pin: a change that
+      // shifted which round certifies would change the shipped puzzle too.
+      expect(rounds).toBe(fixture.rounds);
+    },
+    60_000,
+  );
+
+  test.each(FIXTURES.map((f) => [f.dateKey, f] as const))(
+    '%s ships a puzzle that re-rates at its label',
+    (_dateKey, fixture) => {
+      // The honesty guarantee, checked against the FIXTURE rather than against
+      // freshly generated output: whatever the generator does, the bytes we
+      // publish for this date must earn the difficulty printed on them.
+      const puzzle = Array.from(fixture.puzzle, (ch) => Number(ch));
+      const rating = rate(puzzle, { checkUniqueness: true });
+
+      expect(rating.ok).toBe(true);
+      expect(rating.tier).toBe(fixture.difficulty);
+      const signatures = TIER_SIGNATURE_TECHNIQUES[fixture.difficulty];
+      expect(rating.techniquesUsed.some((id) => signatures.has(id))).toBe(true);
+      expect(certifiesAt(puzzle, fixture.difficulty)).toBe(true);
     },
     30_000,
   );
@@ -110,9 +194,10 @@ describe('daily pipeline pinning (policyVersion v1)', () => {
   test('seedForDateKey is stable for the pinned dates', () => {
     // Literal pins so a change to fnv1a32 or the seed string format is caught here.
     expect(FIXTURES.map((f) => seedForDateKey({ dateKey: f.dateKey, policyVersion: POLICY_VERSION }))).toEqual([
-      283876381, 233543524, 250321143, 199988286, 216765905,
+      1640261780, 1657039399, 1724296970, 1673964113, 1657186494,
     ]);
-    // policyVersion defaults to 'v1'.
+    // The v1 seed space is untouched by the v2 switch; policyVersion defaults to 'v1'.
     expect(seedForDateKey({ dateKey: '2026-08-01' })).toBe(283876381);
+    expect(seedForDateKey({ dateKey: '2026-08-01', policyVersion: 'v1' })).toBe(283876381);
   });
 });

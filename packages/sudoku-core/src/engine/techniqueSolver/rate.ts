@@ -29,38 +29,49 @@ import {
 } from './contract';
 
 /**
- * Technique-based rating solver (contract sections 7 and 8).
+ * Technique-based rating solver (contract section 8, and section 7 as amended
+ * by contract v1.1).
  *
- * Implemented techniques, in the contract's fixed priority order (section 7):
- *    1) singles        — FULL_HOUSE, NAKED_SINGLE, HIDDEN_SINGLE
- *    2) pairs / line   — NAKED_PAIR, HIDDEN_PAIR, POINTING_PAIR_TRIPLE, CLAIMING_BOX_LINE
- *    3) triples        — NAKED_TRIPLE, HIDDEN_TRIPLE
- *    4) quads          — NAKED_QUAD, HIDDEN_QUAD
- *    5) simple colour  — SIMPLE_COLORING
- *    6) fish           — X_WING, SWORDFISH
- *    7) multi-colour   — not implemented
- *    8) wings          — XY_WING, XYZ_WING, W_WING
- *    9) AIC            — AIC
- *   10) forcing chain  — FORCING_CHAIN
- *   11) uniqueness     — UNIQUE_RECTANGLE (types 1, 2 and 4)
- *   12) Nishio         — not implemented, deliberately (see `contract.ts`)
+ * Implemented techniques, in the fixed priority order the solver attempts them.
+ * Cheapest tier first; within a tier, the existing cheapest-first order:
+ *    Novice    FULL_HOUSE, NAKED_SINGLE, HIDDEN_SINGLE
+ *    Skilled   NAKED_PAIR, HIDDEN_PAIR, POINTING_PAIR_TRIPLE, CLAIMING_BOX_LINE
+ *    Advanced  NAKED_TRIPLE, HIDDEN_TRIPLE, SIMPLE_COLORING
+ *    Expert    NAKED_QUAD, HIDDEN_QUAD, X_WING, SWORDFISH   (MULTI_COLORING not implemented)
+ *    Fiendish  XY_WING, XYZ_WING, W_WING, FORCING_CHAIN
+ *    Ultimate  AIC, UNIQUE_RECTANGLE                        (NISHIO, JELLYFISH, BUG_PLUS_ONE not implemented)
  *
- * Note the order really is quads-before-colouring: contract section 7 says so,
- * even though section 6 places colouring in Advanced and quads in Expert. The
- * spec is followed literally, because the whole point of a fixed priority order
- * is that ratings never drift. The consequence, stated plainly: a position where
- * both a quad and a colour chain are available is rated by the quad, so it lands
- * in Expert rather than Advanced.
+ * The order is FIXED — that is the only thing that stops ratings drifting — and
+ * it is now also MONOTONIC IN TIER: no technique is ever attempted before a
+ * technique belonging to a cheaper tier. `PIPELINE_TECHNIQUE_ORDER` below is the
+ * single source of truth for it, and a test asserts the monotonicity.
  *
- * The same literal reading has a second consequence worth stating out loud, at
- * the Fiendish/Ultimate boundary. Section 7 runs AIC (step 9, an Ultimate
- * technique) BEFORE forcing chains (step 10, a Fiendish technique). So a
- * position that both an alternating chain and a forcing chain could crack is
- * rated by the AIC and lands in Ultimate. In practice that means Fiendish is
- * carried almost entirely by its wings, and FORCING_CHAIN only certifies the
- * positions where no AIC exists at all. That is a narrower Fiendish than the
- * prose of section 6.5 suggests, but it is what the fixed order produces, and a
- * fixed order is the only thing that stops ratings drifting.
+ * WHY THIS CHANGED (contract v1.1). The v1.0 text of section 7 listed quads
+ * (Expert) ahead of simple colouring (Advanced), and AIC (Ultimate) ahead of
+ * forcing chains (Fiendish). Read literally — which is how it used to be
+ * implemented — that contradicted section 6, which is what assigns those
+ * techniques to their tiers in the first place. Two measured symptoms:
+ *
+ *   - Advanced drained into Expert. A position that both a quad and a colour
+ *     chain could crack was rated by the quad, so a genuinely Advanced puzzle
+ *     landed in Expert.
+ *   - Fiendish collapsed. Any position an alternating chain could crack rated
+ *     Ultimate, so Fiendish shrank to "needs a wing or a forcing chain and never
+ *     needs an AIC" — far narrower than section 6.5 describes.
+ *
+ * v1.1 supersedes the literal section 7 list with cheapest-tier-first ordering.
+ * See the v1.1 amendment at the top of
+ * `docs/ultimate_sudoku_difficulty_contract_v1_0.md`. Puzzles rated under v1.0
+ * may rate differently under v1.1.
+ *
+ * One consequence is worth naming because other code leans on it:
+ * `PIPELINE_UP_TO_TIER` (`RateOptions.maxTier`) is now a true PREFIX of
+ * `PIPELINE`, so a capped rating and an uncapped one agree for every puzzle the
+ * tier can solve. Under the old order that was documented but NOT true — a
+ * Fiendish-capped run could finish by forcing chain and report Fiendish while
+ * the uncapped run finished by AIC and reported Ultimate.
+ *
+ * Nothing about what any technique DOES changed here — only when it is tried.
  *
  * MULTI_COLORING, JELLYFISH, BUG_PLUS_ONE and NISHIO are NOT implemented. When
  * the solver runs out of moves the result says so explicitly
@@ -207,7 +218,7 @@ function eliminate(state: State, cell: number, mask: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// 1) Singles
+// Novice — singles
 // ---------------------------------------------------------------------------
 
 function tryFullHouse(state: State): StepOutcome | null {
@@ -273,7 +284,8 @@ function tryHiddenSingle(state: State): StepOutcome | null {
 }
 
 // ---------------------------------------------------------------------------
-// 2) Pairs and box-line
+// Skilled — pairs and box-line. The subset helpers below are also what the
+// Advanced triples and the Expert quads run on.
 // ---------------------------------------------------------------------------
 
 function tryNakedSubset(
@@ -475,7 +487,7 @@ function tryClaiming(state: State): StepOutcome | null {
 }
 
 // ---------------------------------------------------------------------------
-// 5) Simple colouring (single-digit colouring)
+// Advanced — simple colouring (single-digit colouring)
 // ---------------------------------------------------------------------------
 
 /** Same row, column or box. */
@@ -643,7 +655,7 @@ function trySimpleColoring(state: State): StepOutcome | null {
 }
 
 // ---------------------------------------------------------------------------
-// 6) Fish
+// Expert — fish
 // ---------------------------------------------------------------------------
 
 const FISH_ORIENTATIONS = ['row', 'col'] as const;
@@ -757,7 +769,7 @@ function tryFish(state: State, size: 2 | 3, technique: RatingTechniqueId): StepO
 }
 
 // ---------------------------------------------------------------------------
-// 8) Wings — XY_WING, XYZ_WING, W_WING
+// Fiendish — wings: XY_WING, XYZ_WING, W_WING
 // ---------------------------------------------------------------------------
 
 /** Removes `mask` from every cell in `cells`, returning count and touched cells. */
@@ -976,7 +988,11 @@ function tryWWing(state: State): StepOutcome | null {
 }
 
 // ---------------------------------------------------------------------------
-// 9) AIC — alternating inference chain
+// Ultimate — AIC (alternating inference chain).
+//
+// Defined here, above FORCING_CHAIN, only because `aicTargets` and the node
+// helpers below it are shared. The ladder attempts FORCING_CHAIN first: see
+// PIPELINE, which is the sole authority on attempt order.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1211,8 +1227,8 @@ function tryAic(state: State): StepOutcome | null {
 }
 
 // ---------------------------------------------------------------------------
-// 10) FORCING_CHAIN — one binary split, both arms propagated, conclusions kept
-//     only where the two arms AGREE
+// Fiendish — FORCING_CHAIN: one binary split, both arms propagated, conclusions
+//            kept only where the two arms AGREE
 // ---------------------------------------------------------------------------
 
 /** Row, column and box cell lists for each cell, precomputed. */
@@ -1430,7 +1446,7 @@ function tryForcingChain(state: State): StepOutcome | null {
 }
 
 // ---------------------------------------------------------------------------
-// 11) Uniqueness — UNIQUE_RECTANGLE
+// Ultimate — uniqueness: UNIQUE_RECTANGLE
 // ---------------------------------------------------------------------------
 
 /** Band index for a row, stack index for a column — the same 3-3-3 grouping. */
@@ -1572,52 +1588,78 @@ type PipelineEntry = {
 };
 
 /**
- * The contract's fixed priority order (section 7). The solver tries these top to
- * bottom and applies the first one that fires.
+ * The fixed priority order (contract section 7 as amended by v1.1). The solver
+ * tries these top to bottom and applies the first one that fires.
+ *
+ * Grouped by tier, cheapest tier first, because that is what section 6's tier
+ * definitions imply: a puzzle should be rated by the cheapest technique that can
+ * actually finish it, and a technique's tier is exactly the claim "this is how
+ * expensive it is". Within a tier the relative order is unchanged from v1.0 —
+ * singles, then subsets, then box-line, then fish, then wings, then chains, then
+ * uniqueness.
+ *
+ * Two entries moved relative to the v1.0 literal order, and only these two:
+ * SIMPLE_COLORING (Advanced) now precedes NAKED_QUAD/HIDDEN_QUAD (Expert), and
+ * FORCING_CHAIN (Fiendish) now precedes AIC (Ultimate). See the file header.
  */
 const PIPELINE: readonly PipelineEntry[] = [
-  // 1) Singles
+  // Novice — singles
   { technique: 'FULL_HOUSE', run: tryFullHouse },
   { technique: 'NAKED_SINGLE', run: tryNakedSingle },
   { technique: 'HIDDEN_SINGLE', run: tryHiddenSingle },
-  // 2) Pairs and box-line
+  // Skilled — pairs and box-line
   { technique: 'NAKED_PAIR', run: (s) => tryNakedSubset(s, 2, 'NAKED_PAIR') },
   { technique: 'HIDDEN_PAIR', run: (s) => tryHiddenSubset(s, 2, 'HIDDEN_PAIR') },
   { technique: 'POINTING_PAIR_TRIPLE', run: tryPointing },
   { technique: 'CLAIMING_BOX_LINE', run: tryClaiming },
-  // 3) Triples
+  // Advanced — triples, then simple colouring
   { technique: 'NAKED_TRIPLE', run: (s) => tryNakedSubset(s, 3, 'NAKED_TRIPLE') },
   { technique: 'HIDDEN_TRIPLE', run: (s) => tryHiddenSubset(s, 3, 'HIDDEN_TRIPLE') },
-  // 4) Quads
+  { technique: 'SIMPLE_COLORING', run: trySimpleColoring },
+  // Expert — quads, then fish. (MULTI_COLORING is not implemented.)
   { technique: 'NAKED_QUAD', run: (s) => tryNakedSubset(s, 4, 'NAKED_QUAD') },
   { technique: 'HIDDEN_QUAD', run: (s) => tryHiddenSubset(s, 4, 'HIDDEN_QUAD') },
-  // 5) Simple colouring
-  { technique: 'SIMPLE_COLORING', run: trySimpleColoring },
-  // 6) Fish
   { technique: 'X_WING', run: (s) => tryFish(s, 2, 'X_WING') },
   { technique: 'SWORDFISH', run: (s) => tryFish(s, 3, 'SWORDFISH') },
-  // 7) Multi-colouring — not implemented.
-  // 8) Wings
+  // Fiendish — wings, then forcing chains
   { technique: 'XY_WING', run: tryXYWing },
   { technique: 'XYZ_WING', run: tryXYZWing },
   { technique: 'W_WING', run: tryWWing },
-  // 9) AIC
-  { technique: 'AIC', run: tryAic },
-  // 10) Forcing chain
   { technique: 'FORCING_CHAIN', run: tryForcingChain },
-  // 11) Uniqueness
+  // Ultimate — AIC, then uniqueness. (NISHIO, JELLYFISH and BUG_PLUS_ONE are
+  // not implemented; NISHIO deliberately so — see `contract.ts`.)
+  { technique: 'AIC', run: tryAic },
   { technique: 'UNIQUE_RECTANGLE', run: tryUniqueRectangle },
-  // 12) Nishio — not implemented, deliberately (see `contract.ts`).
 ];
+
+/**
+ * The techniques the ladder attempts, in the exact order it attempts them.
+ *
+ * Exported so the ordering invariant can be asserted from a test rather than
+ * trusted: no technique may be attempted before a technique belonging to a
+ * cheaper tier. That invariant was violated in v1.0 and is what contract v1.1
+ * fixes, so it is encoded rather than left to review.
+ */
+export const PIPELINE_TECHNIQUE_ORDER: readonly RatingTechniqueId[] = PIPELINE.map(
+  (entry) => entry.technique,
+);
 
 /**
  * The pipeline truncated to each tier: only techniques that tier is allowed to
  * use (contract 6.1-6.6). Used by `RateOptions.maxTier`.
  *
- * Truncating cannot change the rating of a puzzle that the tier CAN solve: the
- * pipeline is tried in order, so anything past the cut is only ever reached
- * after everything before it has failed. What it changes is the cost of finding
- * out that a puzzle is too hard — which is most of what puzzle generation does.
+ * Because `PIPELINE` is now ordered cheapest-tier-first, this filter always
+ * yields a true PREFIX of it. That is what makes truncation safe: everything the
+ * filter drops sits strictly after everything it keeps, so it is only ever
+ * reached once everything before it has already failed. A capped rating and an
+ * uncapped one are therefore identical for any puzzle the tier can solve, and
+ * the only thing truncation changes is the cost of discovering that a puzzle is
+ * too hard — which is most of what puzzle generation does.
+ *
+ * Under the v1.0 order this was NOT a prefix (quads sat between the triples and
+ * simple colouring; AIC sat before forcing chains), and the identity above did
+ * not actually hold — a Fiendish-capped run could finish by forcing chain and
+ * report Fiendish where the uncapped run finished by AIC and reported Ultimate.
  */
 const PIPELINE_UP_TO_TIER: Readonly<Record<Difficulty, readonly PipelineEntry[]>> = (() => {
   const out = {} as Record<Difficulty, readonly PipelineEntry[]>;
@@ -1737,9 +1779,10 @@ export type RateOptions = {
    * a technique the caller does not care about.
    *
    * This is a cost control, not a rating change: for any puzzle the tier can
-   * actually solve, the log, tier and metrics are identical with and without it
-   * (the pipeline is ordered, so a truncated tail is only ever reached after the
-   * head has already failed). Generation uses it because most of its work is
+   * actually solve, the log, tier and metrics are identical with and without it.
+   * That holds because the pipeline is ordered cheapest-tier-first, so the
+   * truncation is a prefix and the discarded tail is only ever reached after the
+   * head has already failed. Generation uses it because most of its work is
    * discovering that a candidate is too hard, and it need not learn HOW too
    * hard.
    */

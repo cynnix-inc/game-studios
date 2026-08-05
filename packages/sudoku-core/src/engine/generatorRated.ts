@@ -50,6 +50,13 @@ import {
  * to learn HOW too hard. The fallback candidate is re-rated without the cap
  * before it is returned, so a caller never receives a deliberately blinkered
  * rating.
+ *
+ * That identity is only true because the rating ladder is ordered
+ * cheapest-tier-first, which makes `maxTier` a prefix of it. Under contract v1.0
+ * it was not: a Fiendish-capped dig could accept a board its capped rating
+ * called Fiendish while an uncapped rating called it Ultimate, so a gate hit
+ * could ship with a label the puzzle did not deserve. Contract v1.1 fixed the
+ * order; see `techniqueSolver/rate.ts`.
  */
 
 export type RatedPuzzle = GeneratedPuzzle & {
@@ -81,32 +88,51 @@ export type GenerateRatedFreePlayOptions = {
 };
 
 /**
- * Attempts per tier — fresh solution grids to dig. Measured on this engine over
- * 24 seeds per tier, on a 2026-era Windows laptop:
+ * Attempts per tier — fresh solution grids to dig. Re-measured after the
+ * contract v1.1 ladder reorder, over 24 fixed seeds per tier (`bench-<tier>-0`
+ * to `-23`), on a 2026-era Windows laptop:
  *
  *   tier      generation median / p90 / max      certified
- *   novice          1ms /     2ms /     5ms        24/24
- *   skilled        35ms /    69ms /    85ms        22/24
- *   advanced       73ms /   213ms /   720ms        24/24
- *   expert        932ms /  2516ms /  3471ms        22/24
- *   fiendish       36ms /    87ms /   148ms        24/24
- *   ultimate      155ms /   553ms /   709ms        24/24
+ *   novice          1ms /     1ms /     1ms        24/24
+ *   skilled        20ms /    48ms /    63ms        22/24
+ *   advanced       73ms /   219ms /   997ms        24/24
+ *   expert        856ms /  3427ms /  5734ms        19/24
+ *   fiendish       32ms /    60ms /    95ms        24/24
+ *   ultimate      820ms /  3648ms /  5313ms        23/24
+ *
+ * Expert's timings are noisy on this machine — its median ranged 856ms to
+ * 1290ms across repeat runs of the same seeds — so read it as "roughly a second,
+ * unchanged by the reorder" rather than as a precise figure. Its certification
+ * count did not move: 19/24 on these seeds both before and after.
  *
  * Expert is by far the most expensive, and the reason is the priority order,
- * not the technique. Contract section 7 runs simple colouring (Advanced) BEFORE
- * fish (Expert), so any position a colour chain can crack never reaches X-Wing:
- * a puzzle that genuinely REQUIRES a fish is roughly 1 in 100 random 22-26 clue
- * digs, and finding one takes many attempts.
+ * not the technique. The ladder runs simple colouring (Advanced) before fish
+ * (Expert), so any position a colour chain can crack never reaches X-Wing: a
+ * puzzle that genuinely REQUIRES a fish is roughly 1 in 100 random 22-26 clue
+ * digs, and finding one takes many attempts. The reorder did not change this —
+ * colouring was already ahead of fish under v1.0 — and Expert's cost is
+ * unchanged within noise.
  *
- * Fiendish and Ultimate are cheap by comparison, which is counter-intuitive
- * until you look at where they sit. Wings and chains are what a 20-24 clue
- * puzzle usually needs, so the tier is easy to hit; the cost is per-rating, not
- * per-attempt, and a single rating stays in single-digit milliseconds.
+ * Fiendish is cheap: wings and chains are what a 20-24 clue puzzle usually
+ * needs, so the tier is easy to hit, and a single rating stays in single-digit
+ * milliseconds. v1.1 made Fiendish cheaper still in the sense that matters —
+ * the band is much wider, because a board a forcing chain can finish is now
+ * rated Fiendish instead of Ultimate.
  *
- * Ultimate needs the large budget for a different reason: its clue window is
- * 17-22 and random digging seldom gets that low, so most attempts never reach a
- * board the gate can even look at. 64 attempts certified 19/24 seeds; 256
- * certifies 24/24 for about 10ms more at the median.
+ * Ultimate is the one tier the reorder made HARDER to generate, and the reason
+ * is exactly the reason the reorder was worth doing. Under v1.0 any board an
+ * alternating chain could crack rated Ultimate, which was most of the 17-22 clue
+ * window. Under v1.1 an Ultimate board must be one that NO wing and NO forcing
+ * chain can finish, which is far rarer. Measured on these seeds: 256 attempts
+ * certified 24/24 before the reorder and 20/24 after, which is why the budget
+ * below moved to 512 — that brings it to 23/24, at the cost of a 3-5s tail on
+ * the stubborn seeds. The one seed that still misses fails honestly:
+ * `tierGateSatisfied` is false and the puzzle carries its real rating, rather
+ * than being labelled Ultimate regardless.
+ *
+ * 512 is also the hard ceiling `maxAttempts` clamps to, so Ultimate is now at
+ * the top of its budget. Raising the ceiling is the next lever if the miss rate
+ * matters more than the tail latency.
  */
 const DEFAULT_ATTEMPTS: Readonly<Record<Difficulty, number>> = {
   novice: 12,
@@ -114,7 +140,7 @@ const DEFAULT_ATTEMPTS: Readonly<Record<Difficulty, number>> = {
   advanced: 384,
   expert: 512,
   fiendish: 96,
-  ultimate: 256,
+  ultimate: 512,
 };
 
 /**

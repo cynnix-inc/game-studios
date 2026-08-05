@@ -4,6 +4,87 @@ This document defines the technical meaning of each difficulty level, how puzzle
 
 ---
 
+## v1.1 AMENDMENT (2026-08-05) — solver priority order
+
+**The contract is now at v1.1.** Everything below this section is the original v1.0 text and is unchanged EXCEPT for section 7, whose numbered list is **superseded** by this amendment. The filename still says `v1_0` on purpose: several files outside this document cite it by name, and a dangling reference would be worse than a filename that lags. Treat the version stated here, not the filename, as authoritative.
+
+### What changed
+
+Section 7's literal order attempted two techniques ahead of the tier that owns them. The solver now attempts techniques in **cheapest-tier-first** order, which is what the section 6 tier definitions imply. Within a tier the relative order is unchanged from v1.0.
+
+The new order, which is what the engine implements:
+
+| # | Tier | Techniques, in attempt order |
+|---|------|------------------------------|
+| 1 | Novice | `FULL_HOUSE`, `NAKED_SINGLE`, `HIDDEN_SINGLE` |
+| 2 | Skilled | `NAKED_PAIR`, `HIDDEN_PAIR`, `POINTING_PAIR_TRIPLE`, `CLAIMING_BOX_LINE` |
+| 3 | Advanced | `NAKED_TRIPLE`, `HIDDEN_TRIPLE`, `SIMPLE_COLORING` |
+| 4 | Expert | `NAKED_QUAD`, `HIDDEN_QUAD`, `X_WING`, `SWORDFISH`, (`MULTI_COLORING`) |
+| 5 | Fiendish | `XY_WING`, `XYZ_WING`, `W_WING`, `FORCING_CHAIN` |
+| 6 | Ultimate | `AIC`, (`JELLYFISH`), `UNIQUE_RECTANGLE`, (`BUG_PLUS_ONE`), (`NISHIO`) |
+
+Techniques in brackets are defined by this contract but are **not implemented** by the engine, and no signature is claimed for them.
+
+Exactly two entries moved relative to the v1.0 list:
+
+- **`SIMPLE_COLORING` now precedes `NAKED_QUAD` / `HIDDEN_QUAD`.** v1.0 ran quads (step 4) before simple colouring (step 5).
+- **`FORCING_CHAIN` now precedes `AIC`.** v1.0 ran AIC (step 9) before forcing chains (step 10).
+
+The determinism rule in section 7 is unchanged and still binding: within a technique, pick the move deterministically (lowest cell, then lowest digit). The order remains **fixed** — a fixed order is the mechanism that stops ratings drifting. v1.1 does not make the order dynamic or cost-model-driven; it corrects two entries that sat in the wrong place.
+
+### Why it changed
+
+Read literally, v1.0's section 7 contradicted v1.0's section 6 — section 6 is what assigns each technique to a tier, and section 7 attempted two of them ahead of cheaper-tier techniques. Two symptoms were measured on the engine:
+
+- **Advanced was being drained into Expert.** `NAKED_QUAD` and `HIDDEN_QUAD` are Expert techniques, but were attempted before `SIMPLE_COLORING`, an Advanced one. A position that both a quad and a colour chain could crack was rated by the quad, so a genuinely Advanced puzzle was labelled Expert.
+- **Fiendish had collapsed.** `AIC` is an Ultimate technique but was attempted before `FORCING_CHAIN`, a Fiendish one. Any puzzle an AIC could crack rated Ultimate, so Fiendish shrank to "needs a wing or a forcing chain and never needs an AIC" — a far narrower band than section 6.5 describes.
+
+Measured over a fixed 144-puzzle corpus, built by digging to a target clue count using uniqueness only so that the corpus is byte-identical before and after (fingerprint 3295124776):
+
+| Rating | Before (v1.0) | After (v1.1) |
+|--------|---------------|--------------|
+| Novice | 90 | 90 |
+| Skilled | 15 | 15 |
+| Advanced | 2 | 2 |
+| Expert | 0 | 0 |
+| Fiendish | 13 | **29** |
+| Ultimate | 19 | **3** |
+| Stalled (needs more than this engine implements) | 5 | 5 |
+
+**Fiendish more than doubled and Ultimate shrank to the puzzles that genuinely need an alternating chain** — 16 puzzles moved, and all 16 moved Ultimate → Fiendish.
+
+Reported honestly: the quad/colouring half of the fix moved **nothing** in this corpus. No puzzle in it rated Expert either before or after, so there was no Advanced-to-Expert drain left to observe at these clue counts. That half of the change is made on correctness grounds — a technique must not be attempted ahead of a cheaper tier's — and the invariant is now asserted by a test, but no tier movement is claimed for it on this evidence.
+
+A third, quieter consequence of the v1.0 order: because the pipeline was not ordered by tier, truncating it to a tier (the `maxTier` cost control used during generation) was not a prefix operation, and a capped rating could disagree with an uncapped one. **Sixteen such disagreements** were measured on the corpus — all of the form "capped at Fiendish finishes by forcing chain and says Fiendish; uncapped finishes by AIC and says Ultimate". This mattered in production, not just in theory: Free Play generation rates candidates capped and ships the label. Under v1.1 the truncation is a true prefix and the disagreement count is **zero**.
+
+### Effect on existing puzzles
+
+**Puzzles rated under v1.0 may rate differently under v1.1.** Ratings move in one direction only — down, never up — because a technique can now only be reached after every cheaper-tier technique has failed. In practice: some puzzles previously labelled Expert are Advanced, and some previously labelled Ultimate are Fiendish.
+
+Per section 10's versioning rule, a change to the solver priority order bumps the version, and puzzles should be tagged with the version they were rated under. Consequences for this repo:
+
+- **Free Play packs must be regenerated.** Their labels were produced under v1.0.
+- **Daily puzzles are unaffected.** The daily pipeline uses `generator.ts` / `techniqueSolver/subset.ts` and never calls the rating solver, so no published daily changes. `generatorRated.ts` is the only file in the engine that imports the rating solver, and nothing on the daily path imports it.
+
+### Generation cost after the change
+
+Measured over 24 fixed seeds per tier. Generation time is median / p90 / max; "certified" means the tier gate was met.
+
+| Tier | Before | After | Certified before → after |
+|------|--------|-------|--------------------------|
+| Novice | 1 / 1 / 1 ms | 1 / 1 / 1 ms | 24/24 → 24/24 |
+| Skilled | 24 / 53 / 76 ms | 20 / 48 / 63 ms | 22/24 → 22/24 |
+| Advanced | 72 / 307 / 970 ms | 73 / 219 / 997 ms | 24/24 → 24/24 |
+| Expert | 1288 / 5696 / 5801 ms | 856 / 3427 / 5734 ms | 19/24 → 19/24 |
+| Fiendish | 54 / 107 / 156 ms | 32 / 60 / 95 ms | 24/24 → 24/24 |
+| Ultimate | 461 / 1083 / 1267 ms | 820 / 3648 / 5313 ms | 24/24 → 23/24 |
+
+**Ultimate is the one tier the change made harder to generate**, and for the expected reason: an Ultimate puzzle must now be one that no wing and no forcing chain can finish. Its attempt budget was raised from 256 to 512 to compensate — at 256 it certified only 20/24 after the reorder. The remaining miss fails honestly, with the gate flag off and the puzzle's real rating attached.
+
+Expert's timings are noisy on the measuring machine (its median ranged 856-1290 ms across repeat runs of the same seeds); read Expert as unchanged. No tier other than Ultimate lost certification.
+
+---
+
 ## 1) Scope and non-negotiables
 
 ### Puzzle type
@@ -219,6 +300,8 @@ Each difficulty is defined by:
 
 ## 7) Solver priority order (deterministic rating)
 
+> **SUPERSEDED — see the v1.1 amendment at the top of this document.** The numbered list below is the original v1.0 order. It attempted quads (Expert) before simple colouring (Advanced), and AIC (Ultimate) before forcing chains (Fiendish); v1.1 replaces it with cheapest-tier-first ordering. The determinism rule underneath the list is unchanged and still binding.
+
 The solver must always attempt techniques in this fixed order (or a strictly defined cost model that yields the same outcome):
 
 1) Singles
@@ -309,7 +392,7 @@ For a candidate tier `T`:
 - Store a compact proof trace using the same `TechniqueId` enum.
 
 ### Versioning
-- This contract is v1.0. Any change to:
+- This contract is at v1.1 (see the amendment at the top of this document; the original text below said v1.0). Any change to:
   - technique definitions,
   - solver priority order,
   - chain caps,

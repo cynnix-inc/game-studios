@@ -1,4 +1,8 @@
-import { applySingleTechnique, rate } from '../src/engine/techniqueSolver/rate';
+import {
+  PIPELINE_TECHNIQUE_ORDER,
+  applySingleTechnique,
+  rate,
+} from '../src/engine/techniqueSolver/rate';
 import { generateRatedFreePlay } from '../src/engine/generatorRated';
 import {
   HIGHEST_IMPLEMENTED_TIER,
@@ -8,6 +12,7 @@ import {
   TIER_OF_TECHNIQUE,
   TIER_SIGNATURE_TECHNIQUES,
   techniqueRank,
+  tierRank,
 } from '../src/engine/techniqueSolver/contract';
 import { DIFFICULTIES } from '../src/engine/difficulty';
 
@@ -201,6 +206,119 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
     const maxRank = Math.max(...result.log.map((e) => techniqueRank(e.technique)));
     expect(techniqueRank(result.highestTechnique)).toBe(maxRank);
   }, 300_000);
+
+  /**
+   * The invariant contract v1.1 exists to fix, encoded so it cannot regress.
+   *
+   * A fixed priority order is what stops ratings drifting, so the order must
+   * stay fixed — but under v1.0 two entries sat ahead of the tier that owns
+   * them: quads (Expert) before SIMPLE_COLORING (Advanced), and AIC (Ultimate)
+   * before FORCING_CHAIN (Fiendish). The effect was that a puzzle solvable by a
+   * cheaper tier's technique got solved by a dearer one first and rated too
+   * high, which drained Advanced into Expert and collapsed Fiendish.
+   */
+  describe('the ladder is ordered by tier cost (contract section 7 as amended by v1.1)', () => {
+    test('no technique is attempted before a technique belonging to a cheaper tier', () => {
+      const offenders: string[] = [];
+      for (let i = 1; i < PIPELINE_TECHNIQUE_ORDER.length; i++) {
+        const prev = PIPELINE_TECHNIQUE_ORDER[i - 1]!;
+        const cur = PIPELINE_TECHNIQUE_ORDER[i]!;
+        if (tierRank(TIER_OF_TECHNIQUE[cur]) < tierRank(TIER_OF_TECHNIQUE[prev])) {
+          offenders.push(
+            `${prev} (${TIER_OF_TECHNIQUE[prev]}) is attempted before ${cur} (${TIER_OF_TECHNIQUE[cur]})`,
+          );
+        }
+      }
+      expect(offenders).toEqual([]);
+    });
+
+    test('the ladder attempts every implemented technique exactly once, and nothing else', () => {
+      expect([...PIPELINE_TECHNIQUE_ORDER].sort()).toEqual([...IMPLEMENTED_TECHNIQUE_IDS].sort());
+      expect(new Set(PIPELINE_TECHNIQUE_ORDER).size).toBe(PIPELINE_TECHNIQUE_ORDER.length);
+    });
+
+    /**
+     * Stronger than the tier check above and worth pinning separately: attempt
+     * order now equals cost-rank order, so `techniqueRank` — which is what
+     * `highestOf` uses to pick the rating technique — reads the same ladder the
+     * solver walks.
+     */
+    test('attempt order is exactly cost-rank order', () => {
+      expect([...PIPELINE_TECHNIQUE_ORDER]).toEqual([...IMPLEMENTED_TECHNIQUE_IDS]);
+      const ranks = PIPELINE_TECHNIQUE_ORDER.map((id) => techniqueRank(id));
+      expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    });
+
+    test('the two v1.1 moves are in place', () => {
+      const at = (id: (typeof PIPELINE_TECHNIQUE_ORDER)[number]) =>
+        PIPELINE_TECHNIQUE_ORDER.indexOf(id);
+      // Advanced colouring before Expert quads.
+      expect(at('SIMPLE_COLORING')).toBeLessThan(at('NAKED_QUAD'));
+      expect(at('SIMPLE_COLORING')).toBeLessThan(at('HIDDEN_QUAD'));
+      // Fiendish forcing chains before Ultimate AIC.
+      expect(at('FORCING_CHAIN')).toBeLessThan(at('AIC'));
+      // And the within-tier order v1.0 already had is untouched.
+      expect(at('NAKED_TRIPLE')).toBeLessThan(at('HIDDEN_TRIPLE'));
+      expect(at('NAKED_QUAD')).toBeLessThan(at('HIDDEN_QUAD'));
+      expect(at('X_WING')).toBeLessThan(at('SWORDFISH'));
+      expect(at('XY_WING')).toBeLessThan(at('XYZ_WING'));
+      expect(at('XYZ_WING')).toBeLessThan(at('W_WING'));
+      expect(at('AIC')).toBeLessThan(at('UNIQUE_RECTANGLE'));
+    });
+
+    /**
+     * The reason the ordering matters beyond tidiness: `maxTier` truncates the
+     * ladder to a tier's allowed set, and that is only sound if it yields a
+     * PREFIX. Otherwise a capped run can finish by a technique the uncapped run
+     * never reaches, and report a different tier for the same puzzle.
+     */
+    test('truncating the ladder to any tier yields a prefix of it', () => {
+      for (const tier of DIFFICULTIES) {
+        const kept = PIPELINE_TECHNIQUE_ORDER.filter((id) =>
+          TIER_ALLOWED_TECHNIQUES[tier].has(id),
+        );
+        expect(kept).toEqual(PIPELINE_TECHNIQUE_ORDER.slice(0, kept.length));
+      }
+    });
+  });
+
+  /**
+   * The behavioural half of the prefix property, across every tier.
+   *
+   * This is the check that used to fail: capped at Fiendish a puzzle finished by
+   * a forcing chain and reported Fiendish, while the uncapped run reached an AIC
+   * first and reported Ultimate. Measured at 16 such disagreements over a fixed
+   * 144-puzzle corpus before the v1.1 reorder, and 0 after.
+   */
+  test('a capped rating and an uncapped one agree for every puzzle the tier can solve', () => {
+    let compared = 0;
+    const disagreements: string[] = [];
+
+    for (const difficulty of DIFFICULTIES) {
+      for (let k = 0; k < 3; k++) {
+        const g = generateRatedFreePlay(difficulty, { seedString: `cap-agree-${difficulty}-${k}` });
+        const full = rate(g.puzzle, { checkUniqueness: false });
+        for (const tier of DIFFICULTIES) {
+          const capped = rate(g.puzzle, { checkUniqueness: false, maxTier: tier });
+          // The tier could not finish it; a floor is not a rating, nothing to compare.
+          if (!capped.ok) continue;
+          compared++;
+          if (!full.ok || full.tier !== capped.tier) {
+            disagreements.push(
+              `${difficulty}/${k} maxTier=${tier}: capped=${capped.tier} uncapped=${full.tier ?? `stall(>=${full.tierFloor})`}`,
+            );
+            continue;
+          }
+          // Identical, not merely the same label: same log, same metrics.
+          expect(capped.log).toEqual(full.log);
+          expect(capped.metrics).toEqual(full.metrics);
+        }
+      }
+    }
+
+    expect(disagreements).toEqual([]);
+    expect(compared).toBeGreaterThan(0);
+  }, 900_000);
 
   test('signature sets are the contract sets (sections 6.1-6.6)', () => {
     expect(Array.from(TIER_SIGNATURE_TECHNIQUES.novice).sort()).toEqual(['FULL_HOUSE', 'HIDDEN_SINGLE']);

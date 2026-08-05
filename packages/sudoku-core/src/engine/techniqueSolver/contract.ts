@@ -5,6 +5,10 @@ import { DIFFICULTIES, type Difficulty } from '../difficulty';
  * section 3, ordered from cheapest to most expensive so that array index is a
  * usable "how hard is this" rank and is monotonic in tier.
  *
+ * That doc now carries a v1.1 amendment (at the top of the file; the filename is
+ * unchanged so existing references keep resolving). v1.1 changes only the solver
+ * priority order in section 7, not the IDs or the tier map below.
+ *
  * This is a SEPARATE type from the legacy `TechniqueId` in `subset.ts` on
  * purpose: `subset.ts` is on the frozen daily-generation path and widening its
  * union would ripple into every consumer that switches on it.
@@ -47,11 +51,12 @@ export type RatingTechniqueId = (typeof RATING_TECHNIQUE_IDS)[number];
 /**
  * The techniques this engine actually implements today.
  *
- * Listed here in `RATING_TECHNIQUE_IDS` (cost-rank) order. That is NOT the same
- * as the order the solver attempts them in: contract section 7 puts quads
- * (Expert) ahead of simple colouring (Advanced), while the rank order has to
- * stay monotonic in tier. The execution order lives in `rate.ts`'s PIPELINE and
- * follows section 7 exactly.
+ * Listed here in `RATING_TECHNIQUE_IDS` (cost-rank) order, which is monotonic in
+ * tier. Under contract v1.1 that is ALSO the order the solver attempts them in:
+ * `rate.ts`'s PIPELINE is this list, and the ladder-ordering test asserts the two
+ * agree. Under v1.0 they diverged, because section 7 put quads (Expert) ahead of
+ * simple colouring (Advanced) and AIC (Ultimate) ahead of forcing chains
+ * (Fiendish) — see the v1.1 amendment in the contract doc.
  *
  * Everything else in `RATING_TECHNIQUE_IDS` is defined for honest reporting and
  * tier mapping only — it is NOT implemented, and nothing in this package claims

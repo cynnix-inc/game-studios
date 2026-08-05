@@ -238,9 +238,21 @@ function holders(
 // Fixtures — real puzzles on which the named technique genuinely fires
 // ---------------------------------------------------------------------------
 
+/**
+ * MOVED BY CONTRACT v1.1. The previous XY-wing fixture
+ * ('010806002000070040009000600092000000000000105000701000007080009020040008086029750')
+ * no longer needs an XY-wing at all: under v1.0 the ladder reached AIC before
+ * FORCING_CHAIN, and the AIC step left a position an XY-wing then cracked. With
+ * forcing chains attempted first the solve takes a different route and never
+ * offers an XY-wing. That board is still pinned below, in `V1_1_MOVED_BOARDS`,
+ * as a record of the rating that moved.
+ *
+ * This board needs a genuine XY-wing: it rates Fiendish with XY_WING as the
+ * hardest technique, and nothing at or below Advanced can finish it.
+ */
 const XY_WING_FIXTURE = {
-  puzzle: '010806002000070040009000600092000000000000105000701000007080009020040008086029750',
-  solution: '714856932638972541259314687192435876473268195865791423547683219921547368386129754',
+  puzzle: '600900008500000090000020034001500300090008010000003000260000480034070000009000002',
+  solution: '642931758573486291918725634481597326396248517725613849267159483134872965859364172',
 };
 
 const XYZ_WING_FIXTURE = {
@@ -253,15 +265,53 @@ const W_WING_FIXTURE = {
   solution: '653782941298541673741396528167928354439675812582134769324857196876219435915463287',
 };
 
+/**
+ * MOVED BY CONTRACT v1.1. The previous AIC fixture
+ * ('010080600000000720008200030020007040050090006900006007703040000000000000000000514')
+ * is cracked by a forcing chain, and under v1.0 only rated Ultimate because AIC
+ * was attempted first. It now rates Fiendish and is pinned in
+ * `V1_1_MOVED_BOARDS` below. Rating it Ultimate was the bug: Fiendish is what a
+ * board a forcing chain can finish is worth.
+ *
+ * This board needs a genuine AIC. `maxTier: 'fiendish'` cannot finish it — no
+ * wing and no forcing chain suffices — so the alternating chain is doing real
+ * work rather than merely arriving first.
+ */
 const AIC_FIXTURE = {
-  puzzle: '010080600000000720008200030020007040050090006900006007703040000000000000000000514',
-  solution: '312784695495631728678259431826517349157493286934826157783145962541962873269378514',
+  puzzle: '800003009000020140040100000090000807000000000001090206005010008007000000080504030',
+  solution: '812643579756829143943175682594236817628751394371498256465317928137982465289564731',
 };
+
+/** The v1.0 XY-wing board, kept only as a moved-rating pin (see below). */
+const V1_0_XY_WING_BOARD =
+  '010806002000070040009000600092000000000000105000701000007080009020040008086029750';
+/** The v1.0 AIC board, kept only as a moved-rating pin (see below). */
+const V1_0_AIC_BOARD =
+  '010080600000000720008200030020007040050090006900006007703040000000000000000000514';
 
 const FORCING_CHAIN_FIXTURE = {
   puzzle: '009650020030100607070003010000401000000300100010080005694000000000009300000560000',
   solution: '149657823835192647276843519953421786468375192712986435694738251587219364321564978',
 };
+
+/**
+ * Boards whose rating moved when the ladder was reordered for contract v1.1,
+ * pinned so the size of that move stays visible rather than being quietly
+ * absorbed into updated fixtures.
+ *
+ * Every one of these is finishable with a forcing chain, which is a Fiendish
+ * technique. Under v1.0 the ladder attempted AIC (Ultimate) first, so an
+ * alternating chain always got there first and the board was rated Ultimate.
+ * That is the "Fiendish collapsed into Ultimate" symptom in miniature: four of
+ * the five wing and chain boards in this file rated Ultimate, and only the
+ * XYZ-wing board — which is finished before any chain is reached — was Fiendish.
+ */
+const V1_1_MOVED_BOARDS = [
+  { puzzle: V1_0_XY_WING_BOARD, was: { tier: 'ultimate', highest: 'AIC' } },
+  { puzzle: W_WING_FIXTURE.puzzle, was: { tier: 'ultimate', highest: 'AIC' } },
+  { puzzle: V1_0_AIC_BOARD, was: { tier: 'ultimate', highest: 'AIC' } },
+  { puzzle: FORCING_CHAIN_FIXTURE.puzzle, was: { tier: 'ultimate', highest: 'AIC' } },
+] as const;
 
 /**
  * Unique rectangles run last in the ladder, after AIC and forcing chains, so
@@ -953,19 +1003,21 @@ describe('determinism', () => {
    * order moves any of them, the rating has drifted and the change needs a
    * contract version bump, not a fixture update.
    *
-   * Read these as the contract's fixed order in action, not as a surprise. Four
-   * of the five boards use a wing or a forcing chain somewhere and are still
-   * rated Ultimate, because they ALSO need an AIC at some point and the tier is
-   * the tier of the hardest technique required. Only the XYZ-wing board is
-   * finishable without ever reaching AIC, and only that one is Fiendish.
+   * These moved once, deliberately, for contract v1.1 — the version bump the
+   * rule above demands. Under v1.0 four of the five boards rated Ultimate,
+   * because AIC was attempted before FORCING_CHAIN and so an alternating chain
+   * reached every position first. Now each board is rated by the cheapest tier
+   * that can actually finish it: the wing boards by their wings, the
+   * forcing-chain board by its forcing chain, and only the AIC board — which
+   * `maxTier: 'fiendish'` provably cannot finish — by an AIC.
    */
   test('E2: pinned tier and highest technique for every fixture', () => {
     const pins = [
-      { puzzle: XY_WING_FIXTURE.puzzle, tier: 'ultimate', highest: 'AIC', uses: 'XY_WING' },
+      { puzzle: XY_WING_FIXTURE.puzzle, tier: 'fiendish', highest: 'XY_WING', uses: 'XY_WING' },
       { puzzle: XYZ_WING_FIXTURE.puzzle, tier: 'fiendish', highest: 'XYZ_WING', uses: 'XYZ_WING' },
-      { puzzle: W_WING_FIXTURE.puzzle, tier: 'ultimate', highest: 'AIC', uses: 'W_WING' },
+      { puzzle: W_WING_FIXTURE.puzzle, tier: 'fiendish', highest: 'FORCING_CHAIN', uses: 'W_WING' },
       { puzzle: AIC_FIXTURE.puzzle, tier: 'ultimate', highest: 'AIC', uses: 'AIC' },
-      { puzzle: FORCING_CHAIN_FIXTURE.puzzle, tier: 'ultimate', highest: 'AIC', uses: 'FORCING_CHAIN' },
+      { puzzle: FORCING_CHAIN_FIXTURE.puzzle, tier: 'fiendish', highest: 'FORCING_CHAIN', uses: 'FORCING_CHAIN' },
     ] as const;
 
     for (const pin of pins) {
@@ -983,6 +1035,51 @@ describe('determinism', () => {
       });
       expect(r.metrics.backtracking_used).toBe(false);
     }
+  });
+
+  /**
+   * The v1.1 reorder, measured on the boards it moved. Each of these was rated
+   * Ultimate purely because AIC was attempted ahead of FORCING_CHAIN; a forcing
+   * chain finishes every one of them, so Fiendish is what they are worth. This
+   * pin is what makes a silent slide back to the v1.0 order impossible.
+   */
+  test('v1.1: boards a forcing chain can finish rate Fiendish, not Ultimate', () => {
+    for (const board of V1_1_MOVED_BOARDS) {
+      const r = rate(toGrid(board.puzzle));
+      expect({
+        id: board.puzzle.slice(0, 12),
+        tier: r.tier,
+        highest: r.highestTechnique,
+        usedAic: r.techniquesUsed.includes('AIC'),
+      }).toEqual({
+        id: board.puzzle.slice(0, 12),
+        tier: 'fiendish',
+        highest: 'FORCING_CHAIN',
+        usedAic: false,
+      });
+      // It really did move: the v1.0 rating is recorded, and is not this one.
+      expect(board.was.tier).toBe('ultimate');
+      expect(r.tier).not.toBe(board.was.tier);
+    }
+  });
+
+  /**
+   * The other half of the same story. Ultimate must still mean something after
+   * the reorder: a board that rates Ultimate has to be one no Fiendish technique
+   * can finish, not merely one an AIC reached first.
+   */
+  test('v1.1: the AIC fixture rates Ultimate because nothing at Fiendish can finish it', () => {
+    const grid = toGrid(AIC_FIXTURE.puzzle);
+    const capped = rate(grid, { checkUniqueness: false, maxTier: 'fiendish' });
+    expect(capped.ok).toBe(false);
+    expect(capped.reason).toBe('beyond_implemented_techniques');
+    expect(capped.tier).toBeNull();
+
+    const full = rate(grid);
+    expect(full.ok).toBe(true);
+    expect(full.tier).toBe('ultimate');
+    expect(full.highestTechnique).toBe('AIC');
+    expect(full.grid.join('')).toBe(AIC_FIXTURE.solution);
   });
 
   test('the observer hook cannot change the rating', () => {
