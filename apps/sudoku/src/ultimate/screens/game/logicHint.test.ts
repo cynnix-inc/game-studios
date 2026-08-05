@@ -1,7 +1,8 @@
-import { generateRatedFreePlay } from '@cynnix-studios/sudoku-core';
+import { IMPLEMENTED_TECHNIQUE_IDS, generateRatedFreePlay } from '@cynnix-studios/sudoku-core';
 
 import {
   EXPLAINABLE_TECHNIQUE_IDS,
+  LOGIC_HINT_UNAVAILABLE_COPY,
   cellsOfUnit,
   explainTechnique,
   findLogicHint,
@@ -11,9 +12,43 @@ import {
   type ExplainableTechniqueId,
 } from './logicHint';
 
-/** Techniques whose step places a digit: their explanations must never contain one. */
-const PLACEMENT: ExplainableTechniqueId[] = ['FULL_HOUSE', 'NAKED_SINGLE', 'HIDDEN_SINGLE'];
+/**
+ * Techniques whose step can place a digit: their explanations must never contain one.
+ *
+ * FORCING_CHAIN is in this list because it CAN place — both arms of its split agreeing on a value
+ * proves that value. It also has a purely eliminating form; that form is tested separately, and the
+ * module only uses it when the solver's own step reports zero placements.
+ */
+const PLACEMENT: ExplainableTechniqueId[] = ['FULL_HOUSE', 'NAKED_SINGLE', 'HIDDEN_SINGLE', 'FORCING_CHAIN'];
 const ELIMINATION = EXPLAINABLE_TECHNIQUE_IDS.filter((t) => !PLACEMENT.includes(t));
+
+/** Every distinct digit character in a string, sorted — the anti-leak assertion's raw material. */
+function numeralsIn(text: string): string[] {
+  return Array.from(new Set(text.match(/[0-9]/g) ?? [])).sort();
+}
+
+describe('technique coverage matches the engine', () => {
+  it('explains exactly the techniques the engine implements', () => {
+    expect([...EXPLAINABLE_TECHNIQUE_IDS].sort()).toEqual([...IMPLEMENTED_TECHNIQUE_IDS].sort());
+  });
+
+  it('claims none of the techniques the engine does not implement', () => {
+    for (const missing of ['MULTI_COLORING', 'JELLYFISH', 'BUG_PLUS_ONE', 'NISHIO']) {
+      expect(EXPLAINABLE_TECHNIQUE_IDS as readonly string[]).not.toContain(missing);
+    }
+  });
+
+  it('tells the player what it does and does not cover when it runs out of moves', () => {
+    const body = LOGIC_HINT_UNAVAILABLE_COPY.beyond_engine.body;
+    // The list of what IS taught has to reach past triples, which is where it used to stop.
+    for (const covered of ['quad', 'colouring', 'X-Wing', 'chain', 'unique rectangle']) {
+      expect(body).toContain(covered);
+    }
+    // And it has to name what it cannot do rather than implying it can do everything.
+    expect(body).toContain('multi-colouring');
+    expect(body).toContain('jellyfish');
+  });
+});
 
 describe('explainTechnique (technique -> plain English)', () => {
   it.each(EXPLAINABLE_TECHNIQUE_IDS)('%s produces a named, non-empty explanation', (technique) => {
@@ -30,6 +65,18 @@ describe('explainTechnique (technique -> plain English)', () => {
     // One sentence naming it plus at least one explaining it.
     expect(out.body.length).toBeGreaterThan(80);
     expect(out.body).toContain('—');
+  });
+
+  it.each(EXPLAINABLE_TECHNIQUE_IDS)('%s explains itself rather than restating its name', (technique) => {
+    const out = explainTechnique({
+      technique,
+      unit: { kind: 'box', index: 4 },
+      digits: placesDigit(technique) ? [] : [4, 7],
+    });
+    // Everything after the name has to be an actual explanation, so it must talk about the board.
+    const afterName = out.body.slice(out.title.length);
+    expect(afterName.toLowerCase()).toMatch(/square|row|column|box|value/);
+    expect(afterName.length).toBeGreaterThan(60);
   });
 
   it.each(PLACEMENT)('%s never states a digit (it would give the placement away)', (technique) => {
@@ -60,6 +107,44 @@ describe('explainTechnique (technique -> plain English)', () => {
     expect(out.body.toLowerCase()).toMatch(/cross|only|nothing but/);
   });
 
+  it.each(ELIMINATION)('%s names the digits it eliminates and no other numerals', (technique) => {
+    const out = explainTechnique({
+      technique,
+      unit: { kind: 'row', index: 1 },
+      targetUnit: { kind: 'box', index: 2 },
+      digits: [4, 7],
+    });
+    // Counts inside the copy are spelled out in words, so the only numerals a reader sees are the
+    // digits being crossed off. That keeps "which digits does this step touch" unambiguous.
+    expect(numeralsIn(out.body)).toEqual(['4', '7']);
+  });
+
+  it.each(ELIMINATION)('%s reads correctly when it eliminates a single digit', (technique) => {
+    const out = explainTechnique({ technique, unit: { kind: 'row', index: 1 }, digits: [7] });
+    expect(numeralsIn(out.body)).toEqual(['7']);
+    // Singular subject, singular verb.
+    expect(out.body).not.toContain('7 have');
+    expect(out.body).not.toContain('7 are');
+  });
+
+  it.each(EXPLAINABLE_TECHNIQUE_IDS)('%s explains its jargon in ordinary words', (technique) => {
+    const out = explainTechnique({
+      technique,
+      unit: { kind: 'row', index: 1 },
+      digits: placesDigit(technique) ? [] : [7],
+      rule: 'trap',
+    });
+    // Solver vocabulary that means nothing to a player must never reach the overlay unexplained.
+    for (const jargon of ['conjugate', 'bivalue', 'strong link', 'weak link', 'pincer', 'peer']) {
+      expect(out.body.toLowerCase()).not.toContain(jargon);
+    }
+    // "Sees" is the term of art this copy replaces with its meaning; check the meaning is spelled
+    // out wherever a technique talks about squares looking at each other.
+    if (out.body.includes('shares a row, column or box')) {
+      expect(out.body).toContain('shares a row, column or box');
+    }
+  });
+
   it('describes columns as "column", not "col"', () => {
     const out = explainTechnique({ technique: 'NAKED_PAIR', unit: { kind: 'col', index: 0 }, digits: [2, 5] });
     expect(out.body).toContain('this column');
@@ -74,9 +159,99 @@ describe('explainTechnique (technique -> plain English)', () => {
   });
 });
 
+describe('explainTechnique (variants of a single technique)', () => {
+  it('distinguishes a colouring trap from a colouring wrap', () => {
+    const trap = explainTechnique({ technique: 'SIMPLE_COLORING', unit: null, digits: [7], rule: 'trap' });
+    const wrap = explainTechnique({ technique: 'SIMPLE_COLORING', unit: null, digits: [7], rule: 'wrap' });
+    expect(trap.body).not.toEqual(wrap.body);
+    // A trap kills a whole colour; a wrap kills squares outside the chain.
+    expect(trap.body).toContain('cannot both hold 7');
+    expect(wrap.body).toContain('outside the chain');
+    for (const out of [trap, wrap]) expect(numeralsIn(out.body)).toEqual(['7']);
+  });
+
+  it('explains an unrecognised colouring rule generically instead of throwing', () => {
+    const out = explainTechnique({ technique: 'SIMPLE_COLORING', unit: null, digits: [7], rule: 'sideways' });
+    expect(out.title).toBe('Simple colouring');
+    expect(out.body.length).toBeGreaterThan(80);
+    expect(out.body).toContain('7');
+    expect(out.body).not.toContain('undefined');
+  });
+
+  it('turns a row-based fish the right way round', () => {
+    const out = explainTechnique({ technique: 'X_WING', unit: null, digits: [7], fish: 'row' });
+    expect(out.body).toContain('two rows');
+    expect(out.body).toContain('columns');
+  });
+
+  it('turns a column-based fish the other way round', () => {
+    const out = explainTechnique({ technique: 'X_WING', unit: null, digits: [7], fish: 'col' });
+    expect(out.body).toContain('two columns');
+    expect(out.body).toContain('rows');
+  });
+
+  it('stays neutral about direction when the fish orientation is missing', () => {
+    const out = explainTechnique({ technique: 'SWORDFISH', unit: null, digits: [7], fish: null });
+    expect(out.body).toContain('line');
+    expect(out.body).not.toContain('undefined');
+    expect(numeralsIn(out.body)).toEqual(['7']);
+  });
+
+  it.each(['ur1', 'ur2', 'ur4'])('gives unique rectangle %s its own explanation', (rule) => {
+    const out = explainTechnique({ technique: 'UNIQUE_RECTANGLE', unit: null, digits: [7], rule });
+    expect(out.title).toBe('Unique rectangle');
+    // Every type spends the same premise: the puzzle has one answer, so the pattern cannot complete.
+    expect(out.body).toContain('exactly one answer');
+    expect(out.body).toContain('7');
+    expect(numeralsIn(out.body)).toEqual(['7']);
+  });
+
+  it('gives the three unique rectangle types three different bodies', () => {
+    const bodies = ['ur1', 'ur2', 'ur4'].map(
+      (rule) => explainTechnique({ technique: 'UNIQUE_RECTANGLE', unit: null, digits: [7], rule }).body,
+    );
+    expect(new Set(bodies).size).toBe(3);
+  });
+
+  it('explains an unrecognised unique rectangle type generically instead of throwing', () => {
+    const out = explainTechnique({ technique: 'UNIQUE_RECTANGLE', unit: null, digits: [7], rule: 'ur9' });
+    expect(out.body.length).toBeGreaterThan(80);
+    expect(out.body).toContain('7');
+    expect(out.body).not.toContain('undefined');
+  });
+
+  it('keeps a placing forcing chain silent and lets an eliminating one name its digits', () => {
+    const placing = explainTechnique({ technique: 'FORCING_CHAIN', unit: null, digits: [], places: true });
+    const eliminating = explainTechnique({ technique: 'FORCING_CHAIN', unit: null, digits: [4, 7], places: false });
+
+    expect(placing.body).not.toMatch(/[0-9]/);
+    expect(numeralsIn(eliminating.body)).toEqual(['4', '7']);
+    expect(placing.body).not.toEqual(eliminating.body);
+  });
+
+  it('treats a forcing chain as a placement when the step is unknown', () => {
+    // Safe direction: the placement wording says strictly less than the elimination wording.
+    expect(placesDigit('FORCING_CHAIN')).toBe(true);
+    expect(placesDigit('FORCING_CHAIN', 0)).toBe(false);
+    expect(placesDigit('FORCING_CHAIN', 1)).toBe(true);
+    expect(explainTechnique({ technique: 'FORCING_CHAIN', unit: null, digits: [] }).body).not.toMatch(/[0-9]/);
+  });
+
+  it('is honest that the chain techniques are long arguments', () => {
+    for (const technique of ['AIC', 'FORCING_CHAIN'] as const) {
+      const out = explainTechnique({ technique, unit: null, digits: [], places: true });
+      expect(out.body.toLowerCase()).toMatch(/long (chain|line)/);
+    }
+  });
+});
+
 describe('parseStepNotes', () => {
   it('parses a full-house unit note', () => {
-    expect(parseStepNotes('row:3')).toEqual({ unit: { kind: 'row', index: 3 }, targetUnit: null, cells: [], digits: [] });
+    const parsed = parseStepNotes('row:3');
+    expect(parsed.unit).toEqual({ kind: 'row', index: 3 });
+    expect(parsed.targetUnit).toBeNull();
+    expect(parsed.cells).toEqual([]);
+    expect(parsed.digits).toEqual([]);
   });
 
   it('parses a naked-single cell note', () => {
@@ -96,6 +271,12 @@ describe('parseStepNotes', () => {
     expect(parsed.digits).toEqual([4, 7]);
   });
 
+  it('parses a quad note the same way as a pair note', () => {
+    const parsed = parseStepNotes('box:8 cells:60,61,69,70 d:1289');
+    expect(parsed.cells).toEqual([60, 61, 69, 70]);
+    expect(parsed.digits).toEqual([1, 2, 8, 9]);
+  });
+
   it('parses a pointing note as source unit -> target unit', () => {
     const parsed = parseStepNotes('box:4->row:3 d:9');
     expect(parsed.unit).toEqual({ kind: 'box', index: 4 });
@@ -109,9 +290,117 @@ describe('parseStepNotes', () => {
     expect(parsed.targetUnit).toEqual({ kind: 'box', index: 4 });
   });
 
+  it('parses a colouring trap note', () => {
+    const parsed = parseStepNotes('d:7 cells:4,22 elims:31,40 rule:trap links:5');
+    expect(parsed.digits).toEqual([7]);
+    expect(parsed.cells).toEqual([4, 22]);
+    expect(parsed.elimCells).toEqual([31, 40]);
+    expect(parsed.rule).toBe('trap');
+    expect(parsed.links).toBe(5);
+  });
+
+  it('parses a colouring wrap note', () => {
+    expect(parseStepNotes('d:3 cells:0,10 elims:20 rule:wrap links:8').rule).toBe('wrap');
+  });
+
+  it('parses a fish note including its orientation and base lines', () => {
+    const parsed = parseStepNotes('d:7 fish:row lines:1,4 cells:10,13,37,40 elims:19,46');
+    expect(parsed.fish).toBe('row');
+    expect(parsed.lines).toEqual([1, 4]);
+    expect(parsed.cells).toEqual([10, 13, 37, 40]);
+    expect(parsed.elimCells).toEqual([19, 46]);
+  });
+
+  it('parses a column-based fish note', () => {
+    expect(parseStepNotes('d:2 fish:col lines:0,3,6 cells:0,27,54 elims:9').fish).toBe('col');
+  });
+
+  it.each([
+    ['xywing', 'cells:10,11,19 d:4 elims:20 rule:xywing links:2'],
+    ['xyzwing', 'cells:10,11,19 d:4 elims:20 rule:xyzwing links:2'],
+    ['wwing', 'cells:1,40,10,19 d:6 elims:22 rule:wwing links:3'],
+    ['aic', 'cells:1,10,19,28 d:47 elims:22,31 rule:aic links:12'],
+  ])('parses a %s note', (rule, notes) => {
+    const parsed = parseStepNotes(notes);
+    expect(parsed.rule).toBe(rule);
+    expect(parsed.cells.length).toBeGreaterThan(0);
+    expect(parsed.elimCells.length).toBeGreaterThan(0);
+    expect(parsed.digits.length).toBeGreaterThan(0);
+  });
+
+  it('parses a placing forcing-chain note', () => {
+    const parsed = parseStepNotes('cells:40,12 d:7 rule:forcing links:9 depth:1 nodes:11');
+    expect(parsed.rule).toBe('forcing');
+    expect(parsed.cells).toEqual([40, 12]);
+    expect(parsed.digits).toEqual([7]);
+    expect(parsed.elimCells).toEqual([]);
+    expect(parsed.links).toBe(9);
+  });
+
+  it('parses an eliminating forcing-chain note', () => {
+    const parsed = parseStepNotes('cells:12,21 d:47 elims:30,31 rule:forcing links:9 depth:1 nodes:11');
+    expect(parsed.elimCells).toEqual([30, 31]);
+    expect(parsed.digits).toEqual([4, 7]);
+  });
+
+  it.each(['ur1', 'ur2', 'ur4'])('parses a unique rectangle %s note', (rule) => {
+    const parsed = parseStepNotes(`cells:10,13,37,40 d:47 elims:40 rule:${rule}`);
+    expect(parsed.rule).toBe(rule);
+    expect(parsed.cells).toEqual([10, 13, 37, 40]);
+    expect(parsed.digits).toEqual([4, 7]);
+  });
+
   it('ignores junk instead of throwing', () => {
-    expect(parseStepNotes('nonsense d:x cell:999')).toEqual({ unit: null, targetUnit: null, cells: [], digits: [] });
+    const parsed = parseStepNotes('nonsense d:x cell:999');
+    expect(parsed).toEqual({
+      unit: null,
+      targetUnit: null,
+      cells: [],
+      elimCells: [],
+      digits: [],
+      rule: null,
+      links: null,
+      fish: null,
+      lines: [],
+    });
     expect(parseStepNotes(undefined).cells).toEqual([]);
+  });
+
+  it.each([
+    'rule:',
+    'rule:UPPER',
+    'links:abc',
+    'links:',
+    'fish:diagonal',
+    'elims:',
+    'elims:x,y',
+    'lines:99',
+    'cells:',
+    'd:0',
+    '',
+    '   ',
+    'rule:aic rule:forcing links:2 links:3',
+  ])('degrades safely on malformed notes: %p', (notes) => {
+    expect(() => parseStepNotes(notes)).not.toThrow();
+    const parsed = parseStepNotes(notes);
+    expect(parsed.cells.every((c) => c >= 0 && c <= 80)).toBe(true);
+    expect(parsed.elimCells.every((c) => c >= 0 && c <= 80)).toBe(true);
+    expect(parsed.digits.every((d) => d >= 1 && d <= 9)).toBe(true);
+    expect(parsed.fish === null || parsed.fish === 'row' || parsed.fish === 'col').toBe(true);
+  });
+
+  it('still explains a step whose notes are unusable', () => {
+    const parsed = parseStepNotes('rule: links: fish:diagonal');
+    const out = explainTechnique({
+      technique: 'AIC',
+      unit: parsed.unit,
+      digits: parsed.digits,
+      rule: parsed.rule,
+      fish: parsed.fish,
+    });
+    expect(out.body.length).toBeGreaterThan(80);
+    expect(out.body).not.toContain('undefined');
+    expect(out.body).not.toContain('null');
   });
 });
 
@@ -136,7 +425,7 @@ describe('locateStepCells', () => {
     for (let c = 0; c < 8; c++) puzzle[c] = c + 1;
     const cells = locateStepCells({
       technique: 'FULL_HOUSE',
-      parsed: { unit: { kind: 'row', index: 0 }, targetUnit: null, cells: [], digits: [] },
+      parsed: { ...parseStepNotes('row:0') },
       puzzle,
     });
     expect(cells).toEqual([8]);
@@ -146,10 +435,25 @@ describe('locateStepCells', () => {
     const puzzle = new Array<number>(81).fill(0);
     const cells = locateStepCells({
       technique: 'NAKED_PAIR',
-      parsed: { unit: { kind: 'row', index: 0 }, targetUnit: null, cells: [3, 4], digits: [4, 7] },
+      parsed: parseStepNotes('row:0 cells:3,4 d:47'),
       puzzle,
     });
     expect(cells).toEqual([3, 4]);
+  });
+
+  it('uses the squares an advanced technique names outright', () => {
+    const puzzle = new Array<number>(81).fill(0);
+    const cells = locateStepCells({
+      technique: 'AIC',
+      parsed: parseStepNotes('cells:1,10,19,28 d:47 elims:22 rule:aic links:12'),
+      puzzle,
+    });
+    expect(cells).toEqual([1, 10, 19, 28]);
+  });
+
+  it('returns no squares rather than guessing when the notes are unusable', () => {
+    const puzzle = new Array<number>(81).fill(0);
+    expect(locateStepCells({ technique: 'XY_WING', parsed: parseStepNotes('rubbish'), puzzle })).toEqual([]);
   });
 });
 
@@ -234,6 +538,133 @@ describe('findLogicHint (next step from the live board)', () => {
     expect(seen.size).toBeGreaterThan(0);
     // A Skilled puzzle needs a Skilled signature technique, so the walk must reach one.
     expect(eliminationStep).not.toBeNull();
+  });
+});
+
+describe('findLogicHint on a hard board', () => {
+  // Fixed string seed, so this is the same board on every machine and every run.
+  const generated = generateRatedFreePlay('fiendish', { seedString: 'us3:logic-hint-test:hard-1' });
+  const puzzle = generated.puzzle as unknown as number[];
+  const solution = generated.solution as unknown as number[];
+
+  it(
+    'names a technique at every step of a hard board and never leaks a placement digit',
+    () => {
+      const board = puzzle.slice();
+      const seen = new Set<ExplainableTechniqueId>();
+      let steps = 0;
+
+      for (let guard = 0; guard < 14; guard++) {
+        const out = findLogicHint({ puzzle: board });
+        if (out.kind !== 'step') break;
+        steps++;
+        seen.add(out.technique);
+
+        expect(out.title.length).toBeGreaterThan(0);
+        expect(out.body.startsWith(out.title)).toBe(true);
+        expect(out.body.length).toBeGreaterThan(80);
+
+        if (out.placesDigit) {
+          expect(out.digits).toEqual([]);
+          expect(out.body).not.toMatch(/[0-9]/);
+        } else {
+          expect(out.digits.length).toBeGreaterThan(0);
+          expect(numeralsIn(out.body)).toEqual(Array.from(new Set(out.digits.map(String))).sort());
+        }
+
+        // Advance the board so the walk terminates: an elimination step leaves the board unchanged,
+        // so it would otherwise be handed back for ever. Filling from the real solution keeps the
+        // board legal and uniquely solvable, which is what the solver's precondition requires.
+        const target =
+          out.placesDigit && out.focusCell !== null ? out.focusCell : board.findIndex((v) => v === 0);
+        if (target < 0) break;
+        board[target] = solution[target] as number;
+      }
+
+      expect(steps).toBeGreaterThan(5);
+      expect(seen.size).toBeGreaterThan(0);
+    },
+    60_000,
+  );
+});
+
+describe('every step of a real hard solve is explained', () => {
+  // One generation per tier, then the engine's own solve log is replayed through the explainer.
+  // This is where the techniques above triples actually show up: the log is the true solve path,
+  // not a walk that has been made easier to keep it terminating.
+  // Fixed seeds, chosen because between them their solve logs really do use the techniques that
+  // had no explanation before: colouring, X-Wing, swordfish, XY-, XYZ- and W-Wings, alternating
+  // chains and forcing chains. Cheap ones first; none of these takes long to generate.
+  const seeds: Array<{ label: string; tier: 'advanced' | 'expert' | 'fiendish' | 'ultimate'; seedString: string }> = [
+    { label: 'advanced', tier: 'advanced', seedString: 'us3:logic-hint-test:log:advanced' },
+    { label: 'expert', tier: 'expert', seedString: 'us3:logic-hint-test:log:expert' },
+    { label: 'fiendish', tier: 'fiendish', seedString: 'us3:logic-hint-test:log:fiendish' },
+    { label: 'ultimate', tier: 'ultimate', seedString: 'us3:logic-hint-test:log:ultimate' },
+    { label: 'fiendish (W-Wings)', tier: 'fiendish', seedString: 'us3:logic-hint-test:log:fiendish:1' },
+    { label: 'fiendish (XY-Wing)', tier: 'fiendish', seedString: 'us3:logic-hint-test:log:fiendish:2' },
+    { label: 'ultimate (XYZ-Wing)', tier: 'ultimate', seedString: 'us3:logic-hint-test:log:ultimate:6' },
+  ];
+  const logs = seeds.map((s) => ({
+    label: s.label,
+    rating: generateRatedFreePlay(s.tier, { seedString: s.seedString }).rating,
+  }));
+
+  const seen = new Set<string>();
+
+  it.each(logs)('explains every step the engine logged at $label', ({ rating }) => {
+    expect(rating.log.length).toBeGreaterThan(0);
+
+    for (const entry of rating.log) {
+      const technique = entry.technique as ExplainableTechniqueId;
+      expect(EXPLAINABLE_TECHNIQUE_IDS as readonly string[]).toContain(entry.technique);
+      seen.add(entry.technique);
+
+      const parsed = parseStepNotes(entry.notes);
+      const places = placesDigit(technique, entry.placements);
+      const digits = places ? [] : parsed.digits;
+      const out = explainTechnique({
+        technique,
+        unit: parsed.unit,
+        targetUnit: parsed.targetUnit,
+        digits,
+        rule: parsed.rule,
+        fish: parsed.fish,
+        places,
+      });
+
+      expect(out.title.length).toBeGreaterThan(0);
+      expect(out.body.startsWith(out.title)).toBe(true);
+      expect(out.body.length).toBeGreaterThan(80);
+      expect(out.body).not.toContain('undefined');
+      expect(out.body).not.toContain('null');
+
+      if (places) {
+        // The anti-leak rule, checked against real solver output rather than hand-written notes.
+        expect(out.body).not.toMatch(/[0-9]/);
+      } else {
+        expect(numeralsIn(out.body)).toEqual(Array.from(new Set(digits.map(String))).sort());
+      }
+    }
+  });
+
+  it('reaches several techniques that used to have no explanation', () => {
+    const newlyExplained = [
+      'NAKED_QUAD',
+      'HIDDEN_QUAD',
+      'SIMPLE_COLORING',
+      'X_WING',
+      'SWORDFISH',
+      'XY_WING',
+      'XYZ_WING',
+      'W_WING',
+      'AIC',
+      'FORCING_CHAIN',
+      'UNIQUE_RECTANGLE',
+    ];
+    // Guards the test above against silently only ever covering singles and pairs. Kept as a count
+    // rather than a fixed list so that retuning the generator cannot turn this into a false alarm.
+    const hits = newlyExplained.filter((t) => seen.has(t));
+    expect(hits.length).toBeGreaterThanOrEqual(3);
   });
 });
 

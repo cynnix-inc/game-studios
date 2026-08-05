@@ -22,7 +22,6 @@ function withAlpha(hex: string, alpha: number): string {
   const digits = /^#([0-9a-fA-F]{6})$/.exec(hex)?.[1];
   if (!digits) return hex;
   const n = parseInt(digits, 16);
-  // eslint-disable-next-line no-bitwise
   return `rgba(${(n >> 16) & 0xff},${(n >> 8) & 0xff},${n & 0xff},${alpha})`;
 }
 

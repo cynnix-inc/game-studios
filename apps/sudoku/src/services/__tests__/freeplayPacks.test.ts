@@ -85,9 +85,13 @@ describe('free play packs', () => {
     expect(res.source).toBe('bundled_pack');
     expect(res.puzzle).toHaveLength(81);
     expect(res.solution).toHaveLength(81);
+    // VALID_PUZZLE is solvable with novice techniques (full house + naked
+    // singles), so serving it as a Novice puzzle is a claim the engine keeps.
+    expect(res.tierCertified).toBe(true);
+    expect(res.repeat).toBe(false);
   });
 
-  test('getPuzzleSync marks started puzzles and skips repeats until packs are exhausted', async () => {
+  test('getPuzzleSync marks started puzzles and skips repeats while unplayed puzzles remain', async () => {
     const storage = makeMemoryStorage();
     const saveService = createSaveService({ storage });
 
@@ -101,15 +105,53 @@ describe('free play packs', () => {
     expect(a.source).toBe('bundled_pack');
     expect(b.source).toBe('bundled_pack');
     expect(a.puzzle_id).not.toBe(b.puzzle_id);
+    expect(a.repeat).toBe(false);
+    expect(b.repeat).toBe(false);
+  });
 
-    // After both puzzles are started, a new instance should fall back to generator.
+  test('an exhausted pack repeats a certified puzzle rather than generating an uncertified one', async () => {
+    const storage = makeMemoryStorage();
+    const saveService = createSaveService({ storage });
+
+    const svc = createFreePlayPacksService({
+      saveService,
+      bundledPacks: { novice: makePack({ difficulty: 'novice', puzzleIds: ['b1', 'b2'] }) },
+    });
+    svc.getPuzzleSync('novice');
+    svc.getPuzzleSync('novice');
+
+    // A fresh instance sees both puzzles already started.
     const svc2 = createFreePlayPacksService({
       saveService: createSaveService({ storage }),
       bundledPacks: { novice: makePack({ difficulty: 'novice', puzzleIds: ['b1', 'b2'] }) },
     });
     await svc2.initFromStorage();
     const c = svc2.getPuzzleSync('novice');
-    expect(c.source).toBe('generator_fallback');
+
+    // The tier label must stay true: a certified repeat beats a fresh puzzle of
+    // unknown difficulty.
+    expect(c.source).toBe('bundled_pack');
+    expect(c.repeat).toBe(true);
+    expect(c.tierCertified).toBe(true);
+    expect(['b1', 'b2']).toContain(c.puzzle_id);
+  });
+
+  test('generator fallback is used only when the difficulty has no pack at all', () => {
+    const storage = makeMemoryStorage();
+    const saveService = createSaveService({ storage });
+    const svc = createFreePlayPacksService({
+      saveService,
+      // Nothing bundled for `skilled`.
+      bundledPacks: { novice: makePack({ difficulty: 'novice', puzzleIds: ['b1'] }) },
+    });
+
+    const res = svc.getPuzzleSync('skilled');
+    expect(res.source).toBe('generator_fallback');
+    // The fallback guarantees a real puzzle, not a difficulty. It reports what
+    // the rating engine actually says instead of assuming the requested tier.
+    expect(typeof res.tierCertified).toBe('boolean');
+    expect(res.puzzle).toHaveLength(81);
+    expect(res.solution).toHaveLength(81);
   });
 
   test('refresh downloads pack updates and getPuzzleSync prefers cached pack puzzles afterwards', async () => {

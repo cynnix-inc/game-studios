@@ -9,23 +9,38 @@ import { candidatesForCell, rate } from '@cynnix-studios/sudoku-core';
  * 1. It never states the digit that belongs in a square. The Logic hint is priced far below Direct
  *    (`explain_technique` vs `reveal_cell_value`) and both compete on the same ranked daily
  *    leaderboard, so a Logic hint that leaked a placement would sell a Direct reveal at a fraction
- *    of its penalty. The three techniques that PLACE a digit therefore get explanations containing
- *    no digit characters at all — they describe the reasoning and point at the square. The
- *    elimination techniques may name the digits they reason about, because "these two squares hold
- *    4 or 7 between them" does not tell you which square takes which.
+ *    of its penalty. Every technique whose step PLACES a digit therefore gets an explanation
+ *    containing no digit characters at all — it describes the reasoning and points at the square.
+ *    The elimination techniques may name the digits they reason about, because "these two squares
+ *    hold 4 or 7 between them" does not tell you which square takes which.
+ *
+ *    FORCING_CHAIN is the one technique that can do either. Its explanation is chosen from the
+ *    step's own placement count, and when that count is unknown it is treated as a placement — the
+ *    safe direction, because a placement explanation simply says less.
  *
  * 2. It never invents a step. The technique-rating solver in `@cynnix-studios/sudoku-core` decides
  *    what the next step is, from the board as it stands (the player's own entries included). Its
  *    uniqueness precondition is deliberately left on: if a wrong entry has made the board
  *    unsolvable, the solver says so and this module reports that honestly instead of teaching a
  *    deduction that leads nowhere.
+ *
+ * What this module covers is exactly what the engine implements — no more. When the engine gains a
+ * technique, `logicHint.test.ts` fails against the engine's own `IMPLEMENTED_TECHNIQUE_IDS` until
+ * an explanation for it is written here.
  */
 
 export type UnitKind = 'row' | 'col' | 'box';
 
 export type UnitRef = { kind: UnitKind; index: number };
 
-/** The techniques the rating solver implements, i.e. everything this module can be asked to explain. */
+/**
+ * The techniques the rating solver implements, i.e. everything this module can be asked to explain.
+ * Listed in the solver's own priority order.
+ *
+ * This list must match `IMPLEMENTED_TECHNIQUE_IDS` in the engine exactly. It deliberately does NOT
+ * include MULTI_COLORING, JELLYFISH, BUG_PLUS_ONE or NISHIO: the engine does not implement them, so
+ * nothing here claims to teach them.
+ */
 export const EXPLAINABLE_TECHNIQUE_IDS = [
   'FULL_HOUSE',
   'NAKED_SINGLE',
@@ -36,13 +51,24 @@ export const EXPLAINABLE_TECHNIQUE_IDS = [
   'CLAIMING_BOX_LINE',
   'NAKED_TRIPLE',
   'HIDDEN_TRIPLE',
+  'NAKED_QUAD',
+  'HIDDEN_QUAD',
+  'SIMPLE_COLORING',
+  'X_WING',
+  'SWORDFISH',
+  'XY_WING',
+  'XYZ_WING',
+  'W_WING',
+  'AIC',
+  'FORCING_CHAIN',
+  'UNIQUE_RECTANGLE',
 ] as const;
 
 export type ExplainableTechniqueId = (typeof EXPLAINABLE_TECHNIQUE_IDS)[number];
 
 /**
- * The techniques whose step PLACES a digit. Their explanations must never contain a digit: the
- * square is pointed at, the value is left for the player to work out.
+ * The techniques whose step ALWAYS places a digit. Their explanations must never contain a digit:
+ * the square is pointed at, the value is left for the player to work out.
  */
 const PLACEMENT_TECHNIQUES: ReadonlySet<string> = new Set<ExplainableTechniqueId>([
   'FULL_HOUSE',
@@ -50,7 +76,16 @@ const PLACEMENT_TECHNIQUES: ReadonlySet<string> = new Set<ExplainableTechniqueId
   'HIDDEN_SINGLE',
 ]);
 
-export function placesDigit(technique: ExplainableTechniqueId): boolean {
+/**
+ * Does this step place a digit — i.e. must its explanation stay digit-free?
+ *
+ * `placements` is the step's own placement count from the solver log. It only changes the answer
+ * for FORCING_CHAIN, which places a digit when both arms of its split agree on one and otherwise
+ * only eliminates. Without it, FORCING_CHAIN is treated as a placement, which is the safe default:
+ * the placement wording says strictly less than the elimination wording.
+ */
+export function placesDigit(technique: ExplainableTechniqueId, placements?: number): boolean {
+  if (technique === 'FORCING_CHAIN') return placements === undefined ? true : placements > 0;
   return PLACEMENT_TECHNIQUES.has(technique);
 }
 
@@ -69,8 +104,12 @@ export type LogicHintStep = {
   focusCell: number | null;
   /** Every square the step reasons about (empty when the step's detail could not be located). */
   cells: number[];
-  /** Digits the step reasons about; always empty for placement techniques (see rule 1 above). */
+  /** Squares the step clears candidates from; empty for placement steps and when unrecorded. */
+  elimCells: number[];
+  /** Digits the step reasons about; always empty for placement steps (see rule 1 above). */
   digits: number[];
+  /** Links in the chain, for the chain techniques only; null everywhere else. */
+  chainLinks: number | null;
   placesDigit: boolean;
 };
 
@@ -124,9 +163,16 @@ function unitWord(kind: UnitKind): string {
  *   FULL_HOUSE                    "row:3"
  *   NAKED_SINGLE                  "cell:41"
  *   HIDDEN_SINGLE                 "box:2 d:7"
- *   naked / hidden pairs, triples "row:3 cells:1,5 d:47"
+ *   naked / hidden subsets        "row:3 cells:1,5 d:47"          (pair, triple, quad)
  *   POINTING_PAIR_TRIPLE          "box:4->row:3 d:9"
  *   CLAIMING_BOX_LINE             "row:3->box:4 d:9"
+ *   SIMPLE_COLORING               "d:7 cells:4,22 elims:31 rule:trap links:5"     (or rule:wrap)
+ *   X_WING / SWORDFISH            "d:7 fish:row lines:1,4 cells:.. elims:.."
+ *   XY_WING / XYZ_WING / W_WING   "cells:.. d:7 elims:.. rule:xywing links:2"
+ *   AIC                           "cells:.. d:47 elims:.. rule:aic links:12"
+ *   FORCING_CHAIN (placement)     "cells:40,12 d:7 rule:forcing links:9 depth:1 nodes:11"
+ *   FORCING_CHAIN (elimination)   "cells:12 d:47 elims:.. rule:forcing links:9 depth:1 nodes:11"
+ *   UNIQUE_RECTANGLE              "cells:.. d:47 elims:.. rule:ur1"               (or ur2 / ur4)
  *
  * Parsing is deliberately forgiving: an unrecognised token is ignored, and a step whose detail
  * cannot be recovered still produces a correct explanation, just without a square to point at.
@@ -135,8 +181,32 @@ export type ParsedStepNotes = {
   unit: UnitRef | null;
   targetUnit: UnitRef | null;
   cells: number[];
+  /** Squares the step clears candidates from (the `elims:` token). */
+  elimCells: number[];
   digits: number[];
+  /** The `rule:` token — which variant of a technique fired (e.g. "trap", "ur2", "aic"). */
+  rule: string | null;
+  /** The `links:` token — chain length, for the chain techniques. */
+  links: number | null;
+  /** The `fish:` token — whether an X-Wing/swordfish was found on rows or on columns. */
+  fish: 'row' | 'col' | null;
+  /** The `lines:` token — the fish's base line indices. */
+  lines: number[];
 };
+
+function emptyParse(): ParsedStepNotes {
+  return {
+    unit: null,
+    targetUnit: null,
+    cells: [],
+    elimCells: [],
+    digits: [],
+    rule: null,
+    links: null,
+    fish: null,
+    lines: [],
+  };
+}
 
 function parseUnitToken(token: string): UnitRef | null {
   const m = /^(row|col|box):([0-8])$/.exec(token);
@@ -144,8 +214,15 @@ function parseUnitToken(token: string): UnitRef | null {
   return { kind: m[1] as UnitKind, index: Number(m[2]) };
 }
 
+function parseCellList(raw: string): number[] {
+  return raw
+    .split(',')
+    .map((v) => Number(v))
+    .filter((v) => Number.isInteger(v) && v >= 0 && v <= 80);
+}
+
 export function parseStepNotes(notes: string | undefined): ParsedStepNotes {
-  const out: ParsedStepNotes = { unit: null, targetUnit: null, cells: [], digits: [] };
+  const out = emptyParse();
   if (!notes) return out;
 
   for (const token of notes.split(' ')) {
@@ -175,10 +252,40 @@ export function parseStepNotes(notes: string | undefined): ParsedStepNotes {
 
     const cells = /^cells:([\d,]+)$/.exec(token);
     if (cells) {
-      out.cells = String(cells[1])
+      out.cells = parseCellList(String(cells[1]));
+      continue;
+    }
+
+    const elims = /^elims:([\d,]+)$/.exec(token);
+    if (elims) {
+      out.elimCells = parseCellList(String(elims[1]));
+      continue;
+    }
+
+    const rule = /^rule:([a-z0-9]+)$/.exec(token);
+    if (rule) {
+      out.rule = String(rule[1]);
+      continue;
+    }
+
+    const links = /^links:(\d{1,3})$/.exec(token);
+    if (links) {
+      out.links = Number(links[1]);
+      continue;
+    }
+
+    const fish = /^fish:(row|col)$/.exec(token);
+    if (fish) {
+      out.fish = fish[1] as 'row' | 'col';
+      continue;
+    }
+
+    const lines = /^lines:([\d,]+)$/.exec(token);
+    if (lines) {
+      out.lines = String(lines[1])
         .split(',')
         .map((v) => Number(v))
-        .filter((v) => Number.isInteger(v) && v >= 0 && v <= 80);
+        .filter((v) => Number.isInteger(v) && v >= 0 && v <= 8);
       continue;
     }
 
@@ -198,7 +305,8 @@ export function parseStepNotes(notes: string | undefined): ParsedStepNotes {
  *
  * `FULL_HOUSE` and `HIDDEN_SINGLE` only record their unit (and, for hidden single, a digit we must
  * not surface), so the square is recomputed here; box/line moves record no squares at all, so the
- * candidates holding the digit inside the source unit are used.
+ * candidates holding the digit inside the source unit are used. Every technique above triples names
+ * its squares outright, so this falls straight through for them.
  */
 export function locateStepCells(args: {
   technique: ExplainableTechniqueId;
@@ -240,23 +348,48 @@ function joinDigits(digits: readonly number[]): string {
 
 export type TechniqueExplanation = { title: string; body: string };
 
+/** Row-based fish eliminate down columns and vice versa; unknown orientation stays neutral. */
+function fishWords(fish: 'row' | 'col' | null | undefined): { base: string; cross: string } {
+  if (fish === 'row') return { base: 'row', cross: 'column' };
+  if (fish === 'col') return { base: 'column', cross: 'row' };
+  return { base: 'line', cross: 'crossing line' };
+}
+
 /**
  * The technique -> plain-English mapping. One sentence naming the technique, then what it means for
  * this board, for someone who has never heard the term.
  *
+ * Rules for anything written here.
+ *  - The body starts with the title, so the overlay reads as a sentence.
+ *  - A PLACEMENT body contains no digit characters at all. Not "no digit that gives it away" — no
+ *    numerals whatsoever, which is a rule a test can check absolutely.
+ *  - An ELIMINATION body contains the digits it removes and no other numerals, so a reader can tell
+ *    at a glance what is being crossed off. Counts are therefore spelled out in words ("two rows").
+ *  - Terms of art are explained where they are used. "Sees" becomes "shares a row, column or box
+ *    with"; a conjugate pair becomes "only two squares left that could take it".
+ *
  * `unit` is where the step happens; `targetUnit` is the unit the eliminations land in for the two
- * box/line techniques. Placement techniques ignore `digits` on purpose.
+ * box/line techniques. `rule` and `fish` come from the note's own tokens and pick the variant of a
+ * technique that has more than one. Placement techniques ignore `digits` on purpose.
  */
 export function explainTechnique(args: {
   technique: ExplainableTechniqueId;
   unit: UnitRef | null;
   targetUnit?: UnitRef | null;
   digits?: readonly number[];
+  rule?: string | null;
+  fish?: 'row' | 'col' | null;
+  /** Whether THIS step places a digit; defaults to the technique's own answer. */
+  places?: boolean;
 }): TechniqueExplanation {
   const here = args.unit ? `this ${unitWord(args.unit.kind)}` : 'this group';
   const there = args.targetUnit ? `that ${unitWord(args.targetUnit.kind)}` : 'that line';
   const d = joinDigits(args.digits ?? []);
   const values = d.length > 0 ? d : 'those values';
+  const one = (args.digits ?? []).length === 1;
+  const has = one ? 'has' : 'have';
+  const is = one ? 'is' : 'are';
+  const rule = args.rule ?? null;
 
   switch (args.technique) {
     case 'FULL_HOUSE':
@@ -294,16 +427,120 @@ export function explainTechnique(args: {
         title: 'Hidden triple',
         body: `Hidden triple — in ${here}, ${values} can only appear in three squares, so those three squares must take them between them. Every other candidate can be crossed off those three squares.`,
       };
+    case 'NAKED_QUAD':
+      return {
+        title: 'Naked quad',
+        body: `Naked quad — four squares in ${here} between them can hold nothing but ${values}, so those four squares use all four of those values up. ${values} can be crossed off every other square in ${here}.`,
+      };
+    case 'HIDDEN_QUAD':
+      return {
+        title: 'Hidden quad',
+        body: `Hidden quad — in ${here}, ${values} can only appear in four squares, so those four squares must take them between them. Every other candidate can be crossed off those four squares, even though each of them still looks wide open.`,
+      };
     case 'POINTING_PAIR_TRIPLE':
       return {
         title: 'Pointing pair',
-        body: `Pointing pair — inside this box, every square that can still take ${values} sits in ${there}, so ${values} has to end up in this box. That lets you cross ${values} off the rest of ${there} outside the box.`,
+        body: `Pointing pair — inside this box, every square that can still take ${values} sits in ${there}, so wherever ${values} ends up in this box it is on ${there}. That lets you cross ${values} off the rest of ${there}, outside the box.`,
       };
     case 'CLAIMING_BOX_LINE':
       return {
         title: 'Box/line reduction',
-        body: `Box/line reduction — in ${here}, every square that can still take ${values} sits inside one box, so ${values} has to end up in ${here}. That lets you cross ${values} off the rest of ${there}.`,
+        body: `Box/line reduction — in ${here}, every square that can still take ${values} sits inside one box, so wherever ${values} ends up in ${here} it is inside that box. That lets you cross ${values} off the rest of ${there}.`,
       };
+    case 'SIMPLE_COLORING': {
+      const premise = `Simple colouring — when a row, column or box has only two squares left that could take ${values}, exactly one of those two does, and chaining such either/or pairs together sorts a run of squares into two alternating sets: one set is entirely right and the other entirely wrong.`;
+      if (rule === 'trap') {
+        return {
+          title: 'Simple colouring',
+          body: `${premise} Two squares in the same set here share a row, column or box, so they cannot both hold ${values} — that whole set is the wrong one, and ${values} can be crossed off every square in it.`,
+        };
+      }
+      if (rule === 'wrap') {
+        return {
+          title: 'Simple colouring',
+          body: `${premise} The squares this step clears sit outside the chain but each shares a row, column or box with a square in both sets, so one of their neighbours takes ${values} whichever set turns out to be the right one — ${values} can be crossed off them.`,
+        };
+      }
+      return {
+        title: 'Simple colouring',
+        body: `${premise} That is enough to cross ${values} off the squares this step clears, without yet knowing which set is the right one.`,
+      };
+    }
+    case 'X_WING': {
+      const { base, cross } = fishWords(args.fish);
+      return {
+        title: 'X-Wing',
+        body: `X-Wing — ${values} ${has} only two possible squares left in each of two ${base}s, and in both ${base}s those squares sit in the same two ${cross}s. Between them the two ${base}s must use ${values} up inside those ${cross}s, so ${values} can be crossed off every other square of both ${cross}s.`,
+      };
+    }
+    case 'SWORDFISH': {
+      const { base, cross } = fishWords(args.fish);
+      return {
+        title: 'Swordfish',
+        body: `Swordfish — the same shape as an X-Wing, one size larger: across three ${base}s, ${values} ${is} confined to the same three ${cross}s, using two or three of them in each ${base}. Those three ${base}s must use ${values} up inside those three ${cross}s, so ${values} can be crossed off every other square of all three ${cross}s.`,
+      };
+    }
+    case 'XY_WING':
+      return {
+        title: 'XY-Wing',
+        body: `XY-Wing — three squares that each have only two possible values left: a middle square that shares a row, column or box with the other two, overlapping each of them in a different one of its values. Whichever of its two values the middle square ends up with, it pushes one of the outer two squares onto ${values} — so ${values} can be crossed off every square that shares a row, column or box with both outer squares.`,
+      };
+    case 'XYZ_WING':
+      return {
+        title: 'XYZ-Wing',
+        body: `XYZ-Wing — the same idea as an XY-Wing, except the middle square has three possible values left and can take ${values} itself. So ${values} lands either in the middle square or in one of the two squares flanking it, which means ${values} can be crossed off every square that shares a row, column or box with all three.`,
+      };
+    case 'W_WING':
+      return {
+        title: 'W-Wing',
+        body: `W-Wing — two far-apart squares that have the same two possible values left, one of them ${values}, plus a row, column or box elsewhere in which the other of those two values has only two possible squares, one lined up with each of the pair. That other value takes one of those two squares and knocks itself out of the pair square lined up with it, leaving that square on ${values}. So one of the pair holds ${values}, and ${values} can be crossed off every square that shares a row, column or box with both of them.`,
+      };
+    case 'AIC':
+      return {
+        title: 'Alternating chain',
+        body: `Alternating chain — a run of either/or links stepping from square to square, alternating between "if this one is wrong then that one must be right" and "these two cannot both be right". Following the run from end to end proves that at least one of its two ends is right, so any candidate that clashes with both ends can be crossed off — here that clears ${values}. This is a long chain rather than a pattern you spot at a glance, so trace it one link at a time.`,
+      };
+    case 'FORCING_CHAIN': {
+      const places = args.places ?? placesDigit('FORCING_CHAIN');
+      const opening =
+        'Forcing chain — take a square that is down to two possible values (or a value with only two squares left in some row, column or box) and follow each of the two cases through, filling in whatever each one forces.';
+      if (places) {
+        return {
+          title: 'Forcing chain',
+          body: `${opening} Both cases end up putting the same value in the selected square, so that value belongs there whichever case is the true one. It is a long line of reasoning, and the point of it is that you never have to find out which case is true.`,
+        };
+      }
+      return {
+        title: 'Forcing chain',
+        body: `${opening} Both cases end up ruling ${values} out of the same squares, so ${values} can be crossed off them whichever case is the true one. It is a long line of reasoning, and the point of it is that you never have to find out which case is true.`,
+      };
+    }
+    case 'UNIQUE_RECTANGLE': {
+      const premise =
+        'Unique rectangle — four squares at the corners of a rectangle, spanning two rows, two columns and two boxes and all able to take the same two values, would leave the puzzle with two answers: you could swap that pair of values around the corners either way and both would be legal. This puzzle has exactly one answer, so the corners can never all come down to just that pair.';
+      if (rule === 'ur1') {
+        return {
+          title: 'Unique rectangle',
+          body: `${premise} Three corners here already hold nothing but the pair, so the fourth corner has to be something else — ${values} can be crossed off it.`,
+        };
+      }
+      if (rule === 'ur2') {
+        return {
+          title: 'Unique rectangle',
+          body: `${premise} Two corners here hold nothing but the pair and the other two hold the pair plus ${values}. One of those two has to escape the trap by taking ${values}, so ${values} can be crossed off every square that shares a row, column or box with both of them.`,
+        };
+      }
+      if (rule === 'ur4') {
+        return {
+          title: 'Unique rectangle',
+          body: `${premise} Two corners here hold nothing but the pair, and in the line holding the other two corners the pair's other value has only those two squares left, so one of them must take it. If ${values} could sit in either of those corners as well, all four corners would come down to the pair — so ${values} can be crossed off both of them.`,
+        };
+      }
+      return {
+        title: 'Unique rectangle',
+        body: `${premise} That is what rules ${values} out here: keeping the puzzle's single answer means the pattern is not allowed to complete, so ${values} can be crossed off the squares this step clears.`,
+      };
+    }
   }
 }
 
@@ -314,7 +551,12 @@ const UNAVAILABLE: Record<LogicHintUnavailableReason, TechniqueExplanation> = {
   },
   beyond_engine: {
     title: 'Nothing left to teach here',
-    body: 'The next move on this board needs a technique this trainer does not know yet — it covers full houses, singles, pairs, triples and box/line moves. Assist can show you the candidates for a square, and Direct will fill one in.',
+    body:
+      'The next move on this board needs a technique this trainer does not know yet. It teaches full houses, ' +
+      'singles, pairs, triples and quads, box/line moves, simple colouring, X-Wings and swordfish, XY-, XYZ- ' +
+      'and W-Wings, alternating chains, forcing chains and unique rectangles — but not the rarer patterns ' +
+      'past those, such as multi-colouring, jellyfish and the BUG family. Assist can show you the candidates ' +
+      'for a square, and Direct will fill one in.',
   },
   already_solved: {
     title: 'Nothing left to solve',
@@ -322,10 +564,25 @@ const UNAVAILABLE: Record<LogicHintUnavailableReason, TechniqueExplanation> = {
   },
 };
 
+/**
+ * The player-facing copy for the three "no step" outcomes, exported so it can be checked against
+ * what the engine can actually do. The `beyond_engine` sentence enumerates the techniques this
+ * trainer teaches; when the engine grows one, that sentence has to grow with it.
+ */
+export const LOGIC_HINT_UNAVAILABLE_COPY: Readonly<Record<LogicHintUnavailableReason, TechniqueExplanation>> =
+  UNAVAILABLE;
+
 function unavailable(reason: LogicHintUnavailableReason): LogicHintUnavailable {
   const { title, body } = UNAVAILABLE[reason];
   return { kind: 'unavailable', reason, title, body };
 }
+
+/** The chain techniques, the only ones whose `links:` count means anything to a reader. */
+const CHAIN_TECHNIQUES: ReadonlySet<string> = new Set<ExplainableTechniqueId>([
+  'SIMPLE_COLORING',
+  'AIC',
+  'FORCING_CHAIN',
+]);
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -360,7 +617,9 @@ export function findLogicHint(args: { puzzle: readonly number[] }): LogicHintOut
   const technique = first.technique;
   const parsed = parseStepNotes(first.notes);
   const cells = locateStepCells({ technique, parsed, puzzle });
-  const places = placesDigit(technique);
+  // The step's own placement count is what decides this, so a forcing chain that only eliminates
+  // still names its digits while one that places keeps quiet.
+  const places = placesDigit(technique, first.placements);
   // Placement steps drop their digits before leaving this module, so no caller can surface them.
   const digits = places ? [] : parsed.digits;
 
@@ -369,6 +628,9 @@ export function findLogicHint(args: { puzzle: readonly number[] }): LogicHintOut
     unit: parsed.unit,
     targetUnit: parsed.targetUnit,
     digits,
+    rule: parsed.rule,
+    fish: parsed.fish,
+    places,
   });
 
   return {
@@ -378,7 +640,9 @@ export function findLogicHint(args: { puzzle: readonly number[] }): LogicHintOut
     body,
     focusCell: cells[0] ?? null,
     cells,
+    elimCells: places ? [] : parsed.elimCells,
     digits,
+    chainLinks: CHAIN_TECHNIQUES.has(technique) ? parsed.links : null,
     placesDigit: places,
   };
 }

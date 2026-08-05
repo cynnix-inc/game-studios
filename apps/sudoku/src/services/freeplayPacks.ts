@@ -3,12 +3,15 @@ import { fetchJsonWithEtagCache, type EtagJsonCache } from '@cynnix-studios/game
 import {
   assertFreePlayManifest,
   assertFreePlayPack,
-  assertPuzzleSolutionContract,
+  countSolutionsUpTo2Fast,
   generateContractGated,
   generateUnique,
+  rate,
+  TIER_SIGNATURE_TECHNIQUES,
   type Difficulty,
   type FreePlayManifestV1,
   type FreePlayPackV1,
+  type FreePlayPackPuzzleV1,
 } from '@cynnix-studios/sudoku-core';
 
 import { loadFreePlayStarted, markFreePlayStartedInMemory, persistFreePlayStarted } from './freeplayPlayed';
@@ -24,19 +27,83 @@ const GAME_KEY = 'sudoku';
 const MANIFEST_SLOT = 'freeplay:manifest';
 const PACK_SLOT_PREFIX = 'freeplay:pack:';
 
+const DIFFICULTY_ORDER: readonly Difficulty[] = [
+  'novice',
+  'skilled',
+  'advanced',
+  'expert',
+  'fiendish',
+  'ultimate',
+];
+
 function packSlot(difficulty: Difficulty) {
   return `${PACK_SLOT_PREFIX}${difficulty}`;
 }
 
-function assertPackPuzzleContracts(pack: FreePlayPackV1): void {
-  for (let i = 0; i < pack.puzzles.length; i++) {
-    const p = pack.puzzles[i]!;
-    try {
-      assertPuzzleSolutionContract(p.puzzle, p.solution);
-    } catch {
-      throw new Error(`pack ${pack.difficulty} puzzle contract violation (puzzle_id=${p.puzzle_id})`);
-    }
+/**
+ * O(81) check that a filled grid is a legal solved sudoku.
+ *
+ * Together with "every given equals the solution cell" and "the puzzle has
+ * exactly one solution", this proves the shipped solution IS that one solution
+ * — the same guarantee `assertPuzzleSolutionContract` gives, without its
+ * backtracking `solve()` call.
+ */
+function isSolvedGrid(solution: readonly number[]): boolean {
+  if (solution.length !== 81) return false;
+  const rows = new Array<number>(9).fill(0);
+  const cols = new Array<number>(9).fill(0);
+  const boxes = new Array<number>(9).fill(0);
+  for (let i = 0; i < 81; i++) {
+    const v = solution[i]!;
+    if (!Number.isInteger(v) || v < 1 || v > 9) return false;
+    const bit = 1 << v;
+    const r = (i / 9) | 0;
+    const c = i % 9;
+    const b = ((r / 3) | 0) * 3 + ((c / 3) | 0);
+    if ((rows[r]! & bit) !== 0 || (cols[c]! & bit) !== 0 || (boxes[b]! & bit) !== 0) return false;
+    rows[r]! |= bit;
+    cols[c]! |= bit;
+    boxes[b]! |= bit;
   }
+  return true;
+}
+
+/**
+ * Same guarantee as `assertPuzzleSolutionContract`, but built on the bitboard
+ * solver instead of the backtracking one.
+ *
+ * This matters because the packs now contain genuinely hard puzzles. Measured on
+ * the shipped bundled packs (2026-era Windows laptop): the old contract check
+ * costs ~124ms per puzzle, this costs ~0.4-5ms. Same conclusion, ~70x cheaper —
+ * and it runs on the main thread every time a player starts a game.
+ */
+function puzzleIsSound(puzzle: readonly number[], solution: readonly number[]): boolean {
+  if (puzzle.length !== 81) return false;
+  if (!isSolvedGrid(solution)) return false;
+  for (let i = 0; i < 81; i++) {
+    const p = puzzle[i]!;
+    if (!Number.isInteger(p) || p < 0 || p > 9) return false;
+    if (p !== 0 && p !== solution[i]!) return false;
+  }
+  return countSolutionsUpTo2Fast(puzzle) === 1;
+}
+
+/**
+ * Re-derives the tier from the puzzle alone and asks whether it is the tier we
+ * are about to call it.
+ *
+ * The app labels every Free Play puzzle with the difficulty the player chose. A
+ * pack entry that the technique solver does not rate at that tier is a puzzle we
+ * would be mislabelling, so selection prefers content that certifies and, when
+ * it has to serve something that does not, says so via `tierCertified: false`.
+ *
+ * Measured cost on the shipped bundled packs: ~1.3ms mean, 17ms worst case.
+ */
+function certifiesTier(puzzle: readonly number[], difficulty: Difficulty): boolean {
+  const r = rate(puzzle, { checkUniqueness: false });
+  if (!r.ok || r.tier !== difficulty) return false;
+  const signatures = TIER_SIGNATURE_TECHNIQUES[difficulty];
+  return r.techniquesUsed.some((id) => signatures.has(id));
 }
 
 function freePlayBaseUrl(): string | null {
@@ -50,49 +117,49 @@ function resolveUrl(base: string, url: string): string {
   return `${base}/${url.replace(/^\//, '')}`;
 }
 
-function buildBundledPacks(): Partial<Record<Difficulty, FreePlayPackV1>> {
-  // Validate once at module init so we never ship invalid bundled packs.
-  const novice = assertFreePlayPack(bundledNovice as unknown);
-  const skilled = assertFreePlayPack(bundledSkilled as unknown);
-  const advanced = assertFreePlayPack(bundledAdvanced as unknown);
-  const expert = assertFreePlayPack(bundledExpert as unknown);
-  const fiendish = assertFreePlayPack(bundledFiendish as unknown);
-  const ultimate = assertFreePlayPack(bundledUltimate as unknown);
+function packForDifficulty(raw: unknown, difficulty: Difficulty): FreePlayPackV1 | undefined {
+  // Shape validation only. Puzzle soundness is a build-time gate for bundled
+  // content (`scripts/generate-freeplay-packs.ts` plus the bundled-packs
+  // uniqueness test in `packages/sudoku-mvp-gate`), and it is re-checked per
+  // selection below. Sweeping all 120 bundled puzzles here used to cost ~8s of
+  // blocking work at app start with the old easy packs, and ~15s with the
+  // certified ones — for data that cannot change after the build.
+  const pack = assertFreePlayPack(raw);
+  return pack.difficulty === difficulty ? pack : undefined;
+}
 
+function buildBundledPacks(): Partial<Record<Difficulty, FreePlayPackV1>> {
   return {
-    novice:
-      novice.difficulty === 'novice'
-        ? (assertPackPuzzleContracts(novice), novice)
-        : undefined,
-    skilled:
-      skilled.difficulty === 'skilled'
-        ? (assertPackPuzzleContracts(skilled), skilled)
-        : undefined,
-    advanced:
-      advanced.difficulty === 'advanced'
-        ? (assertPackPuzzleContracts(advanced), advanced)
-        : undefined,
-    expert:
-      expert.difficulty === 'expert'
-        ? (assertPackPuzzleContracts(expert), expert)
-        : undefined,
-    fiendish:
-      fiendish.difficulty === 'fiendish'
-        ? (assertPackPuzzleContracts(fiendish), fiendish)
-        : undefined,
-    ultimate:
-      ultimate.difficulty === 'ultimate'
-        ? (assertPackPuzzleContracts(ultimate), ultimate)
-        : undefined,
+    novice: packForDifficulty(bundledNovice as unknown, 'novice'),
+    skilled: packForDifficulty(bundledSkilled as unknown, 'skilled'),
+    advanced: packForDifficulty(bundledAdvanced as unknown, 'advanced'),
+    expert: packForDifficulty(bundledExpert as unknown, 'expert'),
+    fiendish: packForDifficulty(bundledFiendish as unknown, 'fiendish'),
+    ultimate: packForDifficulty(bundledUltimate as unknown, 'ultimate'),
   };
 }
 
 const DEFAULT_BUNDLED_PACKS: Partial<Record<Difficulty, FreePlayPackV1>> = buildBundledPacks();
 
-export type FreePlayPuzzleSelection =
-  | { ok: true; source: 'cached_pack'; difficulty: Difficulty; puzzle_id: string; puzzle: number[]; solution: number[] }
-  | { ok: true; source: 'bundled_pack'; difficulty: Difficulty; puzzle_id: string; puzzle: number[]; solution: number[] }
-  | { ok: true; source: 'generator_fallback'; difficulty: Difficulty; puzzle_id: string; puzzle: number[]; solution: number[] };
+export type FreePlayPuzzleSource = 'cached_pack' | 'bundled_pack' | 'generator_fallback';
+
+export type FreePlayPuzzleSelection = {
+  ok: true;
+  source: FreePlayPuzzleSource;
+  difficulty: Difficulty;
+  puzzle_id: string;
+  puzzle: number[];
+  solution: number[];
+  /**
+   * True only when the technique solver re-derived exactly this difficulty from
+   * the puzzle alone, including one of the tier's signature techniques. False
+   * means the puzzle is a valid, uniquely-solvable sudoku whose difficulty this
+   * engine did NOT certify — callers must not present it as a certified tier.
+   */
+  tierCertified: boolean;
+  /** True when this player has already been served this puzzle before. */
+  repeat: boolean;
+};
 
 export type FreePlayPacksRefreshResult =
   | { ok: true; updated: Difficulty[]; manifestSource: 'remote' | 'cache' }
@@ -130,6 +197,23 @@ function makeManifestCache(saveService: ReturnType<typeof createSaveService>): E
   };
 }
 
+/**
+ * Selection ladder, best first.
+ *
+ * The ordering encodes one product rule: the tier label the app shows must be
+ * true. A certified puzzle the player has already seen keeps that promise; a
+ * fresh puzzle of unknown difficulty does not. So a certified repeat outranks an
+ * uncertified new board. With the packs this repo builds, only the first row is
+ * ever reached — the rest exist so that third-party or future pack content
+ * cannot quietly downgrade the claim.
+ */
+const SELECTION_PASSES: readonly { allowStarted: boolean; requireCertified: boolean }[] = [
+  { allowStarted: false, requireCertified: true },
+  { allowStarted: true, requireCertified: true },
+  { allowStarted: false, requireCertified: false },
+  { allowStarted: true, requireCertified: false },
+];
+
 export function createFreePlayPacksService(
   deps: { saveService?: ReturnType<typeof createSaveService>; bundledPacks?: Partial<Record<Difficulty, FreePlayPackV1>> } = {},
 ): FreePlayPacksService {
@@ -142,11 +226,30 @@ export function createFreePlayPacksService(
   let startedByDifficulty: Partial<Record<Difficulty, string[]>> = {};
   const startedSetByDifficulty: Partial<Record<Difficulty, Set<string>>> = {};
 
-  const pickIndex = (difficulty: Difficulty, len: number): number => {
-    const current = nextIndex[difficulty] ?? 0;
-    const idx = len <= 0 ? 0 : current % len;
-    nextIndex[difficulty] = idx + 1;
-    return idx;
+  // Verification is deterministic per (difficulty, puzzle) and packs are
+  // immutable once loaded, so each entry is checked at most once per session.
+  type Verdict = { sound: boolean; certified: boolean };
+  const verdicts = new Map<string, Verdict>();
+
+  const verify = (difficulty: Difficulty, source: FreePlayPuzzleSource, p: FreePlayPackPuzzleV1): Verdict => {
+    const key = `${source}|${difficulty}|${p.puzzle_id}`;
+    const cached = verdicts.get(key);
+    if (cached) return cached;
+    const sound = puzzleIsSound(p.puzzle, p.solution);
+    const verdict: Verdict = { sound, certified: sound && certifiesTier(p.puzzle, difficulty) };
+    verdicts.set(key, verdict);
+    return verdict;
+  };
+
+  // Round-robin cursor per difficulty. It advances only when a puzzle is
+  // actually handed out, so the ladder below can probe several passes without
+  // stepping over unplayed content.
+  const startIndexFor = (difficulty: Difficulty, len: number): number => {
+    if (len <= 0) return 0;
+    return (nextIndex[difficulty] ?? 0) % len;
+  };
+  const advanceCursor = (difficulty: Difficulty): void => {
+    nextIndex[difficulty] = (nextIndex[difficulty] ?? 0) + 1;
   };
 
   const isStarted = (difficulty: Difficulty, puzzleId: string): boolean => {
@@ -162,47 +265,41 @@ export function createFreePlayPacksService(
     void persistFreePlayStarted(saveService, startedByDifficulty);
   };
 
-  const pickFromPack = (
-    args: { source: 'cached_pack' | 'bundled_pack'; difficulty: Difficulty; pack: FreePlayPackV1 },
-  ): FreePlayPuzzleSelection | null => {
-    const { difficulty, pack } = args;
+  const pickFromPack = (args: {
+    source: Exclude<FreePlayPuzzleSource, 'generator_fallback'>;
+    difficulty: Difficulty;
+    pack: FreePlayPackV1;
+    allowStarted: boolean;
+    requireCertified: boolean;
+  }): FreePlayPuzzleSelection | null => {
+    const { difficulty, pack, allowStarted, requireCertified } = args;
     if (!pack.puzzles.length) return null;
 
-    const startIdx = pickIndex(difficulty, pack.puzzles.length);
+    const startIdx = startIndexFor(difficulty, pack.puzzles.length);
     for (let offset = 0; offset < pack.puzzles.length; offset++) {
       const idx = (startIdx + offset) % pack.puzzles.length;
       const p = pack.puzzles[idx]!;
-      if (isStarted(difficulty, p.puzzle_id)) continue;
-      try {
-        assertPuzzleSolutionContract(p.puzzle, p.solution);
-      } catch {
-        // Avoid repeatedly selecting invalid content.
-        markStarted(difficulty, p.puzzle_id);
-        continue;
-      }
-      markStarted(difficulty, p.puzzle_id);
-      return { ok: true, source: args.source, difficulty, puzzle_id: p.puzzle_id, puzzle: p.puzzle, solution: p.solution };
+      const started = isStarted(difficulty, p.puzzle_id);
+      if (started && !allowStarted) continue;
+
+      const verdict = verify(difficulty, args.source, p);
+      if (!verdict.sound) continue;
+      if (requireCertified && !verdict.certified) continue;
+
+      if (!started) markStarted(difficulty, p.puzzle_id);
+      advanceCursor(difficulty);
+      return {
+        ok: true,
+        source: args.source,
+        difficulty,
+        puzzle_id: p.puzzle_id,
+        puzzle: p.puzzle,
+        solution: p.solution,
+        tierCertified: verdict.certified,
+        repeat: started,
+      };
     }
 
-    return null;
-  };
-
-  const pickRepeatFromPack = (
-    args: { source: 'cached_pack' | 'bundled_pack'; difficulty: Difficulty; pack: FreePlayPackV1 },
-  ): FreePlayPuzzleSelection | null => {
-    const { difficulty, pack } = args;
-    if (!pack.puzzles.length) return null;
-    const startIdx = pickIndex(difficulty, pack.puzzles.length);
-    for (let offset = 0; offset < pack.puzzles.length; offset++) {
-      const idx = (startIdx + offset) % pack.puzzles.length;
-      const p = pack.puzzles[idx]!;
-      try {
-        assertPuzzleSolutionContract(p.puzzle, p.solution);
-      } catch {
-        continue;
-      }
-      return { ok: true, source: args.source, difficulty, puzzle_id: p.puzzle_id, puzzle: p.puzzle, solution: p.solution };
-    }
     return null;
   };
 
@@ -212,7 +309,6 @@ export function createFreePlayPacksService(
     try {
       const pack = assertFreePlayPack(saved.data);
       if (pack.difficulty !== difficulty) return null;
-      assertPackPuzzleContracts(pack);
       return pack;
     } catch {
       return null;
@@ -229,12 +325,11 @@ export function createFreePlayPacksService(
 
   return {
     async initFromStorage() {
-      const difficulties: Difficulty[] = ['novice', 'skilled', 'advanced', 'expert', 'fiendish', 'ultimate'];
       startedByDifficulty = await loadFreePlayStarted(saveService);
-      for (const d of difficulties) {
+      for (const d of DIFFICULTY_ORDER) {
         startedSetByDifficulty[d] = new Set(startedByDifficulty[d] ?? []);
       }
-      for (const d of difficulties) {
+      for (const d of DIFFICULTY_ORDER) {
         const pack = await readCachedPack(d);
         if (pack) packs[d] = pack;
       }
@@ -265,8 +360,7 @@ export function createFreePlayPacksService(
       const manifest = manifestRes.json;
       const updated: Difficulty[] = [];
 
-      const difficulties: Difficulty[] = ['novice', 'skilled', 'advanced', 'expert', 'fiendish', 'ultimate'];
-      for (const d of difficulties) {
+      for (const d of DIFFICULTY_ORDER) {
         const entry = manifest.packs[d];
         if (!entry) continue;
         const existingVersion = packs[d]?.version ?? null;
@@ -280,14 +374,20 @@ export function createFreePlayPacksService(
           const pack = assertFreePlayPack(json);
           if (pack.difficulty !== d) return { ok: false, reason: 'invalid_remote_payload' };
           if (pack.version !== entry.version) return { ok: false, reason: 'invalid_remote_payload' };
-          try {
-            assertPackPuzzleContracts(pack);
-          } catch {
-            return { ok: false, reason: 'invalid_remote_payload' };
+          // Every downloaded puzzle must be a real, uniquely-solvable sudoku
+          // before it is stored. Difficulty is not gated here: an honest pack
+          // that this engine cannot certify is still playable, and selection
+          // reports it as uncertified rather than dropping it.
+          for (const p of pack.puzzles) {
+            if (!puzzleIsSound(p.puzzle, p.solution)) return { ok: false, reason: 'invalid_remote_payload' };
           }
 
           await writeCachedPack(pack);
           packs[d] = pack;
+          // A replaced pack may reuse puzzle ids for different content.
+          for (const key of [...verdicts.keys()]) {
+            if (key.startsWith(`cached_pack|${d}|`)) verdicts.delete(key);
+          }
           updated.push(d);
         } catch {
           return { ok: false, reason: 'offline' };
@@ -298,54 +398,54 @@ export function createFreePlayPacksService(
     },
 
     getPuzzleSync(difficulty: Difficulty): FreePlayPuzzleSelection {
-      const pack = packs[difficulty];
-      if (pack) {
-        const picked = pickFromPack({ source: 'cached_pack', difficulty, pack });
-        if (picked) return picked;
-      }
-
-      const bundledPack = bundled[difficulty];
-      if (bundledPack) {
-        const picked = pickFromPack({ source: 'bundled_pack', difficulty, pack: bundledPack });
-        if (picked) return picked;
-      }
-
-      try {
-        const gen = generateContractGated(difficulty, { maxAttempts: 10 });
-        const puzzleId = `gen:${difficulty}:${Date.now()}`;
-        markStarted(difficulty, puzzleId);
-        return {
-          ok: true,
-          source: 'generator_fallback',
-          difficulty,
-          puzzle_id: puzzleId,
-          puzzle: gen.puzzle as unknown as number[],
-          solution: gen.solution as unknown as number[],
-        };
-      } catch {
-        // Non-blocking last resort: if generation can't meet the gates quickly, allow a repeat from packs.
-        if (pack) {
-          const repeat = pickRepeatFromPack({ source: 'cached_pack', difficulty, pack });
-          if (repeat) return repeat;
+      for (const pass of SELECTION_PASSES) {
+        const cachedPack = packs[difficulty];
+        if (cachedPack) {
+          const picked = pickFromPack({ source: 'cached_pack', difficulty, pack: cachedPack, ...pass });
+          if (picked) return picked;
         }
+        const bundledPack = bundled[difficulty];
         if (bundledPack) {
-          const repeat = pickRepeatFromPack({ source: 'bundled_pack', difficulty, pack: bundledPack });
-          if (repeat) return repeat;
+          const picked = pickFromPack({ source: 'bundled_pack', difficulty, pack: bundledPack, ...pass });
+          if (picked) return picked;
         }
-
-        // Absolute last resort: generate a unique puzzle (never return non-unique content).
-        const gen = generateUnique(difficulty, { maxAttempts: 50 });
-        const puzzleId = `gen:${difficulty}:${Date.now()}`;
-        markStarted(difficulty, puzzleId);
-        return {
-          ok: true,
-          source: 'generator_fallback',
-          difficulty,
-          puzzle_id: puzzleId,
-          puzzle: gen.puzzle as unknown as number[],
-          solution: gen.solution as unknown as number[],
-        };
       }
+
+      // Last resort: no pack for this difficulty has a usable puzzle at all.
+      // Unreachable in shipping builds, where all six bundled packs are present
+      // and non-empty.
+      //
+      // What this path guarantees: exactly one solution, and givens that match
+      // the solution. What it does NOT guarantee: the difficulty. These are the
+      // legacy generators, which gate on clue count and singles-solvability, not
+      // on the technique contract — so `tierCertified` is whatever the rating
+      // engine actually says, and it will usually be false for the hard tiers.
+      //
+      // Deliberately NOT `generateRatedFreePlay`: that measures 1-2.5s median
+      // and up to ~4.4s at Expert on a laptop, which on the main thread is a
+      // multi-second freeze at the exact moment the player pressed "play".
+      // A cheap honest puzzle beats a frozen phone.
+      const generated = (() => {
+        try {
+          return generateContractGated(difficulty, { maxAttempts: 10 });
+        } catch {
+          return generateUnique(difficulty, { maxAttempts: 50 });
+        }
+      })();
+      const puzzle = generated.puzzle as unknown as number[];
+      const solution = generated.solution as unknown as number[];
+      const puzzleId = `gen:${difficulty}:${Date.now()}`;
+      markStarted(difficulty, puzzleId);
+      return {
+        ok: true,
+        source: 'generator_fallback',
+        difficulty,
+        puzzle_id: puzzleId,
+        puzzle,
+        solution,
+        tierCertified: certifiesTier(puzzle, difficulty),
+        repeat: false,
+      };
     },
   };
 }
@@ -356,5 +456,3 @@ export async function initFreePlayPacks(): Promise<void> {
   await freePlayPacksService.initFromStorage();
   freePlayPacksService.refreshInBackground();
 }
-
-
