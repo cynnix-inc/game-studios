@@ -11,6 +11,10 @@ jest.mock('../../services/stats', () => ({
   loadLocalStats: jest.fn(async () => ({})),
 }));
 
+jest.mock('../../services/daily', () => ({
+  loadDailyByDateKey: jest.fn(async () => ({ ok: false, reason: 'offline' })),
+}));
+
 import { usePlayerStore } from '../usePlayerStore';
 import { trackEvent } from '../../services/telemetry';
 import { useSettingsStore } from '../../state/useSettingsStore';
@@ -294,6 +298,74 @@ describe('usePlayerStore Epic 10: telemetry completion', () => {
         }),
       }),
     );
+  });
+});
+
+describe('usePlayerStore: input is blocked while the run is paused', () => {
+  beforeEach(() => {
+    resetStoreForTest();
+  });
+
+  it('ignores digit entry, clear, undo, and hints while paused; input works again after resume', () => {
+    const s = usePlayerStore.getState();
+    s.selectCell(0);
+    s.inputDigit(5);
+    expect(usePlayerStore.getState().puzzle[0]).toBe(5);
+
+    usePlayerStore.getState().pauseRun();
+
+    usePlayerStore.getState().inputDigit(7);
+    expect(usePlayerStore.getState().puzzle[0]).toBe(5);
+
+    usePlayerStore.getState().clearCell();
+    expect(usePlayerStore.getState().puzzle[0]).toBe(5);
+
+    usePlayerStore.getState().undo();
+    expect(usePlayerStore.getState().puzzle[0]).toBe(5);
+
+    expect(usePlayerStore.getState().hintShowCandidates()).toBeNull();
+    expect(usePlayerStore.getState().hintExplainTechnique()).toBeNull();
+    const hintsBefore = usePlayerStore.getState().hintsUsedCount;
+    usePlayerStore.getState().hintRevealCellValue();
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(hintsBefore);
+
+    usePlayerStore.getState().resumeRun();
+    usePlayerStore.getState().inputDigit(7);
+    expect(usePlayerStore.getState().puzzle[0]).toBe(7);
+  });
+});
+
+describe('usePlayerStore: failed daily load must not corrupt the save slot', () => {
+  beforeEach(() => {
+    resetStoreForTest();
+  });
+
+  it('marks the daily unavailable, keeps the previous board, and getSavePayload returns null', async () => {
+    const prevPuzzle = usePlayerStore.getState().puzzle;
+    const prevSolution = usePlayerStore.getState().solution;
+
+    // The mocked loadDailyByDateKey always fails with { ok: false, reason: 'offline' }.
+    await usePlayerStore.getState().loadDaily('2026-08-04');
+
+    const after = usePlayerStore.getState();
+    expect(after.mode).toBe('daily');
+    expect(after.dailyLoad.status).toBe('unavailable');
+    // The previous run's board is untouched...
+    expect(after.puzzle).toEqual(prevPuzzle);
+    expect(after.solution).toEqual(prevSolution);
+    // ...and must never be persisted as a daily save (that would corrupt the single slot).
+    expect(after.getSavePayload()).toBeNull();
+  });
+
+  it('getSavePayload still saves a ready daily run', () => {
+    usePlayerStore.setState({
+      mode: 'daily',
+      dailyDateKey: '2026-08-04',
+      dailyLoad: { status: 'ready' },
+    } as never);
+    const payload = usePlayerStore.getState().getSavePayload();
+    expect(payload).not.toBeNull();
+    expect(payload?.mode).toBe('daily');
   });
 });
 

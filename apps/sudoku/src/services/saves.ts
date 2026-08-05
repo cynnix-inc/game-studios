@@ -307,10 +307,17 @@ export async function writeLocalSave() {
   const payload = usePlayerStore.getState().getSavePayload();
   if (!payload) return;
   const clientUpdatedAtMs = Date.now();
+  // Persist mid-play saves as paused AT SAVE TIME. If the session dies without a clean
+  // shutdown (crash, OS kill, power loss), a restored "running" timer would count the whole
+  // away period as play time. Restore paths resume explicitly (resumeRun) when appropriate.
+  const data =
+    payload.runStatus === 'running'
+      ? { ...payload, runTimer: forcePaused(payload.runTimer, clientUpdatedAtMs), runStatus: 'paused' as const, clientUpdatedAtMs }
+      : { ...payload, clientUpdatedAtMs };
   await saveService.local.write({
     gameKey: GAME_KEY,
     slot: SLOT,
-    data: { ...payload, clientUpdatedAtMs },
+    data,
   });
 }
 

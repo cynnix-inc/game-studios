@@ -54,7 +54,13 @@ import {
 import { updateLocalSettings } from '../../services/settings';
 import { readLockModePreference, writeLockModePreference } from '../../services/lockModePreference';
 import { isDevToolsAllowed } from '../../services/runtimeEnv';
-import { markDailyCompleted } from '../../services/dailyCompletion';
+import { markDailyCompleted, readDailyCompletionIndex } from '../../services/dailyCompletion';
+import {
+  createClientSubmissionId,
+  enqueuePendingDailySubmission,
+  isSupabaseConfigured,
+  submitDailyRun,
+} from '../../services/leaderboard';
 import { MakeDigitPad } from '../components/MakeDigitPad';
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -118,6 +124,7 @@ export function UltimateGameScreen({
   const runTimer = usePlayerStore((s) => s.runTimer);
   const runStatus = usePlayerStore((s) => s.runStatus);
   const completedAtMs = usePlayerStore((s) => s.completedAtMs);
+  const completionClientSubmissionId = usePlayerStore((s) => s.completionClientSubmissionId);
   const dailyDateKey = usePlayerStore((s) => s.dailyDateKey);
   const canUndo = usePlayerStore((s) => s.undoStack.length > 0);
 
@@ -169,6 +176,14 @@ export function UltimateGameScreen({
   React.useEffect(() => {
     runStatusRef.current = runStatus;
   }, [runStatus]);
+
+  // Defense in depth: leaving the game screen must never leave the run timer running
+  // (time spent on the menu or away would otherwise count as play time).
+  React.useEffect(() => {
+    return () => {
+      if (runStatusRef.current === 'running') pauseRun();
+    };
+  }, [pauseRun]);
 
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -262,15 +277,47 @@ export function UltimateGameScreen({
       hint_breakdown: hintBreakdown,
     });
 
-    void markDailyCompleted({
-      dateKey: dailyDateKey,
-      completedAtMs: completedAtMs ?? nowMs,
-      rawTimeMs,
-      scoreMs,
-      mistakesCount: mistakes,
-      hintsUsedCount,
-    });
-  }, [completedAtMs, dailyDateKey, gameType, hintBreakdown, hintsUsedCount, isComplete, mistakes, nowMs, runTimer]);
+    void (async () => {
+      // Only the FIRST completion of a UTC date is the ranked submission (PRD: first attempt
+      // per day). Check the local completion index before we write today's entry.
+      const index = await readDailyCompletionIndex();
+      const isFirstCompletionForDate = index.byDateKey[dailyDateKey] == null;
+
+      await markDailyCompleted({
+        dateKey: dailyDateKey,
+        completedAtMs: completedAtMs ?? nowMs,
+        rawTimeMs,
+        scoreMs,
+        mistakesCount: mistakes,
+        hintsUsedCount,
+      });
+
+      if (!isFirstCompletionForDate) return;
+
+      // Score is computed server-side from raw_time_ms/mistakes/hints (client is untrusted).
+      const submission = {
+        utc_date: dailyDateKey,
+        raw_time_ms: rawTimeMs,
+        mistakes_count: mistakes,
+        hint_breakdown: hintBreakdown,
+        client_submission_id: completionClientSubmissionId ?? createClientSubmissionId(),
+      };
+
+      const signedIn = usePlayerStore.getState().profile?.mode === 'supabase';
+      if (isSupabaseConfigured() && signedIn) {
+        // submitDailyRun queues the payload itself on network/server failure; the branches that
+        // return without queueing (missing functions URL, expired token) must still be queued
+        // here so the pending flush can retry after sign-in/connectivity returns.
+        const res = await submitDailyRun(submission);
+        if (!res.ok && !res.queued && res.error.code !== 'utc_date_out_of_range') {
+          await enqueuePendingDailySubmission(submission);
+        }
+      } else {
+        // Offline/guest: store a pending submission; it is flushed on app start / sign-in.
+        await enqueuePendingDailySubmission(submission);
+      }
+    })();
+  }, [completedAtMs, completionClientSubmissionId, dailyDateKey, gameType, hintBreakdown, hintsUsedCount, isComplete, mistakes, nowMs, runTimer]);
 
   const openMenu = React.useCallback(() => {
     setMenuOpen(true);
@@ -643,7 +690,9 @@ export function UltimateGameScreen({
             position: 'absolute',
             left: 0,
             right: 0,
-            top: headerHeight,
+            // Cover the header too: it must not stay interactive behind the terminal overlay
+            // (its menu button would otherwise toggle an invisible panel underneath).
+            top: 0,
             bottom: 0,
             zIndex: 90,
             backgroundColor: 'rgba(0,0,0,0.78)',
@@ -1106,7 +1155,10 @@ export function UltimateGameScreen({
                   accessibilityRole="button"
                   accessibilityLabel="Exit"
                   onPress={() => {
-                    closeMenu();
+                    // Exit must leave the run paused (openMenu already paused it): do NOT go
+                    // through closeMenu(), which resumes the timer and would count menu/away
+                    // time as play time.
+                    setMenuOpen(false);
                     onExitToMenu();
                   }}
                   style={(state) => ({

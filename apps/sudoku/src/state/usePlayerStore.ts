@@ -479,7 +479,9 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   inputDigit: (d, opts) => {
     const { selectedIndex, puzzle, givensMask, solution, mistakes, deviceId, revision, moves, notesMode, notes, undoStack, runStatus } = get();
-    if (isTerminalStatus(runStatus)) return;
+    // Board mutation is only allowed while the run is actively running (blocks paused runs too:
+    // the timer is frozen while paused, so accepting input would enable frozen-timer solving).
+    if (runStatus !== 'running') return;
     if (selectedIndex == null) return;
     if (givensMask[selectedIndex]) return;
 
@@ -610,7 +612,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   clearCell: () => {
     const { selectedIndex, puzzle, givensMask, deviceId, revision, moves, undoStack, runStatus } = get();
-    if (isTerminalStatus(runStatus)) return;
+    if (runStatus !== 'running') return;
     if (selectedIndex == null) return;
     if (givensMask[selectedIndex]) return;
     const cell = clampCellIndex(selectedIndex);
@@ -640,7 +642,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   undo: () => {
     const { undoStack, redoStack, deviceId, revision, moves, puzzle, notes, runStatus } = get();
-    if (isTerminalStatus(runStatus)) return;
+    if (runStatus !== 'running') return;
     const last = undoStack[undoStack.length - 1];
     if (!last) return;
 
@@ -707,7 +709,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   redo: () => {
     const { undoStack, redoStack, deviceId, revision, moves, puzzle, notes, runStatus } = get();
-    if (isTerminalStatus(runStatus)) return;
+    if (runStatus !== 'running') return;
     const last = redoStack[redoStack.length - 1];
     if (!last) return;
 
@@ -774,7 +776,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   hintRevealCellValue: () => {
     const { selectedIndex, puzzle, givensMask, solution, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
-    if (isTerminalStatus(runStatus)) return;
+    if (runStatus !== 'running') return;
     if (selectedIndex == null) return;
     if (givensMask[selectedIndex]) return;
     ensureStatsStartedCounted();
@@ -820,7 +822,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   hintShowCandidates: () => {
     const { selectedIndex, puzzle, givensMask, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
-    if (isTerminalStatus(runStatus)) return null;
+    if (runStatus !== 'running') return null;
     if (selectedIndex == null) return null;
     if (givensMask[selectedIndex]) return null;
     if ((puzzle[selectedIndex] ?? 0) !== 0) return null;
@@ -850,7 +852,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   hintExplainTechnique: () => {
     const { selectedIndex, puzzle, givensMask, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
-    if (isTerminalStatus(runStatus)) return null;
+    if (runStatus !== 'running') return null;
     ensureStatsStartedCounted();
 
     function candidatesForEmptyCell(i: number): Set<number> | null {
@@ -1119,14 +1121,19 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     }
     const folded = moves && moves.length > 0 ? foldMovesToState({ startedAtMs: runTimer.startedAtMs, puzzle: base }, moves) : null;
 
+    // Never restore a run as 'running': saves are written paused (see writeLocalSave), and a
+    // legacy 'running' save must not count the away period as play time. Callers resume explicitly.
+    const restoredStatus = runStatus === 'running' ? 'paused' : runStatus;
+    const restoredTimer = runStatus === 'running' ? pauseRunTimer(runTimer, Date.now()) : runTimer;
+
     set({
       puzzle: (folded?.puzzle ?? parsedPuzzle) as unknown as Grid,
       givensMask: [...givensMask],
       mistakes,
       hintsUsedCount,
       hintBreakdown,
-      runTimer,
-      runStatus,
+      runTimer: restoredTimer,
+      runStatus: restoredStatus,
       variantId: variantId ?? get().variantId,
       subVariantId: subVariantId ?? get().subVariantId,
       runId: runId ?? get().runId,
@@ -1149,6 +1156,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     const {
       mode,
       dailyDateKey,
+      dailyLoad,
       puzzle,
       solution,
       givensMask,
@@ -1172,6 +1180,10 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
     if (mode === 'daily') {
       if (!dailyDateKey) return null;
+      // A daily run is only saveable once its payload actually loaded. When the load failed,
+      // the store still holds the PREVIOUS run's board — persisting that as a daily save would
+      // corrupt the single save slot with a board/solution mismatch.
+      if (dailyLoad.status !== 'ready') return null;
       return {
         v: 1,
         mode: 'daily',

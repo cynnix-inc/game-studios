@@ -7,5 +7,12 @@
     # false-positive on it because it appears in the exported web bundle.
     SECRETS_SCAN_OMIT_KEYS = "EXPO_PUBLIC_SUPABASE_ANON_KEY"
 
+# Exported bundle files under /_expo/static/ are content-hashed, so they can be
+# cached forever. Applies ONLY to that path; everything else keeps Netlify defaults.
+[[headers]]
+  for = "/_expo/static/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
 
 

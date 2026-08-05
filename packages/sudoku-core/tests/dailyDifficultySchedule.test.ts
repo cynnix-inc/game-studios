@@ -1,4 +1,4 @@
-import { buildDailyDifficultyScheduleForMonth, getDailyDifficultyForDateKey, type DailyDifficultyScheduleEntry } from '../src/engine/dailyDifficultySchedule';
+import { buildDailyDifficultyScheduleForMonth, getDailyDifficultyForDateKey, seedForDateKey, type DailyDifficultyScheduleEntry } from '../src/engine/dailyDifficultySchedule';
 import type { Difficulty } from '../src/engine/difficulty';
 
 function difficultyIndex(d: Difficulty): number {
@@ -88,6 +88,18 @@ describe('dailyDifficultySchedule', () => {
         expect(sched[i]!.difficulty).not.toBe('expert');
       }
     }
+  });
+
+  test('seedForDateKey: stable, defaults to v1, and varies by date and policyVersion', () => {
+    // Frozen expected value (fnv1a32 of 'v1:2026-08-04') guards against silent drift:
+    // changing it would silently change every published daily puzzle.
+    const a = seedForDateKey({ dateKey: '2026-08-04', policyVersion: 'v1' });
+    expect(a).toBe(199988286);
+    expect(a).toBe(seedForDateKey({ dateKey: '2026-08-04' })); // default policyVersion is v1
+
+    // Different date or policy version yields a different seed.
+    expect(seedForDateKey({ dateKey: '2026-08-05', policyVersion: 'v1' })).not.toBe(a);
+    expect(seedForDateKey({ dateKey: '2026-08-04', policyVersion: 'v2' })).not.toBe(a);
   });
 
   test('getDailyDifficultyForDateKey matches the month schedule', () => {

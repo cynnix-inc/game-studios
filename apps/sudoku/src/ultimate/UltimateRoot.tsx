@@ -73,6 +73,24 @@ export function UltimateRoot() {
     return () => clearInterval(t);
   }, []);
 
+  // Daily is online-only: when the payload fetch fails we must NOT navigate into the game
+  // (the store would still hold the previous run's board). Stay put and surface an error.
+  const [dailyLoadError, setDailyLoadError] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!dailyLoadError) return;
+    const t = setTimeout(() => setDailyLoadError(null), 6_000);
+    return () => clearTimeout(t);
+  }, [dailyLoadError]);
+
+  const dailyReadyOrShowError = React.useCallback((): boolean => {
+    if (usePlayerStore.getState().dailyLoad.status === 'ready') {
+      setDailyLoadError(null);
+      return true;
+    }
+    setDailyLoadError('Daily puzzle unavailable. Check your connection and try again.');
+    return false;
+  }, []);
+
   // Flush save when the app is backgrounded / the tab is closing.
   React.useEffect(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -175,18 +193,21 @@ export function UltimateRoot() {
           onResumeFreePlay={() => dispatch({ type: 'RESUME_FREE_PLAY' })}
           onStartDailyToday={async () => {
             await loadTodayDaily();
+            if (!dailyReadyOrShowError()) return;
             dispatch({ type: 'START_DAILY' });
           }}
           onResumeDailyFromSave={async () => {
             const saved = await readLocalInProgressSave();
             if (!saved || saved.mode !== 'daily') {
               await loadTodayDaily();
+              if (!dailyReadyOrShowError()) return;
               // If we didn't have a specific daily save to restore, ensure the run starts unpaused.
               usePlayerStore.getState().resumeRun();
               dispatch({ type: 'START_DAILY' });
               return;
             }
             await loadDaily(saved.dailyDateKey);
+            if (!dailyReadyOrShowError()) return;
             restoreDailyProgressFromSave({
               dailyDateKey: saved.dailyDateKey,
               serializedPuzzle: saved.serializedPuzzle,
@@ -259,11 +280,13 @@ export function UltimateRoot() {
 
           if (!saved || !canResumeSaved) {
             await loadDaily(dateKey);
+            if (!dailyReadyOrShowError()) return;
             dispatch({ type: 'START_DAILY' });
             return;
           }
 
           await loadDaily(saved.dailyDateKey);
+          if (!dailyReadyOrShowError()) return;
           restoreDailyProgressFromSave({
             dailyDateKey: saved.dailyDateKey,
             serializedPuzzle: saved.serializedPuzzle,
@@ -317,6 +340,33 @@ export function UltimateRoot() {
   return (
     <>
       {content}
+      {dailyLoadError ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: theme.spacing.md,
+            right: theme.spacing.md,
+            bottom: theme.spacing.lg,
+            alignItems: 'center',
+            zIndex: 200,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: 'rgba(15,23,42,0.92)',
+              borderWidth: 1,
+              borderColor: 'rgba(255,255,255,0.15)',
+              borderRadius: 12,
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+              maxWidth: 480,
+            }}
+          >
+            <MakeText style={{ color: '#ffffff' }}>{dailyLoadError}</MakeText>
+          </View>
+        </View>
+      ) : null}
       <UltimateDeveloperMenuOverlay open={devMenuOpen} onClose={closeDevMenu} />
     </>
   );

@@ -140,6 +140,24 @@ export default async function handler(req: Request): Promise<Response> {
     });
     return res;
   }
+
+  // Daily submissions are only valid for the current UTC day. Also accept yesterday (UTC) to
+  // tolerate completions right at the UTC midnight boundary and offline flushes shortly after.
+  const nowMs = Date.now();
+  const todayUtc = new Date(nowMs).toISOString().slice(0, 10);
+  const yesterdayUtc = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  if (utcDate !== todayUtc && utcDate !== yesterdayUtc) {
+    const res = err(400, EDGE_ERROR_CODE.VALIDATION_ERROR, 'utc_date must be the current UTC date', requestId);
+    logEdgeResult({
+      requestId,
+      functionName: 'submit-score',
+      method: req.method,
+      status: res.status,
+      durationMs: Date.now() - startedAt,
+      ok: false,
+    });
+    return res;
+  }
   if (!Number.isFinite(body.raw_time_ms) || body.raw_time_ms < 0) {
     const res = err(400, EDGE_ERROR_CODE.VALIDATION_ERROR, 'Invalid raw_time_ms', requestId);
     logEdgeResult({
@@ -210,12 +228,22 @@ export default async function handler(req: Request): Promise<Response> {
     return res;
   }
 
+  // Service-role client for all DB reads/writes. Do NOT forward the caller's Authorization header
+  // here: PostgREST derives the DB role from the Authorization bearer token, so forwarding the user
+  // JWT would run every query under RLS as `authenticated` (which blocks these inserts). Service
+  // role bypasses RLS, so every query below MUST be scoped to the authenticated player explicitly.
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: withTimeoutFetch(8_000) },
+  });
+
+  // Separate client that forwards the caller's JWT, used only to authenticate the caller.
+  const supabaseAuth = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { headers: { Authorization: authHeader }, fetch: withTimeoutFetch(8_000) },
   });
 
-  const { data: userData, error: userErr } = await supabase.auth.getUser();
+  const { data: userData, error: userErr } = await supabaseAuth.auth.getUser();
   if (userErr || !userData.user) {
     const res = err(401, EDGE_ERROR_CODE.UNAUTHENTICATED, 'Invalid auth token', requestId);
     logEdgeResult({
@@ -300,11 +328,14 @@ export default async function handler(req: Request): Promise<Response> {
     client_submission_id: clientSubmissionId ?? null,
   };
 
-  async function loadByClientSubmissionId(id: string) {
+  async function loadByClientSubmissionId(id: string, ownerPlayerId: string) {
+    // Service role bypasses RLS: scope the idempotency lookup to the authenticated player so a
+    // caller can never be handed another player's run as its own successful submission.
     const { data, error } = await supabase
       .from('daily_runs')
       .select('utc_date, ranked_submission, display_name, raw_time_ms, score_ms, mistakes_count, hints_used_count, client_submission_id')
       .eq('client_submission_id', id)
+      .eq('player_id', ownerPlayerId)
       .maybeSingle();
     return { data, error };
   }
@@ -320,28 +351,28 @@ export default async function handler(req: Request): Promise<Response> {
       .single();
   };
 
-  let inserted:
-    | {
-        utc_date: string;
-        ranked_submission: boolean;
-        display_name: string;
-        raw_time_ms: number;
-        score_ms: number;
-        mistakes_count: number;
-        hints_used_count: number;
-        client_submission_id: string | null;
-      }
-    | null = null;
+  type InsertedDailyRun = {
+    utc_date: string;
+    ranked_submission: boolean;
+    display_name: string;
+    raw_time_ms: number;
+    score_ms: number;
+    mistakes_count: number;
+    hints_used_count: number;
+    client_submission_id: string | null;
+  };
+  let inserted: InsertedDailyRun | null = null;
 
   // First attempt: ranked
+  let foreignSubmissionId = false;
   const rankedAttempt = await tryInsert(true);
   if (!rankedAttempt.error) {
-    inserted = rankedAttempt.data as typeof inserted;
+    inserted = rankedAttempt.data as InsertedDailyRun;
   } else if (rankedAttempt.error.code === '23505' && clientSubmissionId) {
-    // Duplicate (idempotency or ranked-unique). If the id exists, return the previously inserted row.
-    const existing = await loadByClientSubmissionId(clientSubmissionId);
+    // Duplicate (idempotency or ranked-unique). If the id exists for THIS player, return the previously inserted row.
+    const existing = await loadByClientSubmissionId(clientSubmissionId, playerId);
     if (!existing.error && existing.data) {
-      inserted = existing.data as typeof inserted;
+      inserted = existing.data as InsertedDailyRun;
     }
   }
 
@@ -349,17 +380,23 @@ export default async function handler(req: Request): Promise<Response> {
   if (!inserted) {
     const replayAttempt = await tryInsert(false);
     if (!replayAttempt.error) {
-      inserted = replayAttempt.data as typeof inserted;
+      inserted = replayAttempt.data as InsertedDailyRun;
     } else if (replayAttempt.error.code === '23505' && clientSubmissionId) {
-      const existing = await loadByClientSubmissionId(clientSubmissionId);
+      const existing = await loadByClientSubmissionId(clientSubmissionId, playerId);
       if (!existing.error && existing.data) {
-        inserted = existing.data as typeof inserted;
+        inserted = existing.data as InsertedDailyRun;
+      } else if (!existing.error) {
+        // The client_submission_id is taken but not by this player: reject instead of
+        // returning (or silently dropping the run behind) another player's row.
+        foreignSubmissionId = true;
       }
     }
   }
 
   if (!inserted) {
-    const res = err(500, EDGE_ERROR_CODE.INTERNAL, 'Failed to insert daily run', requestId);
+    const res = foreignSubmissionId
+      ? err(409, EDGE_ERROR_CODE.CONFLICT, 'client_submission_id already in use', requestId)
+      : err(500, EDGE_ERROR_CODE.INTERNAL, 'Failed to insert daily run', requestId);
     logEdgeResult({
       requestId,
       functionName: 'submit-score',

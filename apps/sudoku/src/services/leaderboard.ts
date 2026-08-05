@@ -25,6 +25,19 @@ function viewNameForTab(tab: LeaderboardTab): DailyLeaderboardViewName {
   return tab === 'score' ? 'daily_leaderboard_score_v1' : 'daily_leaderboard_raw_time_v1';
 }
 
+export function isSupabaseConfigured(): boolean {
+  // getSupabasePublicEnv throws when the public env vars are absent (offline/unconfigured builds).
+  // Services must not propagate that throw; callers use this to branch instead.
+  try {
+    getSupabasePublicEnv();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const NOT_CONFIGURED_ERROR = { code: 'not_configured', message: 'Leaderboard unavailable' } as const;
+
 function supabaseRestBaseUrl(): string {
   const { url } = getSupabasePublicEnv();
   return url.endsWith('/') ? url.slice(0, -1) : url;
@@ -251,6 +264,7 @@ export async function flushPendingDailySubmissions(): Promise<{ ok: true; flushe
 }
 
 export async function getDailyTop100(args: { utcDate: string; tab: LeaderboardTab }): Promise<{ ok: true; rows: DailyLeaderboardRow[] } | { ok: false; error: { code: string; message: string } }> {
+  if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED_ERROR };
   const view = viewNameForTab(args.tab);
   const select = 'utc_date,rank,player_id,display_name,score_ms,raw_time_ms,mistakes_count,hints_used_count,created_at';
   const url = buildRestUrl(`/rest/v1/${view}`, {
@@ -274,6 +288,7 @@ export async function getDailyAroundYou(args: {
   | { ok: true; rows: DailyLeaderboardRow[]; mePlayerId: null }
   | { ok: false; error: { code: string; message: string } }
 > {
+  if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED_ERROR };
   const { getAccessToken } = await import('./auth');
   const token = await getAccessToken();
   if (!token) return { ok: false, error: { code: 'not_authenticated', message: 'Not signed in' } };

@@ -106,6 +106,15 @@ function fnv1a32(input: string): number {
   return h >>> 0;
 }
 
+/**
+ * Deterministic 32-bit seed for a UTC day under a policy version.
+ * Used by the daily static content pipeline so a given date always yields the
+ * same puzzle for all users and across rebuilds.
+ */
+export function seedForDateKey(input: { dateKey: string; policyVersion?: string }): number {
+  return fnv1a32(`${input.policyVersion ?? 'v1'}:${input.dateKey}`);
+}
+
 function roundMonthlyCounts(days: number, targets: Readonly<Record<Difficulty, number>>): Record<Difficulty, number> {
   // Deterministic largest-remainder method.
   const raw: Array<{ d: Difficulty; exact: number; base: number; rem: number }> = DIFFICULTY_ORDER.map((d) => {

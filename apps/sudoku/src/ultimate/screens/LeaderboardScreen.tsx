@@ -81,7 +81,7 @@ export function UltimateLeaderboardScreen({ onBack }: { onBack: () => void }) {
   const zenModeEnabled = !!toggles?.zenMode;
 
   const [rows, setRows] = React.useState<DailyLeaderboardRow[]>([]);
-  const [status, setStatus] = React.useState<'idle' | 'loading' | 'error'>('idle');
+  const [status, setStatus] = React.useState<'idle' | 'loading' | 'error' | 'unavailable'>('idle');
 
   React.useEffect(() => {
     if (isVisualTest()) {
@@ -92,15 +92,22 @@ export function UltimateLeaderboardScreen({ onBack }: { onBack: () => void }) {
     let cancelled = false;
     void (async () => {
       setStatus('loading');
-      const res = await getDailyTop100({ utcDate: todayKey, tab: 'score' });
-      if (cancelled) return;
-      if (!res.ok) {
+      try {
+        const res = await getDailyTop100({ utcDate: todayKey, tab: 'score' });
+        if (cancelled) return;
+        if (!res.ok) {
+          setRows([]);
+          setStatus(res.error.code === 'not_configured' ? 'unavailable' : 'error');
+          return;
+        }
+        setRows(res.rows);
+        setStatus('idle');
+      } catch {
+        // Defensive: never leave the screen stuck on Loading.
+        if (cancelled) return;
         setRows([]);
         setStatus('error');
-        return;
       }
-      setRows(res.rows);
-      setStatus('idle');
     })();
     return () => {
       cancelled = true;
@@ -132,6 +139,7 @@ export function UltimateLeaderboardScreen({ onBack }: { onBack: () => void }) {
 
         {status === 'loading' ? <MakeText tone="muted">Loading…</MakeText> : null}
         {status === 'error' ? <MakeText tone="muted">Failed to load leaderboard.</MakeText> : null}
+        {status === 'unavailable' ? <MakeText tone="muted">Leaderboards aren’t available offline.</MakeText> : null}
 
         <View style={{ gap: 10 }}>
           {status === 'idle'

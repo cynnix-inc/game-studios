@@ -4,6 +4,7 @@ import { usePlayerStore } from '../state/usePlayerStore';
 import { computeNextProfileFromSession } from '../services/authBootstrapLogic';
 import { getAccessToken, getSessionUser, subscribeToAuthEvents } from '../services/auth';
 import { migrateGuestLocalSavesToCloud, syncSignedInSaveSlotsOnce } from '../services/cloudSaveSync';
+import { flushPendingDailySubmissions } from '../services/leaderboard';
 import { clearStoredProfile, readStoredGuestProfile, writeStoredGuestProfile } from '../services/profileStorage';
 import { syncSettingsOnce } from '../services/settings';
 import { syncStatsOnce } from '../services/stats';
@@ -49,6 +50,8 @@ export function AuthBootstrap() {
         void syncSignedInSaveSlotsOnce(user.id);
         void syncSettingsOnce();
         void syncStatsOnce();
+        // Retry any daily score submissions queued while offline/signed-out.
+        void flushPendingDailySubmissions();
 
         // If the previous profile was guest, migrate local saves into the account.
         if (prev?.mode === 'guest') {
@@ -87,6 +90,7 @@ export function AuthBootstrap() {
           void syncSignedInSaveSlotsOnce(user.id);
           void syncSettingsOnce();
           void syncStatsOnce();
+          void flushPendingDailySubmissions();
           if (prev?.mode === 'guest') {
             void trackEvent({ name: 'convert_guest_to_account' });
             const token = await getAccessToken();
@@ -100,10 +104,18 @@ export function AuthBootstrap() {
       })();
     });
 
+    // Web: retry queued daily submissions when connectivity returns.
+    const onOnline = () => {
+      void flushPendingDailySubmissions();
+    };
+    const canListenOnline = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
+    if (canListenOnline) window.addEventListener('online', onOnline);
+
     return () => {
       cancelled = true;
       unsubscribeAuth();
       unsubscribeProfile();
+      if (canListenOnline) window.removeEventListener('online', onOnline);
     };
   }, []);
 
