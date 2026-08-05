@@ -46,11 +46,16 @@ drawer on 2026-08-05.
 when the controls come back. There is a comment at the removal site in
 `SettingsScreen.tsx` pointing at this.
 
-**Status**: sound effects and haptics are being built (web-native: Web Audio API
-for tones, `navigator.vibrate` for haptics — no runtime dependency, no audio
-assets). **Music is NOT covered** — a synthesized loop would be unpleasant, so
-real background music still needs a licensed audio asset and an owner decision.
-Native (non-web) audio and haptics also still need `expo-audio` / `expo-haptics`.
+**Status: DONE for sound effects and haptics** (2026-08-05). Web Audio API for
+tones, `navigator.vibrate` for haptics — no runtime dependency, no audio assets.
+Controls restored in Settings for exactly what works; the haptics row hides
+itself where the browser has no vibration API rather than showing a dead switch.
+
+**Still open**: **music**, which needs a licensed 30–60s loop and an owner
+decision — a synthesized loop would be unpleasant, so the toggle stays out until
+there is an asset. Native (non-web) audio and haptics still need `expo-audio` /
+`expo-haptics`; the service API is shaped so those drop in without call-site
+changes.
 
 ### Push notifications
 
@@ -77,31 +82,40 @@ diagonal sub-types), and `VariantSelectScreen.tsx` filters out anything flagged
 `comingSoon`, so the card is **hidden rather than missing**. It appears the moment
 the flag flips.
 
-**Needs**: diagonal-aware generation with unique-solution enforcement, diagonal
-rule enforcement and conflict highlighting in the grid, its own difficulty
-handling (diagonals add constraints, so clue counts differ from classic), and
-tests. Status: in progress 2026-08-05.
+**Status: DONE and live** (2026-08-05). Diagonal-aware generation with
+uniqueness re-checked after every clue removal, rule enforcement, conflict
+highlighting that distinguishes a diagonal clash, diagonal-aware win detection,
+save round-trip, and its own clue ladder (34/30/27/24/22/20). The card is
+unhidden. Sudoku X scores are deliberately excluded from the leaderboard.
+
+**Still open for the variant**: a technique rater. X tiers are clue-count based,
+not technique-certified, and the Logic hint is disabled on X boards because the
+technique coach only reasons over rows, columns and boxes. The sub-variant
+chooser was removed rather than shipped, since only the standard both-diagonals
+rule exists.
 
 **Also still `comingSoon`**: Killer Sudoku and the other variant entries in the
 same file. Same rule applies — no card until the engine genuinely supports it.
 
 ## Difficulty honesty
 
-The technique-rating solver currently implements through triples and box-line
-reduction, so **Novice, Skilled and Advanced are certifiable** while **Expert,
-Fiendish and Ultimate are not** — they report an honest "harder than Advanced"
-floor and are otherwise separated only by clue count.
+**Status: DONE for Free Play** (2026-08-05). All six tiers certify a real
+technique signature, and all 120 bundled Free Play puzzles are certified at the
+tier they claim. Twenty techniques are implemented, through wings, alternating
+chains, forcing chains and unique rectangles.
 
-**To finish**, in dependency order:
-1. Expert: X-Wing, Swordfish, naked/hidden quads, simple colouring.
-2. Fiendish: XY-Wing, XYZ-Wing, forcing chains.
-3. Ultimate: AIC, unique rectangle, Nishio.
-Each id gets added to `IMPLEMENTED_TECHNIQUE_IDS` in
-`packages/sudoku-core/src/engine/techniqueSolver/contract.ts`, which unlocks that
-tier's certification automatically.
+Deliberately not implemented and never claimed: Nishio, multi-colouring,
+jellyfish, BUG+1.
 
-**Then the content has to actually use it**: Free Play packs regenerate through
-`generateRatedFreePlay` (safe — no leaderboard impact).
+**Two contract contradictions surfaced and need an owner decision** (both were
+followed literally, because the fixed technique order is what stops ratings
+drifting):
+1. Section 7 orders quads (Expert) before simple colouring (Advanced), while
+   section 6 rates colouring easier — so a puzzle offering both rates Expert.
+2. Section 7 orders alternating chains (Ultimate) ahead of forcing chains
+   (Fiendish), so any puzzle a chain can crack rates Ultimate. Fiendish is
+   therefore a narrower band than the spec's prose implies.
+Resolving either means bumping the contract to v1.1.
 
 **Dailies are the constrained one.** Published dates must stay byte-identical
 forever or production leaderboards break (there is a pinning test enforcing this).

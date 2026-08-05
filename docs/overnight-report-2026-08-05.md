@@ -1,9 +1,14 @@
 # Overnight report — 2026-08-05
 
-**Branch:** `wip/overnight` (5 commits, working tree clean)
+**Branch:** `wip/overnight` · working tree clean
 **Live on staging:** https://stage.sudoku.cynnix.com
-**Build:** `entry-36fa6c75bfecee2b6791252980ef9f22` · deployment `https://365ccde2.ultimate-sudoku-stage.pages.dev`
+**Build:** `entry-ffdd21499381e7dffe6cf8b6b4996d6b` · deployment `https://a5fe19db.ultimate-sudoku-stage.pages.dev`
 **Production:** untouched, still serving `entry-444ff460e60ab12c80163e715e2cb3e4`
+
+> **Sections 1–10 describe the overnight pass.** A follow-up day of work closed
+> the gaps that pass had only documented — all six difficulty tiers, Sudoku X,
+> and sound. See **§11 Day two** at the end, which supersedes the earlier
+> difficulty and skipped-work sections.
 
 ---
 
@@ -142,3 +147,112 @@ Full reasoning in [five-star-gap-analysis.md](five-star-gap-analysis.md). Tier 1
 | Push notifications | Medium | ~2d + backend | Blocked on database work |
 
 **The strategic note:** Good-Sudoku-quality teaching does not exist on web or Android, and nobody in this category does a Wordle-style share. Tonight put the first real piece of both on staging.
+
+---
+
+# 11. Day two — the gaps are closed, not just documented
+
+The overnight pass removed dead controls and documented what they needed. The correct objection was that documenting a gap is not closing it. This section covers the follow-up work, which closed all four.
+
+**Staging build:** `entry-ffdd21499381e7dffe6cf8b6b4996d6b`
+**Verified:** 589 app tests (58 suites) + 263 engine tests, typecheck and lint clean, all 401 dailies still byte-identical, live smoke test with zero console errors, page errors or failed requests.
+
+## 11.1 Difficulty — all six tiers now mean something
+
+Every tier certifies a real technique signature. None is left on an "honest floor". What each label now promises:
+
+| Tier | Guarantee |
+|---|---|
+| Novice | Singles only, and at least one step is a full house or hidden single, so it is never a monotonous run of naked singles |
+| Skilled | Nothing harder than pairs and box/line, and at least one step genuinely is one |
+| Advanced | Nothing harder than triples and simple colouring, with a real triple or colour chain |
+| Expert | Contains an actual X-Wing or Swordfish |
+| Fiendish | Contains a real XY-Wing, XYZ-Wing, W-Wing or forcing chain |
+| Ultimate | Contains a real alternating inference chain or unique rectangle |
+
+Every tier, every time: exactly one solution, every clue matches it, no guessing anywhere in the solve, and the rating reproduces from the puzzle alone.
+
+**Techniques deliberately NOT built, and never claimed:** Nishio (it would only run after alternating chains and unique rectangles both failed, buying almost no certification for real generation cost — chains certify Ultimate 24/24 alone), multi-colouring, jellyfish, BUG+1. `backtracking_used` is structurally false, not merely reported false.
+
+### The measurement that mattered
+
+Certifying the engine was not the same as shipping honest puzzles. When the regenerated packs were measured against the solver, **all 120 shipped Free Play puzzles rated Novice — including all 20 in the Ultimate pack**, which averaged 24.6 clues but were solvable by simple scanning. The engine had been able to certify difficulty for two commits while every puzzle a player actually received was still the old one.
+
+All 120 are now certified at the tier they claim. A puzzle is written only when the engine reports the tier gate satisfied, re-rating it **alone with no tier cap** reproduces exactly that tier plus one of its signature techniques, the solution contract passes, and proving uniqueness stays inside a search budget. Anything else is dropped, and a tier that cannot fill its quota **fails the build** rather than shipping a short or mislabelled pack.
+
+Certification rates: Novice/Skilled/Advanced 20/20, Expert 20/25, Ultimate 20/26, Fiendish 20/82. Packs are 46,689 bytes — 5 bytes smaller than before.
+
+Puzzle selection was reordered so the tier word on screen is always true: a certified puzzle the player has already seen now outranks a fresh puzzle of unknown difficulty.
+
+### Two contract contradictions found — both need YOUR decision
+
+Both were followed literally rather than quietly "fixed", because the fixed technique order is the entire mechanism that stops ratings drifting.
+
+1. **Section 7 orders quads (Expert) before simple colouring (Advanced)**, while section 6 rates colouring as easier. A puzzle offering both is rated by the quad and lands in Expert.
+2. **Section 7 orders alternating chains (Ultimate) ahead of forcing chains (Fiendish).** So any puzzle a chain can crack rates Ultimate, and Fiendish in practice means "needs a wing or forcing chain, and never needs a chain" — a narrower band than the spec's prose implies.
+
+Changing either is a contract revision (bump to v1.1), not a code fix.
+
+### Dailies remain frozen — still your call
+
+Published dates must stay byte-identical or production leaderboards break, and a pinning test enforces it. Honest dailies need a `policyVersion v2` applying only from a chosen cutoff date forward. **The cutoff date is the decision needed.**
+
+## 11.2 Sudoku X — playable, card unhidden
+
+Live on staging: the board generates in 177ms, diagonals are tinted, conflicts on a diagonal are flagged like any other, and a diagonal cell announces itself to screen readers ("…on the top-left to bottom-right diagonal").
+
+The test that proved win detection is genuinely right uses a valid **classic** solution grid whose diagonal repeats a digit: classic declares a win, Sudoku X correctly refuses. The old check would have falsely won.
+
+Claims removed rather than added, before shipping:
+
+- **The sub-variant chooser is gone.** Metadata advertised single-diagonal, double-diagonal and diagonal-windoku; the engine implements only the standard both-diagonals rule, so two of three options would have silently played as the third. The type no longer permits that chooser to be rebuilt by accident.
+- **Classic's grid-size options trimmed to 9x9** for the same reason — the UI was not lying (static text, not a picker) but the metadata was.
+- **The Logic hint is disabled on Sudoku X and charges nothing.** The technique coach reasons only over rows, columns and boxes; on a diagonal board it would confidently explain a step for a different puzzle. Direct and Assist work, and Assist uses diagonal-aware candidates so it cannot walk a player into a mistake.
+- **Difficulty copy states plainly** that X tiers are set by clue count, not technique, and that X Expert is not Classic Expert. X uses its own ladder (34/30/27/24/22/20) — classic's counts would make X puzzles near-trivial, because the diagonals buy 5–6 clues of extra constraint.
+
+Sudoku X scores never reach the leaderboard: variant runs were already unreachable from the ranked path via two indirect facts, so a direct `variant !== 'classic'` guard was added that survives a navigation change.
+
+**Honest limit:** X tiers are clue-count based, not technique-certified. The separation is measured (98% of Novice puzzles fall to singles alone versus 0% of Ultimate) but it is a claim about the spread, not a promise about any single puzzle. A technique rater for the variant is its own project.
+
+## 11.3 Sound and haptics — real, with music honestly withheld
+
+Web Audio synthesis and `navigator.vibrate`: **no runtime dependency and no audio assets to license.** A soft tap on placement, a low falling tone on a mistake, a short rising arpeggio on a win. The Settings controls are back for exactly what works, with a volume slider and a Test button.
+
+- **Music is NOT restored.** A synthesized loop would be an unpleasant droning pad — the same vaporware wearing a different hat. It needs a real licensed loop (roughly 30–60 seconds). The persisted field is untouched, so the toggle returns with zero migration once an asset exists. **This is the one item still needing you.**
+- **Haptics are Android-Chrome-only on web.** iOS Safari has no vibration API and desktops have no hardware, so the row hides itself there rather than showing a dead switch.
+- **Sound defaults to on**, because the persisted default already was. Existing players get sound on their next visit without opting in. Changing that is one line if you would rather it be off until asked.
+
+Feedback is driven by diffing the board state around the input call, not by watching the mistake counter — otherwise restoring a saved game would play a mistake sound on load.
+
+## 11.4 Hints now teach twenty techniques, not nine
+
+The Logic hint explains every technique the solver implements, in plain English that teaches the pattern rather than restating its name. The anti-leak mechanism is preserved and extended: placement explanations contain **no digits at all**, enforced by test, so a hint can never state the answer.
+
+Techniques the engine does not implement are **named explicitly** in the "cannot help" message rather than being silently absent.
+
+Sample of the shipped copy:
+
+> **X-Wing** — 7 has only two possible squares left in each of two rows, and in both rows those squares sit in the same two columns. Between them the two rows must use 7 up inside those columns, so 7 can be crossed off every other square of both columns.
+
+> **Unique rectangle** — four squares at the corners of a rectangle, spanning two rows, two columns and two boxes and all able to take the same two values, would leave the puzzle with two answers: you could swap that pair around the corners either way and both would be legal. This puzzle has exactly one answer, so the corners can never all come down to just that pair.
+
+Hint tests went from about 39 to 189.
+
+**Honest limit:** copy for naked/hidden quads, all three unique-rectangle types, simple colouring's trap form and the forcing chain's placing form was verified against the solver's source rather than against a live board — those steps did not occur on the 27 seeded boards probed. The note grammar matches the confirmed cases, but no real board exercised them.
+
+**Spelling:** the copy uses "colouring", matching the engine's own docs. Change it if the product should read American.
+
+## 11.5 A multi-second startup freeze, found and fixed
+
+Not on any list — found while regenerating packs. `buildBundledPacks()` ran a backtracking uniqueness solve over all 120 bundled puzzles **at module import**: roughly 8.2 seconds of blocking work with the old packs, and 14.9 seconds with certified ones, measured on a laptop. Module init is now shape validation only (~3ms); soundness is a build-time gate plus a fast per-selection check (0.4–17ms). The app test suite dropped from ~100s to ~16s as a side effect.
+
+## 11.6 What still needs you
+
+| Item | Why it needs you |
+|---|---|
+| **Background music** | Needs a licensed 30–60s loop. Everything else is ready. |
+| **Daily difficulty cutoff date** | Existing dates can never change; honest dailies need a v2 policy starting from a date you choose. |
+| **Two contract contradictions** (§11.1) | Reordering techniques is a spec revision, not a code fix. |
+| **Sound defaulting to on** | One line to change if you would rather it be off until asked. |
+| **Native audio and haptics** | Needs `expo-audio` / `expo-haptics`; web needed neither. |
+| **Push notifications** | Still blocked on server work — plan unchanged in the gap analysis. |

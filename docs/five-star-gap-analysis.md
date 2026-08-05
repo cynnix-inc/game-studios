@@ -1,5 +1,12 @@
 # Ultimate Sudoku — five-star gap analysis
 
+> **Status note (updated after day two).** Tier 1 items 1–4 shipped, and so did
+> three Tier 2/3 items: sound & haptics (#5, music excepted), Sudoku X, and the
+> full six-tier difficulty ladder (#12). §5 below described difficulty as
+> half-finished; that is now superseded — every tier certifies a real technique
+> signature. See §11 of `overnight-report-2026-08-05.md` for what shipped and
+> what still needs a decision from Neil.
+
 **Date:** 2026-08-05 · **Branch:** `wip/overnight` · **Compared against:** Sudoku.com (Easybrain), NYT Sudoku, Good Sudoku (Zach Gage)
 
 The question this document answers: *what is missing before this is a game people come back to every day?*
