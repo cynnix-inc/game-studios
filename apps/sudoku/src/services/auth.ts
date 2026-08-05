@@ -44,6 +44,19 @@ export async function signInGoogleWeb(redirectTo?: string) {
   return signInWithOAuthRedirect(getSupabase(), 'google', redirectTo);
 }
 
+/**
+ * Email magic-link sign-in. Sends a one-time sign-in link to `email`.
+ * `redirectTo` follows the same pattern as `signInGoogleWeb`: on web the caller
+ * passes `window.location.origin` so the link lands back on the app.
+ */
+export async function signInWithMagicLink(email: string, redirectTo?: string) {
+  const { error } = await getSupabase().auth.signInWithOtp({
+    email,
+    options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+  });
+  if (error) throw error;
+}
+
 export async function signOutAll() {
   return signOut(getSupabase());
 }

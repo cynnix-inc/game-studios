@@ -1,7 +1,7 @@
 import React from 'react';
-import { Modal, Platform, Pressable, View } from 'react-native';
+import { Modal, Platform, Pressable, TextInput, View } from 'react-native';
 import { BlurView } from 'expo-blur';
-import { Loader2, X } from 'lucide-react-native';
+import { Loader2, Mail, X } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { MakeButton } from '../../components/make/MakeButton';
@@ -9,20 +9,12 @@ import { MakeCard } from '../../components/make/MakeCard';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { usePlayerStore } from '../../state/usePlayerStore';
-import { signInApple, signInGoogle, signInGoogleWeb } from '../../services/auth';
+import { signInGoogle, signInGoogleWeb, signInWithMagicLink } from '../../services/auth';
 import { getSessionUser } from '../../services/auth';
 import { computeNextProfileFromSession } from '../../services/authBootstrapLogic';
 import { toPlayerFacingAuthError } from './authErrorMessage';
+import { isValidSignInEmail } from './emailValidation';
 import { trackEvent } from '../../services/telemetry';
-
-function AppleLogo({ size = 20 }: { size?: number }) {
-  // Official-ish Apple glyph (from latest Make AuthModal snapshot)
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-      <Path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.53 4.08l-.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
-    </Svg>
-  );
-}
 
 function GoogleLogo({ size = 20 }: { size?: number }) {
   // Google "G" 4-color mark (from latest Make AuthModal snapshot)
@@ -56,8 +48,10 @@ export function UltimateAuthModal({
   onClose: () => void;
 }) {
   const { theme: makeTheme } = useMakeTheme();
-  const [loading, setLoading] = React.useState<'none' | 'apple' | 'google'>('none');
+  const [loading, setLoading] = React.useState<'none' | 'google' | 'email'>('none');
   const [error, setError] = React.useState<string>('');
+  const [email, setEmail] = React.useState('');
+  const [magicLinkSent, setMagicLinkSent] = React.useState(false);
 
   // Match Make: max-w-md (448px)
   const cardMaxWidth = 448;
@@ -66,6 +60,8 @@ export function UltimateAuthModal({
   const sectionGap = 24;
   const providerGap = 12;
   const buttonHeight = 48; // Make: h-12
+  const inputHeight = 48; // match button height
+  const inputRadius = 12; // match button radius
 
   // Web: allow Esc to close the auth modal when idle.
   React.useEffect(() => {
@@ -114,6 +110,130 @@ export function UltimateAuthModal({
     }
     // If session isn't available yet, still close the modal; AuthBootstrap will reconcile shortly.
     onClose();
+  }
+
+  const emailValid = isValidSignInEmail(email);
+
+  async function sendMagicLink() {
+    if (!emailValid || isLoading) return;
+    setError('');
+    setLoading('email');
+    try {
+      // Same origin pattern as Google web sign-in: the emailed link lands back on the app.
+      const redirectTo =
+        Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : undefined;
+      await signInWithMagicLink(email.trim(), redirectTo);
+      setMagicLinkSent(true);
+    } catch (e) {
+      setError(toPlayerFacingAuthError(e));
+    } finally {
+      setLoading('none');
+    }
+  }
+
+  // "Link sent" success view: player finishes sign-in from their inbox.
+  if (magicLinkSent) {
+    return (
+      <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close auth modal"
+          onPress={closeIfIdle}
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.50)',
+            ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(12px)' } as unknown as object) : null),
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          {Platform.OS !== 'web' ? <BlurView intensity={18} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
+
+          <Pressable
+            accessibilityRole="none"
+            onPress={(e) => {
+              // RN web: prevent the outer overlay from receiving the click.
+              const maybe = e as unknown as { stopPropagation?: () => void };
+              maybe.stopPropagation?.();
+            }}
+            style={{ width: '100%', maxWidth: cardMaxWidth }}
+          >
+            <MakeCard
+              style={[
+                { borderRadius: 24 },
+                Platform.select({
+                  ios: {
+                    shadowColor: '#000',
+                    shadowOpacity: 0.28,
+                    shadowRadius: 24,
+                    shadowOffset: { width: 0, height: 14 },
+                  },
+                  android: { elevation: 14 },
+                  web: {
+                    boxShadow: '0 28px 80px rgba(0,0,0,0.45)',
+                  } as unknown as object,
+                }),
+              ]}
+            >
+              <View style={{ paddingHorizontal: padX, paddingVertical: 32, alignItems: 'center', gap: sectionGap }}>
+                <View
+                  style={{
+                    width: 64,
+                    height: 64,
+                    borderRadius: 32,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: makeTheme.card.hoverBackground,
+                    borderWidth: 1,
+                    borderColor: makeTheme.card.border,
+                  }}
+                >
+                  <Mail width={28} height={28} color={makeTheme.accent} />
+                </View>
+
+                <View style={{ alignItems: 'center', gap: 8 }}>
+                  <MakeText weight="medium" style={{ fontSize: 20, lineHeight: 30, textAlign: 'center' }}>
+                    Check your email
+                  </MakeText>
+                  <MakeText tone="secondary" style={{ fontSize: 16, lineHeight: 24, textAlign: 'center' }}>
+                    We sent a sign-in link to <MakeText weight="semibold">{email.trim()}</MakeText>
+                  </MakeText>
+                  <MakeText tone="muted" style={{ fontSize: 14, lineHeight: 21, textAlign: 'center' }}>
+                    Open the link on this device to finish signing in.
+                  </MakeText>
+                </View>
+
+                <View style={{ alignSelf: 'stretch', gap: providerGap }}>
+                  <MakeButton
+                    accessibilityLabel="Use a different email"
+                    title="Use a different email"
+                    variant="secondary"
+                    elevation="flat"
+                    radius={12}
+                    onPress={() => {
+                      setMagicLinkSent(false);
+                      setError('');
+                    }}
+                    contentStyle={{ height: buttonHeight, paddingVertical: 0, paddingHorizontal: 18 }}
+                    titleStyle={{ fontSize: 16, lineHeight: 24 }}
+                  />
+                  <MakeButton
+                    accessibilityLabel="Close"
+                    title="Close"
+                    variant="ghost"
+                    radius={12}
+                    onPress={closeIfIdle}
+                    contentStyle={{ height: buttonHeight, paddingVertical: 0, paddingHorizontal: 18 }}
+                    titleStyle={{ fontSize: 16, lineHeight: 24 }}
+                  />
+                </View>
+              </View>
+            </MakeCard>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    );
   }
 
   return (
@@ -232,53 +352,13 @@ export function UltimateAuthModal({
                 </View>
               ) : null}
 
-              {/* Provider buttons (v1.1: Google + Apple only). White backgrounds are provider
-                  brand treatments (Apple/Google sign-in guidelines), not theme surfaces. */}
+              {/* Provider buttons (Google + email magic link). The white background is a provider
+                  brand treatment (Google sign-in guidelines), not a theme surface. */}
               <View style={{ gap: providerGap }}>
-                {/* Apple Sign In - Outline Style (brand: white bg, black border) */}
-                <MakeButton
-                  accessibilityLabel="Sign in with Apple"
-                  title={isLoading ? 'Signing in…' : 'Sign in with Apple'}
-                  variant="secondary"
-                  elevation="flat"
-                  radius={12}
-                  disabled={Platform.OS === 'web' || isLoading}
-                  onPress={async () => {
-                    setError('');
-                    setLoading('apple');
-                    try {
-                      if (Platform.OS === 'web') return;
-                      await signInApple();
-                      void trackEvent({ name: 'sign_in_success', props: { provider: 'apple' } });
-                      await syncProfileAndClose();
-                    } catch (e) {
-                      setError(toPlayerFacingAuthError(e));
-                    } finally {
-                      setLoading('none');
-                    }
-                  }}
-                  leftIcon={
-                    isLoading ? (
-                      <Loader2 width={20} height={20} color="#000000" />
-                    ) : (
-                      <AppleLogo size={20} />
-                    )
-                  }
-                  contentStyle={{
-                    height: buttonHeight,
-                    paddingVertical: 0,
-                    paddingHorizontal: 18,
-                    backgroundColor: '#ffffff',
-                    borderColor: '#000000',
-                    borderWidth: 2,
-                  }}
-                  titleStyle={{ fontSize: 16, lineHeight: 24, color: '#000000' }}
-                />
-
                 {/* Google Sign In - Standard light style (brand: white bg, gray border) */}
                 <MakeButton
                   accessibilityLabel="Sign in with Google"
-                  title={isLoading ? 'Signing in…' : 'Sign in with Google'}
+                  title={loading === 'google' ? 'Signing in…' : 'Sign in with Google'}
                   variant="secondary"
                   elevation="flat"
                   radius={12}
@@ -308,7 +388,7 @@ export function UltimateAuthModal({
                     }
                   }}
                   leftIcon={
-                    isLoading ? (
+                    loading === 'google' ? (
                       <Loader2 width={20} height={20} color="#374151" />
                     ) : (
                       <GoogleLogo size={20} />
@@ -323,6 +403,70 @@ export function UltimateAuthModal({
                     borderWidth: 1,
                   }}
                   titleStyle={{ fontSize: 16, lineHeight: 24, color: '#374151' }}
+                />
+              </View>
+
+              {/* Divider: line with centered label */}
+              <View style={{ position: 'relative', height: 20, justifyContent: 'center' }}>
+                <View style={{ position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: makeTheme.card.border }} />
+                <View style={{ alignSelf: 'center', paddingHorizontal: 16, backgroundColor: makeTheme.card.background }}>
+                  <MakeText tone="muted" style={{ fontSize: 14, lineHeight: 20 }}>
+                    or use email
+                  </MakeText>
+                </View>
+              </View>
+
+              {/* Email magic link */}
+              <View style={{ gap: providerGap }}>
+                <View style={{ gap: 8 }}>
+                  <MakeText tone="secondary" weight="medium" style={{ fontSize: 16, lineHeight: 24 }}>
+                    Email
+                  </MakeText>
+                  <TextInput
+                    accessibilityLabel="Email"
+                    editable={!isLoading}
+                    value={email}
+                    onChangeText={(t) => {
+                      setEmail(t);
+                      if (error) setError('');
+                    }}
+                    onSubmitEditing={() => void sendMagicLink()}
+                    placeholder="you@example.com"
+                    placeholderTextColor={makeTheme.input.placeholder}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoComplete="email"
+                    autoCorrect={false}
+                    style={{
+                      height: inputHeight,
+                      borderWidth: 1,
+                      borderColor: makeTheme.input.border,
+                      backgroundColor: makeTheme.input.background,
+                      color: makeTheme.input.text,
+                      borderRadius: inputRadius,
+                      paddingHorizontal: 12,
+                      paddingVertical: 0,
+                      fontSize: 16,
+                    }}
+                  />
+                </View>
+
+                <MakeButton
+                  accessibilityLabel="Send sign-in link"
+                  title={loading === 'email' ? 'Sending…' : 'Send sign-in link'}
+                  radius={12}
+                  elevation="flat"
+                  disabled={!emailValid || isLoading}
+                  onPress={() => void sendMagicLink()}
+                  leftIcon={
+                    loading === 'email' ? (
+                      <Loader2 width={18} height={18} color={makeTheme.button.textOnPrimary} />
+                    ) : (
+                      <Mail width={18} height={18} color={makeTheme.button.textOnPrimary} />
+                    )
+                  }
+                  contentStyle={{ height: buttonHeight, paddingVertical: 0, paddingHorizontal: 18 }}
+                  titleStyle={{ fontSize: 16, lineHeight: 24 }}
                 />
               </View>
             </View>
