@@ -3,6 +3,7 @@ jest.mock('../../../services/backendConfig', () => ({
 }));
 
 import { dailyStreakChipValue, variantShortLabel } from '../menuModel';
+import { normalizePlayVariant } from '../game/variantRules';
 
 const TODAY = '2026-08-05';
 
@@ -77,5 +78,18 @@ describe('variantShortLabel', () => {
     expect(variantShortLabel('classic')).toBe('Classic');
     expect(variantShortLabel(undefined)).toBe('Classic');
     expect(variantShortLabel(null)).toBe('Classic');
+    expect(variantShortLabel('killer')).toBe('Classic');
+  });
+
+  it('labels a save exactly as normalizePlayVariant would restore it', () => {
+    // The label and the resume flow must never disagree: whatever the save
+    // actually restores as is what the card has to say. Both go through
+    // normalizePlayVariant, so pin that they agree for every input shape,
+    // including ids for variants that exist in metadata but are not playable.
+    const inputs = ['sudoku-x', 'classic', 'killer', 'thermo', '', undefined, null];
+    const expected: Record<string, string> = { classic: 'Classic', 'sudoku-x': 'Sudoku X' };
+    for (const input of inputs) {
+      expect(variantShortLabel(input)).toBe(expected[normalizePlayVariant(input)]);
+    }
   });
 });

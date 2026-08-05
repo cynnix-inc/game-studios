@@ -2,6 +2,7 @@ import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 
 import { isSupabaseConfigured } from '../../services/backendConfig';
 import { computeDailyStreak, type DailyCompletionMapLike } from './daily/streakModel';
+import { normalizePlayVariant, type PlayVariant } from './game/variantRules';
 
 // v1 web ships offline-first (guest play). When no backend is configured,
 // sign-in simply is not available: hide the CTA entirely instead of dead-ending.
@@ -88,9 +89,20 @@ export function dailyStreakChipValue(state: DailyStreakLoadState): number | null
  *
  * The card used to hard-code "Classic", so a saved Sudoku X game was described
  * as Classic on the home screen even though resuming it correctly restored the
- * variant. Saves written before variants existed carry no id and are Classic.
+ * variant.
+ *
+ * Normalisation is delegated to `normalizePlayVariant` rather than repeated here,
+ * so the label can never disagree with what the save actually restores as — an
+ * unrecognised or legacy variant id collapses to Classic in exactly one place.
+ * The switch is exhaustive over `PlayVariant`, so adding a variant is a compile
+ * error here instead of a card silently mislabelled "Classic".
  */
 export function variantShortLabel(variantId: string | null | undefined): string {
-  if (variantId === 'sudoku-x') return 'Sudoku X';
-  return 'Classic';
+  const variant: PlayVariant = normalizePlayVariant(variantId);
+  switch (variant) {
+    case 'sudoku-x':
+      return 'Sudoku X';
+    case 'classic':
+      return 'Classic';
+  }
 }
