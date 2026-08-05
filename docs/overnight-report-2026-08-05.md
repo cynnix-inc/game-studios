@@ -1,6 +1,6 @@
 # Overnight report — 2026-08-05
 
-**Branch:** `wip/overnight` (4 commits, working tree clean)
+**Branch:** `wip/overnight` (5 commits, working tree clean)
 **Live on staging:** https://stage.sudoku.cynnix.com
 **Build:** `entry-36fa6c75bfecee2b6791252980ef9f22` · deployment `https://365ccde2.ultimate-sudoku-stage.pages.dev`
 **Production:** untouched, still serving `entry-444ff460e60ab12c80163e715e2cb3e4`
@@ -117,7 +117,16 @@ Two harness bugs also made e2e impossible to run on this machine at all: the ser
 
 ---
 
-## 9. Ranked gap list for your morning decision
+## 9. One commit on this branch is not mine
+
+`132b88c fix(edge): add Deno.serve entrypoint to all three functions` is authored by you (neil@cynnix.com, 01:22 tonight) and sits between my first and second commits. It edits `supabase/functions/{submit-score,track-event,upsert-save}/index.ts` plus a test type declaration.
+
+I left it exactly as-is. Two things worth knowing:
+
+- **Nothing was deployed to Supabase.** I only ran `wrangler pages deploy` for the web build; edge functions deploy separately through the Supabase CLI. So those source changes are committed but not live — deploying them is your call.
+- The full suite is green **with** that commit included, so it isn't breaking anything here.
+
+## 10. Ranked gap list for your morning decision
 
 Full reasoning in [five-star-gap-analysis.md](five-star-gap-analysis.md). Tier 1 items 1–4 were all **implemented tonight**. What remains, ranked:
 
