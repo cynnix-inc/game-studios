@@ -60,7 +60,7 @@ Ordered by what earns the next return visit per unit of work. "Effort" is engine
 
 | # | Gap | Impact | Effort | Recommendation |
 |---|---|---|---|---|
-| 5 | **Sound & haptics, actually wired** | Medium-High | ~2-3d | Requires a runtime audio/haptics dependency (forbidden overnight) plus sourcing sound assets. The dead toggles are removed tonight; ship the toggles back only when they do something. |
+| 5 | ~~**Sound & haptics, actually wired**~~ | — | **DONE** | Shipped 2026-08-05 with no runtime dependency and no audio assets (Web Audio synthesis + `navigator.vibrate`). **Music was decided against**, not deferred — see `sudoku-future-work.md`. Native audio/haptics remain open. |
 | 6 | **Onboarding / first-run** | Medium-High | ~2d | We have none. A short how-to-play for genuine beginners plus a "what makes this different" pass. Highest impact on first-session retention, which is where most players are lost. |
 | 7 | **Real achievements** | Medium | ~2-3d | Must be *real* ones (first win, 7-day streak, no-hint solve, each difficulty beaten) with local tracking — not a badge wall of nothing. Sudoku.com's trophy cabinet is a genuine retention driver. |
 | 8 | **Technique curriculum / practice mode** | High ceiling | ~5d+ | The Good Sudoku moat, and unowned on web. Only worth starting once hint explanations (#4) prove the solver's teaching output is good. |

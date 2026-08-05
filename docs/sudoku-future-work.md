@@ -51,9 +51,22 @@ tones, `navigator.vibrate` for haptics — no runtime dependency, no audio asset
 Controls restored in Settings for exactly what works; the haptics row hides
 itself where the browser has no vibration API rather than showing a dead switch.
 
-**Still open**: **music**, which needs a licensed 30–60s loop and an owner
-decision — a synthesized loop would be unpleasant, so the toggle stays out until
-there is an asset. Native (non-web) audio and haptics still need `expo-audio` /
+**Music: decided NO** (2026-08-05, owner decision). Not deferred — dropped.
+
+Sudoku is a concentration game, usually played alongside something the player
+already chose to listen to: a podcast, the TV, a commute. Background music
+competes with that rather than adding to it. NYT ships none; Sudoku.com has it
+and it is the first thing players turn off. Sound EFFECTS earn their place
+because they are feedback — you register a mistake without looking at the
+counter — but a loop is not feedback, it is just something to mute.
+
+The realistic best case is "nobody minded it", in exchange for a licence, an
+asset, bundle weight and ongoing taste decisions. The persisted `musicEnabled`
+field stays in the settings model (harmless, and removing it would be a
+migration for nothing), but there is no music toggle and no plan for one.
+Revisit only if player feedback actually asks for it.
+
+**Still open**: native (non-web) audio and haptics still need `expo-audio` /
 `expo-haptics`; the service API is shaped so those drop in without call-site
 changes.
 
