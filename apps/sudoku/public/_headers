@@ -1,0 +1,7 @@
+# Exported bundle files under /_expo/static/ are content-hashed, so they can be
+# cached forever. Applies ONLY to that path; everything else keeps platform defaults.
+/_expo/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/*
+  X-Content-Type-Options: nosniff

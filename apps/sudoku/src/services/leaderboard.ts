@@ -3,7 +3,11 @@ import type { HintType } from '@cynnix-studios/sudoku-core';
 import { getLastNUtcDateKeys } from '@cynnix-studios/sudoku-core';
 import { getSupabasePublicEnv } from '@cynnix-studios/supabase';
 
+import { isSupabaseConfigured } from './backendConfig';
 import { buildSupabaseRestUrl } from './leaderboardRestUrl';
+
+// Re-export so existing callers keep importing from the leaderboard service.
+export { isSupabaseConfigured } from './backendConfig';
 
 type LeaderboardTab = 'score' | 'raw_time';
 
@@ -23,17 +27,6 @@ type DailyLeaderboardViewName = 'daily_leaderboard_score_v1' | 'daily_leaderboar
 
 function viewNameForTab(tab: LeaderboardTab): DailyLeaderboardViewName {
   return tab === 'score' ? 'daily_leaderboard_score_v1' : 'daily_leaderboard_raw_time_v1';
-}
-
-export function isSupabaseConfigured(): boolean {
-  // getSupabasePublicEnv throws when the public env vars are absent (offline/unconfigured builds).
-  // Services must not propagate that throw; callers use this to branch instead.
-  try {
-    getSupabasePublicEnv();
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 const NOT_CONFIGURED_ERROR = { code: 'not_configured', message: 'Leaderboard unavailable' } as const;

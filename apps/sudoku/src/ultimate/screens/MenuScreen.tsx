@@ -20,6 +20,7 @@ import { useSettingsStore } from '../../state/useSettingsStore';
 import { usePlayerStore } from '../../state/usePlayerStore';
 import type { UltimateScreen } from '../navigation/UltimateNavState';
 import { SudokuLogoMark } from '../components/SudokuLogoMark';
+import { shouldShowSignInButton } from './menuModel';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 import { getSettingsToggles } from '../../services/settingsModel';
 
@@ -339,8 +340,9 @@ export function UltimateMenuScreen({
 
           <JourneyCard isMd={isMd} />
 
-          {/* Sign In Button - Make has mt-2 (8px) after Journey */}
-          {!signedIn ? (
+          {/* Sign In Button - Make has mt-2 (8px) after Journey.
+              Hidden entirely when no backend is configured (offline-first guest play). */}
+          {shouldShowSignInButton(profile) ? (
             <View style={{ overflow: 'hidden', borderRadius: 12, marginTop: 8 }}>
               <MakeButton
                 accessibilityLabel="Sign In"

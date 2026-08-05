@@ -9,6 +9,8 @@
     "dev:sudoku": "corepack pnpm -C apps/sudoku dev",
     "web:sudoku": "corepack pnpm -C apps/sudoku web",
     "export:web:sudoku": "corepack pnpm -C apps/sudoku export:web",
+    "deploy:web": "corepack pnpm -w export:web:sudoku && npx wrangler pages deploy apps/sudoku/dist --project-name=ultimate-sudoku",
+    "deploy:web:stage": "corepack pnpm -w export:web:sudoku && npx wrangler pages deploy apps/sudoku/dist --project-name=ultimate-sudoku-stage --branch=stage",
     "test:e2e:sudoku": "corepack pnpm -C apps/sudoku test:e2e",
     "supabase:start": "node scripts/supabase.mjs start --exclude logflare,vector",
     "supabase:stop": "node scripts/supabase.mjs stop",

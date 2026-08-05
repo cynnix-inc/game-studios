@@ -19,9 +19,9 @@ describe('Epic 11: Web export invariants (Expo)', () => {
 
     expect(typeof cmd).toBe('string');
 
-    // Must validate env first (Netlify + CI parity).
+    // Must validate env first (deploy + CI parity).
     expect(cmd).toMatch(/node\s+\.\.\/\.\.\/scripts\/verify-expo-public-env\.mjs/);
-    // Must export web static output into dist for Netlify publish.
+    // Must export web static output into dist for Cloudflare Pages publish.
     expect(cmd).toMatch(/expo\s+export\s+-p\s+web/);
     expect(cmd).toMatch(/--output-dir\s+dist/);
   });

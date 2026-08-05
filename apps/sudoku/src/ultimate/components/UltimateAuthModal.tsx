@@ -12,6 +12,7 @@ import { usePlayerStore } from '../../state/usePlayerStore';
 import { signInApple, signInGoogle, signInGoogleWeb } from '../../services/auth';
 import { getSessionUser } from '../../services/auth';
 import { computeNextProfileFromSession } from '../../services/authBootstrapLogic';
+import { toPlayerFacingAuthError } from './authErrorMessage';
 import { trackEvent } from '../../services/telemetry';
 
 function AppleLogo({ size = 20 }: { size?: number }) {
@@ -251,7 +252,7 @@ export function UltimateAuthModal({
                       void trackEvent({ name: 'sign_in_success', props: { provider: 'apple' } });
                       await syncProfileAndClose();
                     } catch (e) {
-                      setError(e instanceof Error ? e.message : String(e));
+                      setError(toPlayerFacingAuthError(e));
                     } finally {
                       setLoading('none');
                     }
@@ -291,7 +292,7 @@ export function UltimateAuthModal({
                         await signInGoogleWeb(redirectTo);
                         void trackEvent({ name: 'sign_in_success', props: { provider: 'google' } });
                       } catch (e) {
-                        setError(e instanceof Error ? e.message : String(e));
+                        setError(toPlayerFacingAuthError(e));
                         setLoading('none');
                       }
                       return;
@@ -301,7 +302,7 @@ export function UltimateAuthModal({
                       void trackEvent({ name: 'sign_in_success', props: { provider: 'google' } });
                       await syncProfileAndClose();
                     } catch (e) {
-                      setError(e instanceof Error ? e.message : String(e));
+                      setError(toPlayerFacingAuthError(e));
                     } finally {
                       setLoading('none');
                     }

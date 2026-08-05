@@ -11,6 +11,7 @@ import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { signOutAll } from '../../services/auth';
+import { isSupabaseConfigured } from '../../services/backendConfig';
 import { loadLocalStats } from '../../services/stats';
 import { summarizeStats, winRatePct, type StatsSummary } from '../../services/statsSummary';
 import { getSettingsToggles } from '../../services/settingsModel';
@@ -181,7 +182,9 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
                 {profile?.mode === 'guest' ? `Playing as ${name}` : 'You’re not signed in'}
               </MakeText>
               <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center', maxWidth: 420 }}>
-                Sign in from the main menu to keep your progress and stats in sync across devices.
+                {isSupabaseConfigured()
+                  ? 'Sign in from the main menu to keep your progress and stats in sync across devices.'
+                  : 'Your progress and stats are saved on this device.'}
               </MakeText>
             </View>
           </MakeCard>

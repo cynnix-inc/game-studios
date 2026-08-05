@@ -53,5 +53,7 @@ avoid dev jargon in anything he reads.
   `C:\Utils\cursor\cynnix-inc\us3\apps\sudoku\src\lib\sudoku\`.
 - Fresh Supabase project (all old ones are dead — Neil confirms in his
   dashboard), then reconnect auth/sync/leaderboard vertically.
-- Netlify site + deploy (never existed) — the launch milestone.
+- Cloudflare Pages deploy — the launch milestone. Production
+  `sudoku.cynnix.com`, staging `stage.sudoku.cynnix.com`; direct upload via
+  `pnpm deploy:web` / `pnpm deploy:web:stage` (see `docs/deploy-cloudflare.md`).
 - Triage the 10 dependabot PRs on the upstream repo in one pass.

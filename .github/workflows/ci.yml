@@ -56,7 +56,8 @@ jobs:
 
       - name: Web export smoke (Sudoku)
         env:
-          # Safe dummy values for CI-only web export smoke. Real values are set in Netlify contexts.
+          # Safe dummy values for CI-only web export smoke. Real values are set in the
+          # shell at deploy time (Cloudflare Pages direct upload; see docs/deploy-cloudflare.md).
           EXPO_PUBLIC_SUPABASE_URL: https://example.supabase.co
           EXPO_PUBLIC_SUPABASE_ANON_KEY: example-anon-key
           EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL: https://example.supabase.co/functions/v1
