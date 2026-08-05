@@ -53,7 +53,11 @@ avoid dev jargon in anything he reads.
   `C:\Utils\cursor\cynnix-inc\us3\apps\sudoku\src\lib\sudoku\`.
 - Fresh Supabase project (all old ones are dead — Neil confirms in his
   dashboard), then reconnect auth/sync/leaderboard vertically.
-- Cloudflare Pages deploy — the launch milestone. Production
-  `sudoku.cynnix.com`, staging `stage.sudoku.cynnix.com`; direct upload via
-  `pnpm deploy:web` / `pnpm deploy:web:stage` (see `docs/deploy-cloudflare.md`).
+- ~~Cloudflare Pages deploy~~ DONE 2026-08-04: LIVE at `sudoku.cynnix.com`
+  (project `ultimate-sudoku`) and `stage.sudoku.cynnix.com`
+  (`ultimate-sudoku-stage`), direct upload via `pnpm deploy:web` /
+  `pnpm deploy:web:stage` (see `docs/deploy-cloudflare.md`). API token for
+  deploys lives in `C:\Utils\cursor\tigertech-io\infra\cf.env` (has CYNNIX
+  account access; lacks cache-purge permission). Old Netlify account is
+  terminated.
 - Triage the 10 dependabot PRs on the upstream repo in one pass.
