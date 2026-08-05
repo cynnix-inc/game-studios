@@ -44,16 +44,39 @@ export async function signInGoogleWeb(redirectTo?: string) {
   return signInWithOAuthRedirect(getSupabase(), 'google', redirectTo);
 }
 
+export const MAGIC_LINK_TIMEOUT_MS = 15_000;
+
+async function withTimeout<T>(work: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Email magic-link sign-in. Sends a one-time sign-in link to `email`.
  * `redirectTo` follows the same pattern as `signInGoogleWeb`: on web the caller
  * passes `window.location.origin` so the link lands back on the app.
+ *
+ * Bounded by a timeout: supabase-js has no request deadline here, so without one a stalled
+ * connection leaves the sign-in UI spinning with no way out.
  */
 export async function signInWithMagicLink(email: string, redirectTo?: string) {
-  const { error } = await getSupabase().auth.signInWithOtp({
-    email,
-    options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
-  });
+  const { error } = await withTimeout(
+    getSupabase().auth.signInWithOtp({
+      email,
+      options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+    }),
+    MAGIC_LINK_TIMEOUT_MS,
+    'Sending the sign-in link took too long. Check your connection and try again.',
+  );
   if (error) throw error;
 }
 

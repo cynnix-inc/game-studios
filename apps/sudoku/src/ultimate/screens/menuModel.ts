@@ -8,3 +8,57 @@ export function shouldShowSignInButton(profile: PlayerProfile | null): boolean {
   if (profile?.mode === 'supabase') return false;
   return isSupabaseConfigured();
 }
+
+export type RunStatus = 'running' | 'paused' | 'completed' | 'failed';
+
+export type DailyCardStatus = 'play' | 'resume' | 'completed';
+
+/** A run is over once it is completed or failed; there is nothing left to resume. */
+export function isTerminalRunStatus(status: RunStatus): boolean {
+  return status === 'completed' || status === 'failed';
+}
+
+/**
+ * Which action the Daily card offers.
+ *
+ * "Resume" must only appear for a daily run that can actually be continued: a
+ * failed run (out of lives) would otherwise reload straight into the Game Over
+ * overlay, which reads as a stuck state.
+ */
+export function dailyCardStatus(args: {
+  todayKey: string;
+  completedToday: boolean;
+  saved: { mode: 'free' | 'daily'; dailyDateKey?: string | null; runStatus: RunStatus } | null;
+}): DailyCardStatus {
+  if (args.completedToday) return 'completed';
+  const saved = args.saved;
+  const canResume =
+    saved != null &&
+    saved.mode === 'daily' &&
+    saved.dailyDateKey === args.todayKey &&
+    !isTerminalRunStatus(saved.runStatus);
+  return canResume ? 'resume' : 'play';
+}
+
+/**
+ * "Abandon and start a new puzzle" records the abandoned run from the saved
+ * game (which also covers the app-was-reloaded case). In the same session the
+ * player store still holds that very run, and starting the next puzzle would
+ * record the SAME run abandoned a second time — doubling the abandon count and
+ * adding its play time twice. Returns true when the store's copy of the run
+ * must have its "already counted" flag cleared so only one record lands.
+ */
+export function shouldClearStoreRunStatsFlag(args: {
+  savedRunId?: string | null;
+  storeRunId: string;
+  storeStatsStartedCounted: boolean;
+  storeRunStatus: RunStatus;
+}): boolean {
+  if (!args.storeStatsStartedCounted) return false;
+  // Terminal runs are never recorded again by the store, so nothing to suppress.
+  if (isTerminalRunStatus(args.storeRunStatus)) return false;
+  // Saves written before run ids were persisted: there is only ever one
+  // in-progress run, so treat it as the same run.
+  if (args.savedRunId == null) return true;
+  return args.savedRunId === args.storeRunId;
+}

@@ -36,6 +36,7 @@ import { Slider } from '../../components/Slider';
 import { SudokuGrid } from '../../components/SudokuGrid';
 import { usePlayerStore } from '../../state/usePlayerStore';
 import { useSettingsStore } from '../../state/useSettingsStore';
+import type { MakeTheme } from '../../theme/makeTheme';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 import { MakeCard } from '../../components/make/MakeCard';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
@@ -58,10 +59,12 @@ import { markDailyCompleted, readDailyCompletionIndex } from '../../services/dai
 import {
   createClientSubmissionId,
   enqueuePendingDailySubmission,
+  flushPendingDailySubmissions,
   isSupabaseConfigured,
-  submitDailyRun,
 } from '../../services/leaderboard';
 import { MakeDigitPad } from '../components/MakeDigitPad';
+import { runDailyCompletion } from './game/dailyCompletionPipeline';
+import { announceForScreenReaders, trapFocusWithin } from './game/overlayAccessibility';
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
@@ -90,6 +93,227 @@ function hintModeLabel(mode: HintMode): string {
 
 function Divider({ color }: { color: string }) {
   return <View style={{ height: 1, backgroundColor: color, opacity: 0.9 }} />;
+}
+
+/**
+ * Help tooltip for a menu row.
+ *
+ * Declared at module scope on purpose: while this lived inside UltimateGameScreen, every render
+ * (the timer re-renders the screen once a second) created a new component type, so React threw the
+ * subtree away and rebuilt it — the tooltip closed itself within a second and keyboard focus on a
+ * menu control was dropped to the page body.
+ */
+function MenuInfoHelp({ text, label, theme: makeTheme }: { text: string; label: string; theme: MakeTheme }) {
+  const [open, setOpen] = React.useState(false);
+  const [pinned, setPinned] = React.useState(false);
+  const [anchor, setAnchor] = React.useState<{ right: number; bottom: number } | null>(null);
+  const iconRef = React.useRef<View | null>(null);
+  const { width: windowWidth } = useWindowDimensions();
+
+  if (Platform.OS === 'web') {
+    const isShown = (open || pinned) && anchor != null;
+    // The tooltip used to be anchored inside the row, which the settings card clips
+    // (MakeCard sets overflow: hidden), cutting off the start of every sentence. Position it
+    // against the viewport from the icon's measured position instead, clamped to stay on screen.
+    const tooltipWidth = Math.max(160, Math.min(240, windowWidth - 32));
+    const tooltipLeft = anchor
+      ? Math.max(16, Math.min(anchor.right - tooltipWidth, Math.max(16, windowWidth - tooltipWidth - 16)))
+      : 0;
+
+    const showTooltip = () => {
+      iconRef.current?.measureInWindow?.((x, y, w, h) => {
+        setAnchor({ right: x + w, bottom: y + h });
+      });
+      setOpen(true);
+    };
+
+    return (
+      <View style={{ position: 'relative' }}>
+        <Pressable
+          ref={iconRef}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          // The icon glyph is 14px and sits inside a row whose whole surface toggles the setting;
+          // without a hit slop most taps aimed at "help" flipped the setting instead.
+          hitSlop={12}
+          onHoverIn={showTooltip}
+          onHoverOut={() => {
+            if (!pinned) setOpen(false);
+          }}
+          onFocus={showTooltip}
+          onBlur={() => {
+            if (!pinned) setOpen(false);
+          }}
+          onPress={() => {
+            showTooltip();
+            setPinned((v) => !v);
+          }}
+          style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+        >
+          <Info width={14} height={14} color={makeTheme.text.muted} />
+        </Pressable>
+
+        {isShown && anchor ? (
+          <View
+            // hover tooltips should not steal pointer events; keeps hover stable and matches Make's lightweight feel
+            pointerEvents="none"
+            style={{
+              width: tooltipWidth,
+              maxWidth: tooltipWidth,
+              paddingHorizontal: 10,
+              paddingVertical: 8,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: makeTheme.card.border,
+              backgroundColor: makeTheme.card.background,
+              ...({
+                position: 'fixed',
+                top: anchor.bottom + 6,
+                left: tooltipLeft,
+                zIndex: 100,
+                backdropFilter: 'blur(14px)',
+                boxShadow: '0 10px 28px rgba(0,0,0,0.25)',
+                transition: 'opacity 120ms ease',
+              } as unknown as object),
+            }}
+          >
+            <MakeText tone="secondary" style={{ fontSize: 12, lineHeight: 16 }}>
+              {text}
+            </MakeText>
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        hitSlop={12}
+        onPress={() => setOpen(true)}
+        style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+      >
+        <Info width={14} height={14} color={makeTheme.text.muted} />
+      </Pressable>
+
+      {open ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close help"
+          onPress={() => setOpen(false)}
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0,0,0,0.55)',
+            zIndex: 80,
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <Pressable accessibilityRole="none" onPress={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 420, alignSelf: 'center' }}>
+            <MakeCard style={{ borderRadius: 16 }}>
+              <View style={{ padding: 16, gap: 10 }}>
+                <MakeText weight="bold" style={{ fontSize: 16 }}>
+                  Help
+                </MakeText>
+                <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18 }}>
+                  {text}
+                </MakeText>
+                <MakeButton title="Got it" accessibilityLabel="Got it" onPress={() => setOpen(false)} elevation="flat" contentStyle={{ height: 40 }} />
+              </View>
+            </MakeCard>
+          </Pressable>
+        </Pressable>
+      ) : null}
+    </>
+  );
+}
+
+/** Settings row with a switch. Module scope for the same reason as MenuInfoHelp (see above). */
+function SwitchRow({
+  label,
+  labelRight,
+  icon,
+  value,
+  onToggle,
+  disabled,
+  right,
+  theme: makeTheme,
+  hoverBg,
+  hoverBgSoft,
+}: {
+  label: string;
+  labelRight?: React.ReactNode;
+  icon?: React.ComponentType<{ width?: number; height?: number; color?: string }>;
+  value: boolean;
+  onToggle: () => void;
+  disabled?: boolean;
+  right?: React.ReactNode;
+  theme: MakeTheme;
+  hoverBg: string;
+  hoverBgSoft: string;
+}) {
+  const Icon = icon;
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: value, disabled }}
+      onPress={onToggle}
+      disabled={disabled}
+      style={(state) => {
+        const hovered =
+          Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
+        return {
+          paddingVertical: 10,
+          paddingHorizontal: 6,
+          marginHorizontal: -6,
+          borderRadius: 10,
+          backgroundColor: state.pressed ? hoverBg : Platform.OS === 'web' && hovered ? hoverBgSoft : 'transparent',
+          ...(Platform.OS === 'web' ? ({ transition: 'background-color 150ms ease, opacity 150ms ease' } as unknown as object) : null),
+          opacity: disabled ? 0.55 : state.pressed ? 0.92 : 1,
+        };
+      }}
+    >
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {Icon ? <Icon width={14} height={14} color={value ? makeTheme.accent : makeTheme.text.muted} /> : null}
+          <MakeText weight="semibold" tone="secondary">
+            {label}
+          </MakeText>
+          {labelRight}
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          {right}
+          <View
+            style={{
+              width: 40,
+              height: 22,
+              borderRadius: 999,
+              backgroundColor: value ? makeTheme.accent : makeTheme.card.border,
+              justifyContent: 'center',
+              paddingHorizontal: 2,
+            }}
+          >
+            <View
+              style={{
+                width: 18,
+                height: 18,
+                borderRadius: 9,
+                backgroundColor: '#ffffff',
+                alignSelf: value ? 'flex-end' : 'flex-start',
+              }}
+            />
+          </View>
+        </View>
+      </View>
+    </Pressable>
+  );
 }
 
 export function UltimateGameScreen({
@@ -172,7 +396,9 @@ export function UltimateGameScreen({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
     if (g?.__VISUAL_TEST__ === true) return;
-    void writeLockModePreference(lockMode);
+    // Storage can be blocked or full; losing a lock-mode preference is not worth
+    // an unhandled rejection.
+    void writeLockModePreference(lockMode).catch(() => {});
   }, [lockMode]);
 
   // Track latest runStatus to avoid stale closures in background listeners.
@@ -200,7 +426,9 @@ export function UltimateGameScreen({
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') return;
       const status = runStatusRef.current;
-      if (status === 'paused' || status === 'completed') return;
+      // Only a running run can be auto-paused. A finished or failed run has nothing to pause, and
+      // arming the "Welcome Back" overlay for it would cover the fresh run started from Try Again.
+      if (status !== 'running') return;
       // Auto-pause: do not show in-game menu; show dedicated overlay instead.
       setMenuOpen(false);
       setAutoResumeNeeded(true);
@@ -237,7 +465,8 @@ export function UltimateGameScreen({
     const handler = () => {
       if (!document.hidden) return;
       const status = runStatusRef.current;
-      if (status === 'paused' || status === 'completed') return;
+      // See the AppState listener above: paused/completed/failed runs must not arm the overlay.
+      if (status !== 'running') return;
       setMenuOpen(false);
       setAutoResumeNeeded(true);
       pauseRun();
@@ -264,6 +493,7 @@ export function UltimateGameScreen({
 
   // Persist daily completion state for the redesigned Daily Challenges screen.
   const wroteCompletionRef = React.useRef(false);
+  const completionAttemptsRef = React.useRef(0);
   React.useEffect(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
@@ -282,43 +512,36 @@ export function UltimateGameScreen({
     });
 
     void (async () => {
-      // Only the FIRST completion of a UTC date is the ranked submission (PRD: first attempt
-      // per day). Check the local completion index before we write today's entry.
-      const index = await readDailyCompletionIndex();
-      const isFirstCompletionForDate = index.byDateKey[dailyDateKey] == null;
-
-      await markDailyCompleted({
-        dateKey: dailyDateKey,
-        completedAtMs: completedAtMs ?? nowMs,
-        rawTimeMs,
-        scoreMs,
-        mistakesCount: mistakes,
-        hintsUsedCount,
-      });
-
-      if (!isFirstCompletionForDate) return;
-
+      // Ordering, replay handling and error containment live in runDailyCompletion (unit tested):
+      // the ranked submission is queued before the date is marked complete and before any network
+      // call, replays never overwrite the first run's stats, and nothing here can throw.
       // Score is computed server-side from raw_time_ms/mistakes/hints (client is untrusted).
-      const submission = {
-        utc_date: dailyDateKey,
-        raw_time_ms: rawTimeMs,
-        mistakes_count: mistakes,
-        hint_breakdown: hintBreakdown,
-        client_submission_id: completionClientSubmissionId ?? createClientSubmissionId(),
-      };
+      const outcome = await runDailyCompletion(
+        {
+          readDailyCompletionIndex,
+          markDailyCompleted,
+          enqueuePendingDailySubmission,
+          flushPendingDailySubmissions,
+          canSubmitNow: () => isSupabaseConfigured() && usePlayerStore.getState().profile?.mode === 'supabase',
+        },
+        {
+          dateKey: dailyDateKey,
+          completedAtMs: completedAtMs ?? nowMs,
+          rawTimeMs,
+          scoreMs,
+          mistakesCount: mistakes,
+          hintsUsedCount,
+          clientSubmissionId: completionClientSubmissionId ?? createClientSubmissionId(),
+          hintBreakdown,
+        },
+      );
 
-      const signedIn = usePlayerStore.getState().profile?.mode === 'supabase';
-      if (isSupabaseConfigured() && signedIn) {
-        // submitDailyRun queues the payload itself on network/server failure; the branches that
-        // return without queueing (missing functions URL, expired token) must still be queued
-        // here so the pending flush can retry after sign-in/connectivity returns.
-        const res = await submitDailyRun(submission);
-        if (!res.ok && !res.queued && res.error.code !== 'utc_date_out_of_range') {
-          await enqueuePendingDailySubmission(submission);
-        }
-      } else {
-        // Offline/guest: store a pending submission; it is flushed on app start / sign-in.
-        await enqueuePendingDailySubmission(submission);
+      // Storage corruption / quota / auth failures used to reject silently and, because the guard
+      // ref was already set, never retry. Release the guard so a later render can try again — a few
+      // times only, so a permanently broken storage layer does not spin once a second.
+      if (outcome.status === 'error') {
+        completionAttemptsRef.current += 1;
+        if (completionAttemptsRef.current < 3) wroteCompletionRef.current = false;
       }
     })();
   }, [completedAtMs, completionClientSubmissionId, dailyDateKey, gameType, hintBreakdown, hintsUsedCount, isComplete, mistakes, nowMs, runTimer]);
@@ -362,14 +585,24 @@ export function UltimateGameScreen({
   // Menu slide animation (Make: slide-down panel). Tests force reduced motion.
   const menuAnim = React.useRef(new Animated.Value(0)).current;
   const [menuPanelHeight, setMenuPanelHeight] = React.useState(520);
+  // The panel stays mounted (it must keep measuring its own height), so once it has finished
+  // sliding away it is marked inert: no pointer events, no tab stops, not in the accessibility
+  // tree. Before this, "closed" was only a transform, and the invisible Restart button sat two Tab
+  // stops from the header — pressing Enter there wiped the run with no confirmation.
+  const [menuInert, setMenuInert] = React.useState(true);
   React.useEffect(() => {
     const duration = reducedMotion ? 0 : 300;
-    Animated.timing(menuAnim, {
+    if (menuOpen) setMenuInert(false);
+    const animation = Animated.timing(menuAnim, {
       toValue: menuOpen ? 1 : 0,
       duration,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: Platform.OS !== 'web',
-    }).start();
+    });
+    animation.start(({ finished }) => {
+      if (finished && !menuOpen) setMenuInert(true);
+    });
+    return () => animation.stop();
   }, [menuAnim, menuOpen, reducedMotion]);
 
   const menuTranslateY = menuAnim.interpolate({
@@ -383,6 +616,52 @@ export function UltimateGameScreen({
   const [audioExpanded, setAudioExpanded] = React.useState(false);
   const [gameplayExpanded, setGameplayExpanded] = React.useState(false);
   const [gridCustomizerOpen, setGridCustomizerOpen] = React.useState(false);
+
+  // Focus handling for the blocking overlays. They are plain absolutely-positioned views rather
+  // than modals, so nothing moved keyboard focus into them and Tab kept walking the board behind
+  // the scrim. trapFocusWithin moves focus in, keeps Tab inside, and restores it on close (web only).
+  const terminalOverlayRef = React.useRef<View | null>(null);
+  const autoResumeOverlayRef = React.useRef<View | null>(null);
+  const menuPanelRef = React.useRef<View | null>(null);
+  const hintPickerRef = React.useRef<View | null>(null);
+  const logicHintRef = React.useRef<View | null>(null);
+
+  React.useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (!isComplete && !isFailed) return;
+    return trapFocusWithin(terminalOverlayRef.current);
+  }, [isComplete, isFailed]);
+
+  React.useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (!autoResumeNeeded) return;
+    return trapFocusWithin(autoResumeOverlayRef.current);
+  }, [autoResumeNeeded]);
+
+  React.useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (!menuOpen) return;
+    return trapFocusWithin(menuPanelRef.current);
+  }, [menuOpen]);
+
+  React.useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (!hintPickerOpen) return;
+    return trapFocusWithin(hintPickerRef.current);
+  }, [hintPickerOpen]);
+
+  React.useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (!hintLogic) return;
+    return trapFocusWithin(logicHintRef.current);
+  }, [hintLogic]);
+
+  // The end of a run is silent for screen readers otherwise: the overlay just appears and further
+  // digit input is ignored by the store with no explanation.
+  React.useEffect(() => {
+    if (isComplete) announceForScreenReaders('Puzzle complete.');
+    else if (isFailed) announceForScreenReaders('Game over. You ran out of lives.');
+  }, [isComplete, isFailed]);
 
   const settings = useSettingsStore((s) => s.settings);
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
@@ -542,190 +821,15 @@ export function UltimateGameScreen({
   const menuUnderlayBg = resolvedThemeType === 'light' ? 'rgba(15,23,42,0.10)' : 'rgba(0,0,0,0.35)';
   const menuHoverBgSoft = resolvedThemeType === 'light' ? 'rgba(15,23,42,0.035)' : 'rgba(255,255,255,0.05)';
 
-  function MenuInfoHelp({ text, label }: { text: string; label: string }) {
-    const [open, setOpen] = React.useState(false);
-    const [pinned, setPinned] = React.useState(false);
-
-    if (Platform.OS === 'web') {
-      const isShown = open || pinned;
-      return (
-        <View style={{ position: 'relative' }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            onHoverIn={() => setOpen(true)}
-            onHoverOut={() => {
-              if (!pinned) setOpen(false);
-            }}
-            onFocus={() => setOpen(true)}
-            onBlur={() => {
-              if (!pinned) setOpen(false);
-            }}
-            onPress={() => setPinned((v) => !v)}
-            style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
-          >
-            <Info width={14} height={14} color={makeTheme.text.muted} />
-          </Pressable>
-
-          {isShown ? (
-            <View
-              // hover tooltips should not steal pointer events; keeps hover stable and matches Make's lightweight feel
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                top: 18,
-                right: 0,
-                width: 240,
-                maxWidth: 240,
-                paddingHorizontal: 10,
-                paddingVertical: 8,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: makeTheme.card.border,
-                backgroundColor: makeTheme.card.background,
-                ...(Platform.OS === 'web'
-                  ? ({
-                      backdropFilter: 'blur(14px)',
-                      boxShadow: '0 10px 28px rgba(0,0,0,0.25)',
-                      transition: 'opacity 120ms ease',
-                    } as unknown as object)
-                  : null),
-              }}
-            >
-              <MakeText tone="secondary" style={{ fontSize: 12, lineHeight: 16 }}>
-                {text}
-              </MakeText>
-            </View>
-          ) : null}
-        </View>
-      );
-    }
-
-    return (
-      <>
-        <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => setOpen(true)} style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
-          <Info width={14} height={14} color={makeTheme.text.muted} />
-        </Pressable>
-
-        {open ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close help"
-            onPress={() => setOpen(false)}
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              top: 0,
-              bottom: 0,
-              backgroundColor: 'rgba(0,0,0,0.55)',
-              zIndex: 80,
-              justifyContent: 'center',
-              padding: 16,
-            }}
-          >
-            <Pressable accessibilityRole="none" onPress={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 420, alignSelf: 'center' }}>
-              <MakeCard style={{ borderRadius: 16 }}>
-                <View style={{ padding: 16, gap: 10 }}>
-                  <MakeText weight="bold" style={{ fontSize: 16 }}>
-                    Help
-                  </MakeText>
-                  <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18 }}>
-                    {text}
-                  </MakeText>
-                  <MakeButton title="Got it" accessibilityLabel="Got it" onPress={() => setOpen(false)} elevation="flat" contentStyle={{ height: 40 }} />
-                </View>
-              </MakeCard>
-            </Pressable>
-          </Pressable>
-        ) : null}
-      </>
-    );
-  }
-
-  function SwitchRow({
-    label,
-    labelRight,
-    icon,
-    value,
-    onToggle,
-    disabled,
-    right,
-  }: {
-    label: string;
-    labelRight?: React.ReactNode;
-    icon?: React.ComponentType<{ width?: number; height?: number; color?: string }>;
-    value: boolean;
-    onToggle: () => void;
-    disabled?: boolean;
-    right?: React.ReactNode;
-  }) {
-    const Icon = icon;
-    return (
-      <Pressable
-        accessibilityRole="switch"
-        accessibilityLabel={label}
-        accessibilityState={{ checked: value, disabled }}
-        onPress={onToggle}
-        disabled={disabled}
-            style={(state) => {
-              const hovered =
-                Platform.OS === 'web' && 'hovered' in state
-                  ? Boolean((state as unknown as { hovered?: boolean }).hovered)
-                  : false;
-              return {
-                paddingVertical: 10,
-                paddingHorizontal: 6,
-                marginHorizontal: -6,
-                borderRadius: 10,
-                backgroundColor: state.pressed ? menuHoverBg : Platform.OS === 'web' && hovered ? menuHoverBgSoft : 'transparent',
-                ...(Platform.OS === 'web' ? ({ transition: 'background-color 150ms ease, opacity 150ms ease' } as unknown as object) : null),
-                opacity: disabled ? 0.55 : state.pressed ? 0.92 : 1,
-              };
-            }}
-      >
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            {Icon ? <Icon width={14} height={14} color={value ? makeTheme.accent : makeTheme.text.muted} /> : null}
-            <MakeText weight="semibold" tone="secondary">
-              {label}
-            </MakeText>
-            {labelRight}
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            {right}
-            <View
-              style={{
-                width: 40,
-                height: 22,
-                borderRadius: 999,
-                backgroundColor: value ? makeTheme.accent : makeTheme.card.border,
-                justifyContent: 'center',
-                paddingHorizontal: 2,
-              }}
-            >
-              <View
-                style={{
-                  width: 18,
-                  height: 18,
-                  borderRadius: 9,
-                  backgroundColor: '#ffffff',
-                  alignSelf: value ? 'flex-end' : 'flex-start',
-                }}
-              />
-            </View>
-          </View>
-        </View>
-      </Pressable>
-    );
-  }
 
   return (
     <MakeScreen scroll={false} style={{ padding: 0 }}>
       {/* Win / Lose modals (Make parity): show a blocking overlay when the run ends. */}
       {isComplete || isFailed ? (
         <Pressable
+          ref={terminalOverlayRef}
           accessibilityRole="none"
+          accessibilityViewIsModal
           style={{
             position: 'absolute',
             left: 0,
@@ -776,6 +880,8 @@ export function UltimateGameScreen({
                         setHintCandidates(null);
                         setHintLogic(null);
                         setEscalateStep(0);
+                        // The new run starts running: never leave a stale "Welcome Back" overlay armed over it.
+                        setAutoResumeNeeded(false);
                         newPuzzle(difficulty);
                       }}
                       elevation="flat"
@@ -793,6 +899,7 @@ export function UltimateGameScreen({
                         setHintCandidates(null);
                         setHintLogic(null);
                         setEscalateStep(0);
+                        setAutoResumeNeeded(false);
                         const key = usePlayerStore.getState().dailyDateKey;
                         if (key) void usePlayerStore.getState().loadDaily(key);
                         else void usePlayerStore.getState().loadTodayDaily();
@@ -970,6 +1077,7 @@ export function UltimateGameScreen({
       {/* Hint type picker (Make-inspired, superset-friendly) */}
       {hintPickerOpen && settings && gameplay ? (
         <Pressable
+          ref={hintPickerRef}
           accessibilityRole="button"
           accessibilityLabel="Close hint type picker"
           onPress={() => setHintPickerOpen(false)}
@@ -1039,6 +1147,7 @@ export function UltimateGameScreen({
       {/* Logic hint overlay (Make: Logic) */}
       {hintLogic ? (
         <Pressable
+          ref={logicHintRef}
           accessibilityRole="button"
           accessibilityLabel="Close logic hint"
           onPress={() => setHintLogic(null)}
@@ -1078,7 +1187,23 @@ export function UltimateGameScreen({
       />
 
       {/* Slide-down menu (simplified first pass) */}
-      <Animated.View style={{ position: 'absolute', left: 0, right: 0, top: 0, zIndex: 30, transform: [{ translateY: menuTranslateY }] }}>
+      <Animated.View
+        ref={menuPanelRef}
+        pointerEvents={menuInert ? 'none' : 'auto'}
+        accessibilityElementsHidden={menuInert}
+        importantForAccessibility={menuInert ? 'no-hide-descendants' : 'auto'}
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          top: 0,
+          zIndex: 30,
+          transform: [{ translateY: menuTranslateY }],
+          // Web: visibility:hidden also removes the panel's controls from the tab order, while
+          // keeping layout (the panel must still measure its own height).
+          ...(Platform.OS === 'web' ? ({ visibility: menuInert ? 'hidden' : 'visible' } as unknown as object) : null),
+        }}
+      >
         {/* Important: keep this container transparent.
             The menu UI itself (buttons/cards) already renders its own glass background.
             A solid full-width background here creates the "purple slab + sharp line" artifact. */}
@@ -1167,6 +1292,7 @@ export function UltimateGameScreen({
                     setHintCandidates(null);
                     setHintLogic(null);
                     setEscalateStep(0);
+                    setAutoResumeNeeded(false);
                     if (gameType === 'daily') {
                       const key = usePlayerStore.getState().dailyDateKey;
                       if (key) void usePlayerStore.getState().loadDaily(key);
@@ -1250,6 +1376,9 @@ export function UltimateGameScreen({
                   ) : (
                     <View style={{ paddingTop: 12, gap: 10 }}>
                       <SwitchRow
+                        theme={makeTheme}
+                        hoverBg={menuHoverBg}
+                        hoverBgSoft={menuHoverBgSoft}
                         label="Sound Effects"
                         icon={Volume2}
                         value={toggles.soundEnabled}
@@ -1298,6 +1427,9 @@ export function UltimateGameScreen({
                       ) : null}
 
                       <SwitchRow
+                        theme={makeTheme}
+                        hoverBg={menuHoverBg}
+                        hoverBgSoft={menuHoverBgSoft}
                         label="Music"
                         icon={Music}
                         value={toggles.musicEnabled}
@@ -1348,6 +1480,9 @@ export function UltimateGameScreen({
                       <Divider color={makeTheme.card.border} />
 
                       <SwitchRow
+                        theme={makeTheme}
+                        hoverBg={menuHoverBg}
+                        hoverBgSoft={menuHoverBgSoft}
                         label="Haptics"
                         icon={Vibrate}
                         value={toggles.hapticsEnabled}
@@ -1393,10 +1528,14 @@ export function UltimateGameScreen({
                   ) : (
                     <View style={{ paddingTop: 12, gap: 10 }}>
                       <SwitchRow
+                        theme={makeTheme}
+                        hoverBg={menuHoverBg}
+                        hoverBgSoft={menuHoverBgSoft}
                         label="Auto-advance"
                         icon={ArrowRight}
                         labelRight={
                           <MenuInfoHelp
+                            theme={makeTheme}
                             label="Auto-advance help"
                             text="After you type a number, selection moves to the next cell. Hold Shift to move backward."
                           />
@@ -1416,6 +1555,7 @@ export function UltimateGameScreen({
                               Hint Type
                             </MakeText>
                             <MenuInfoHelp
+                            theme={makeTheme}
                               label="Hint Type help"
                               text="Choose how Hint helps: Direct places a correct digit. Logic highlights a solvable cell. Assist shows candidates and safe numbers. Escalate steps through help levels."
                             />
@@ -1479,7 +1619,9 @@ export function UltimateGameScreen({
         {/* Auto-Resume Overlay (latest Make): masks the puzzle after background/visibility auto-pause */}
         {autoResumeNeeded ? (
           <Pressable
+            ref={autoResumeOverlayRef}
             accessibilityRole="none"
+            accessibilityViewIsModal
             style={{
               position: 'absolute',
               left: 0,
@@ -1722,6 +1864,10 @@ export function UltimateGameScreen({
                     }
                     return counts;
                   }, [puzzle])}
+                  // Tapping the digit already in the selected cell clears that cell (the only touch
+                  // clear affordance in the design), so that key must never be locked out by the
+                  // "all nine placed" rule — a wrong ninth entry would otherwise trap itself.
+                  selectedCellDigit={selectedIndex != null && !givensMask[selectedIndex] ? puzzle[selectedIndex] ?? null : null}
                   disabled={isComplete || (!lockMode && selectedIndex == null)}
                   onDigit={(d) => {
                     if (lockMode) {

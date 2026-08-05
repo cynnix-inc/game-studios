@@ -14,10 +14,15 @@ import { getDailyAroundYou, getDailyTop100, type DailyLeaderboardRow } from '../
 import { getSettingsToggles } from '../../services/settingsModel';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import { usePlayerStore } from '../../state/usePlayerStore';
+import { formatElapsedSecondsMMSS } from './game/formatTime';
 
+/** Same m:ss format the in-game timer uses, so a run reads identically on every screen. */
 function formatMs(ms: number): string {
-  return `${Math.round(ms / 1000)}s`;
+  return formatElapsedSecondsMMSS(Math.floor(ms / 1000));
 }
+
+/** How many top rows the board renders before the pinned "your rank" card. */
+const VISIBLE_ROW_COUNT = 25;
 
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -85,6 +90,86 @@ function StatusCard({ icon, title, body }: { icon: React.ReactNode; title: strin
   );
 }
 
+function LeaderboardRowCard({
+  row,
+  isMe,
+  zenModeEnabled,
+}: {
+  row: DailyLeaderboardRow;
+  isMe: boolean;
+  zenModeEnabled: boolean;
+}) {
+  const { theme: makeTheme } = useMakeTheme();
+  const isTop = row.rank <= 3;
+  const badge =
+    row.rank === 1 ? (
+      <Crown width={18} height={18} color={makeTheme.accentWarm} />
+    ) : row.rank === 2 || row.rank === 3 ? (
+      <Medal width={18} height={18} color={makeTheme.accentWarm} />
+    ) : null;
+  const name = row.display_name ?? 'Player';
+
+  return (
+    <MakeCard style={isMe ? { borderRadius: 18, borderColor: makeTheme.accent } : { borderRadius: 18 }}>
+      <View style={{ padding: 12 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+            <View style={{ width: 28, alignItems: 'center' }}>
+              {badge ?? (
+                <MakeText weight="bold" style={{ fontSize: 16, fontVariant: ['tabular-nums'] }}>
+                  {row.rank}
+                </MakeText>
+              )}
+            </View>
+            <View
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                borderWidth: 1,
+                borderColor: makeTheme.card.border,
+                backgroundColor: makeTheme.input.background,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <MakeText weight="bold">{initials(name)}</MakeText>
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {isTop ? (
+                  <MakeText weight="bold" style={{ fontSize: 13, color: makeTheme.accentWarm, fontVariant: ['tabular-nums'] }}>
+                    #{row.rank}
+                  </MakeText>
+                ) : null}
+                <MakeText weight={isTop ? 'bold' : 'semibold'} numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {name}
+                </MakeText>
+              </View>
+              <MakeText tone="secondary" numberOfLines={1} style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>
+                {zenModeEnabled
+                  ? `Score ${formatMs(row.score_ms)}`
+                  : `Score ${formatMs(row.score_ms)} • Time ${formatMs(row.raw_time_ms)}`}
+              </MakeText>
+            </View>
+          </View>
+
+          <View style={{ alignItems: 'flex-end' }}>
+            <MakeText weight="semibold" style={{ fontVariant: ['tabular-nums'] }}>
+              {formatMs(row.score_ms)}
+            </MakeText>
+            {zenModeEnabled ? null : (
+              <MakeText tone="muted" style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>
+                mistakes {row.mistakes_count} • hints {row.hints_used_count}
+              </MakeText>
+            )}
+          </View>
+        </View>
+      </View>
+    </MakeCard>
+  );
+}
+
 export function UltimateLeaderboardScreen({ onBack }: { onBack: () => void }) {
   const { theme: makeTheme } = useMakeTheme();
   const todayKey = nowUtcDateKey(Date.now());
@@ -94,10 +179,15 @@ export function UltimateLeaderboardScreen({ onBack }: { onBack: () => void }) {
   const signedIn = usePlayerStore((s) => s.profile?.mode === 'supabase');
 
   const [rows, setRows] = React.useState<DailyLeaderboardRow[]>([]);
-  const [status, setStatus] = React.useState<'idle' | 'loading' | 'error' | 'unavailable'>('idle');
+  // Starts at 'loading': the fetch effect runs after the first paint, and an 'idle'
+  // start briefly rendered the "No scores yet today" card before loading even began.
+  const [status, setStatus] = React.useState<'idle' | 'loading' | 'error' | 'unavailable'>('loading');
   // The leaderboard's player_id is a players-table id (not the auth user id), so the only
   // reliable way to highlight "you" is the same lookup the around-you endpoint performs.
   const [mePlayerId, setMePlayerId] = React.useState<string | null>(null);
+  // The around-you lookup already returns the player's own ranked row; keep it so players
+  // outside the visible top rows can still see where they stand.
+  const [meRow, setMeRow] = React.useState<DailyLeaderboardRow | null>(null);
 
   React.useEffect(() => {
     if (isVisualTest()) {
@@ -135,6 +225,7 @@ export function UltimateLeaderboardScreen({ onBack }: { onBack: () => void }) {
     if (isVisualTest()) return;
     if (!signedIn) {
       setMePlayerId(null);
+      setMeRow(null);
       return;
     }
     let cancelled = false;
@@ -142,16 +233,28 @@ export function UltimateLeaderboardScreen({ onBack }: { onBack: () => void }) {
       try {
         const res = await getDailyAroundYou({ utcDate: todayKey, tab: 'score', window: 0 });
         if (cancelled) return;
-        setMePlayerId(res.ok ? res.mePlayerId : null);
+        if (!res.ok) {
+          setMePlayerId(null);
+          setMeRow(null);
+          return;
+        }
+        setMePlayerId(res.mePlayerId);
+        // window: 0 returns exactly the player's own ranked row (empty if they haven't played today).
+        setMeRow(res.rows.find((r) => r.player_id === res.mePlayerId) ?? null);
       } catch {
         if (cancelled) return;
         setMePlayerId(null);
+        setMeRow(null);
       }
     })();
     return () => {
       cancelled = true;
     };
   }, [signedIn, todayKey]);
+
+  const visibleRows = rows.slice(0, VISIBLE_ROW_COUNT);
+  const pinnedMeRow =
+    meRow != null && !visibleRows.some((r) => r.player_id === meRow.player_id) ? meRow : null;
 
   return (
     <MakeScreen style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
@@ -192,7 +295,7 @@ export function UltimateLeaderboardScreen({ onBack }: { onBack: () => void }) {
             title="Leaderboards aren’t available offline"
           />
         ) : null}
-        {status === 'idle' && rows.length === 0 ? (
+        {status === 'idle' && rows.length === 0 && pinnedMeRow == null ? (
           <StatusCard
             icon={<Trophy width={24} height={24} color={makeTheme.accentWarm} />}
             title="No scores yet today"
@@ -202,80 +305,27 @@ export function UltimateLeaderboardScreen({ onBack }: { onBack: () => void }) {
 
         <View style={{ gap: 10 }}>
           {status === 'idle'
-            ? rows.slice(0, 25).map((r) => {
-                const isTop = r.rank <= 3;
-                const isMe = mePlayerId != null && r.player_id === mePlayerId;
-                const badge =
-                  r.rank === 1 ? (
-                    <Crown width={18} height={18} color={makeTheme.accentWarm} />
-                  ) : r.rank === 2 || r.rank === 3 ? (
-                    <Medal width={18} height={18} color={makeTheme.accentWarm} />
-                  ) : null;
-                const name = r.display_name ?? 'Player';
-
-                return (
-                  <MakeCard
-                    key={`${r.utc_date}-${r.rank}`}
-                    style={isMe ? { borderRadius: 18, borderColor: makeTheme.accent } : { borderRadius: 18 }}
-                  >
-                    <View style={{ padding: 12 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                          <View style={{ width: 28, alignItems: 'center' }}>
-                            {badge ?? (
-                              <MakeText weight="bold" style={{ fontSize: 16, fontVariant: ['tabular-nums'] }}>
-                                {r.rank}
-                              </MakeText>
-                            )}
-                          </View>
-                          <View
-                            style={{
-                              width: 44,
-                              height: 44,
-                              borderRadius: 22,
-                              borderWidth: 1,
-                              borderColor: makeTheme.card.border,
-                              backgroundColor: makeTheme.input.background,
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            <MakeText weight="bold">{initials(name)}</MakeText>
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                              {isTop ? (
-                                <MakeText weight="bold" style={{ fontSize: 13, color: makeTheme.accentWarm, fontVariant: ['tabular-nums'] }}>
-                                  #{r.rank}
-                                </MakeText>
-                              ) : null}
-                              <MakeText weight={isTop ? 'bold' : 'semibold'} numberOfLines={1} style={{ flexShrink: 1 }}>
-                                {name}
-                              </MakeText>
-                            </View>
-                            <MakeText tone="secondary" numberOfLines={1} style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>
-                              {zenModeEnabled ? `Score ${formatMs(r.score_ms)}` : `Score ${formatMs(r.score_ms)} • Time ${formatMs(r.raw_time_ms)}`}
-                            </MakeText>
-                          </View>
-                        </View>
-
-                        <View style={{ alignItems: 'flex-end' }}>
-                          <MakeText weight="semibold" style={{ fontVariant: ['tabular-nums'] }}>
-                            {formatMs(r.score_ms)}
-                          </MakeText>
-                          {zenModeEnabled ? null : (
-                            <MakeText tone="muted" style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>
-                              mistakes {r.mistakes_count} • hints {r.hints_used_count}
-                            </MakeText>
-                          )}
-                        </View>
-                      </View>
-                    </View>
-                  </MakeCard>
-                );
-              })
+            ? visibleRows.map((r) => (
+                <LeaderboardRowCard
+                  key={`${r.utc_date}-${r.rank}`}
+                  row={r}
+                  isMe={mePlayerId != null && r.player_id === mePlayerId}
+                  zenModeEnabled={zenModeEnabled}
+                />
+              ))
             : null}
         </View>
+
+        {/* Ranked outside the visible rows: show the player their own standing rather than
+            nothing at all (the data is already fetched by the around-you lookup). */}
+        {status === 'idle' && pinnedMeRow ? (
+          <View style={{ gap: 6, marginTop: 12 }}>
+            <MakeText tone="muted" style={{ fontSize: 12 }}>
+              Your rank
+            </MakeText>
+            <LeaderboardRowCard row={pinnedMeRow} isMe zenModeEnabled={zenModeEnabled} />
+          </View>
+        ) : null}
 
         <View style={{ height: theme.spacing.lg }} />
       </View>

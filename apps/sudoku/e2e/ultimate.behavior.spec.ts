@@ -162,8 +162,8 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     let startLabel: string | null = null;
     for (let r = 1; r <= 3 && !startLabel; r++) {
       for (let c = 1; c <= 3 && !startLabel; c++) {
-        const label = `Cell row ${r} column ${c}`;
-        const cell = page.getByRole('button', { name: new RegExp(`^${label}(, given)?(, selected)?$`) });
+        const label = `Cell row ${r}, column ${c}`;
+        const cell = page.getByRole('button', { name: new RegExp(`^${label},`) });
         const aria = (await cell.first().getAttribute('aria-label')) ?? '';
         if (!aria.includes('given')) startLabel = label;
       }
@@ -171,9 +171,9 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     expect(startLabel, 'Expected at least one editable cell in the 3x3 top-left region').not.toBeNull();
 
     // Select the start cell and enter a digit
-    const startCell = page.getByRole('button', { name: new RegExp(`^${startLabel}(, selected)?$`) });
+    const startCell = page.getByRole('button', { name: new RegExp(`^${startLabel},`) });
     await startCell.click();
-    await page.getByRole('button', { name: 'Digit 5' }).click();
+    await page.getByRole('button', { name: new RegExp('^Digit 5(,|$)') }).click();
 
     // Sanity: digit was applied (avoids false positives if keypad is disabled).
     await expect(startCell).toContainText('5');
@@ -197,14 +197,14 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await page.getByRole('button', { name: 'Lock' }).click();
 
     // Choose a locked digit (should not require a selected cell).
-    await page.getByRole('button', { name: 'Digit 5' }).click();
+    await page.getByRole('button', { name: new RegExp('^Digit 5(,|$)') }).click();
 
     // Find an editable empty cell in the top-left region.
     let targetLabel: string | null = null;
     for (let r = 1; r <= 3 && !targetLabel; r++) {
       for (let c = 1; c <= 3 && !targetLabel; c++) {
-        const label = `Cell row ${r} column ${c}`;
-        const cell = page.getByRole('button', { name: new RegExp(`^${label}(, given)?(, selected)?$`) });
+        const label = `Cell row ${r}, column ${c}`;
+        const cell = page.getByRole('button', { name: new RegExp(`^${label},`) });
         const aria = (await cell.first().getAttribute('aria-label')) ?? '';
         if (aria.includes('given')) continue;
         const text = ((await cell.first().textContent()) ?? '').trim();
@@ -231,8 +231,8 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     let filledLabel: string | null = null;
     for (let r = 1; r <= 3 && !filledLabel; r++) {
       for (let c = 1; c <= 3 && !filledLabel; c++) {
-        const label = `Cell row ${r} column ${c}`;
-        const cell = page.getByRole('button', { name: new RegExp(`^${label}(, given)?(, selected)?$`) });
+        const label = `Cell row ${r}, column ${c}`;
+        const cell = page.getByRole('button', { name: new RegExp(`^${label},`) });
         const aria = (await cell.first().getAttribute('aria-label')) ?? '';
         if (aria.includes('given')) continue;
         const text = ((await cell.first().textContent()) ?? '').trim();
@@ -244,7 +244,7 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
 
     const filledCell = page.getByRole('button', { name: new RegExp(`^${filledLabel}(, selected)?$`) });
     await filledCell.click();
-    await page.getByRole('button', { name: 'Digit 7' }).click();
+    await page.getByRole('button', { name: new RegExp('^Digit 7(,|$)') }).click();
     await expect(filledCell).toContainText('7');
 
     // Enable lock mode.
@@ -258,9 +258,9 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     let targetLabel: string | null = null;
     for (let r = 1; r <= 3 && !targetLabel; r++) {
       for (let c = 1; c <= 3 && !targetLabel; c++) {
-        const label = `Cell row ${r} column ${c}`;
+        const label = `Cell row ${r}, column ${c}`;
         if (label === filledLabel) continue;
-        const cell = page.getByRole('button', { name: new RegExp(`^${label}(, given)?(, selected)?$`) });
+        const cell = page.getByRole('button', { name: new RegExp(`^${label},`) });
         const aria = (await cell.first().getAttribute('aria-label')) ?? '';
         if (aria.includes('given')) continue;
         const text = ((await cell.first().textContent()) ?? '').trim();
@@ -275,16 +275,19 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(target).toContainText('7');
   });
 
-  test('settings has core sections shown in Make (Gameplay, Grid Customization, Audio, Preferences)', async ({ page }) => {
+  test('settings has core sections shown in Make (Gameplay, Grid Customization, Preferences)', async ({ page }) => {
     await gotoMenu(page);
     await page.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByText('Settings', { exact: true })).toBeVisible();
 
-    // Sections from Make Settings
+    // Sections from Make Settings.
     await expect(page.getByText('Gameplay', { exact: true })).toBeVisible();
     await expect(page.getByText('Grid Customization', { exact: true })).toBeVisible();
-    await expect(page.getByText('Audio', { exact: true })).toBeVisible();
     await expect(page.getByText('Preferences', { exact: true })).toBeVisible();
+    // The Audio section is deliberately absent: sound, music and haptics
+    // controls were removed because nothing consumed them. It should return
+    // only when there is real audio behind it.
+    await expect(page.getByText('Audio', { exact: true })).toHaveCount(0);
   });
 
   test('menu tiles navigate to Stats/Profile/Leaderboard (no disabled placeholders)', async ({ page }) => {

@@ -9,6 +9,10 @@ export type SudokuMoveKind =
   | 'pause'
   | 'resume'
   | 'complete'
+  // Terminal failure (lives exhausted). Without this kind a merged log folds a
+  // failed run back into 'running', which would let a player who ran out of
+  // lives keep playing and submit a ranked score.
+  | 'fail'
   | 'mistake'
   | 'hint';
 
@@ -28,7 +32,7 @@ export type SudokuFoldedState = {
   puzzle: number[];
   notes: Array<Set<number>>;
   runTimer: RunTimer;
-  runStatus: 'running' | 'paused' | 'completed';
+  runStatus: 'running' | 'paused' | 'completed' | 'failed';
   completedAtMs: number | null;
   completionClientSubmissionId: string | null;
   mistakesCount: number;
@@ -71,12 +75,25 @@ export function mergeMoveLogs(a: readonly SudokuMove[], b: readonly SudokuMove[]
   return out;
 }
 
+/**
+ * Replays a merged move log into a single state.
+ *
+ * Two rules keep a merged log from corrupting a finished run:
+ * - Once the run is terminal ('completed' or 'failed'), NO further move is
+ *   applied — including board edits. A second device's later-timestamped
+ *   `set`/`clear` must not mutate a completed board.
+ * - When `initial.givensMask` is supplied, board edits (values and notes) on
+ *   given cells are ignored, so a corrupt or hostile remote move cannot blank a
+ *   given. Callers that have the mask should always pass it.
+ */
 export function foldMovesToState(
-  initial: { startedAtMs: number; puzzle?: readonly number[] },
+  initial: { startedAtMs: number; puzzle?: readonly number[]; givensMask?: readonly boolean[] },
   moves: readonly SudokuMove[],
 ): SudokuFoldedState {
   const puzzle = (initial.puzzle ? [...initial.puzzle] : Array.from({ length: 81 }, () => 0)) as number[];
   const notes = Array.from({ length: 81 }, () => new Set<number>());
+  const givensMask = initial.givensMask;
+  const isGiven = (idx: number): boolean => givensMask?.[idx] === true;
 
   let runTimer = createRunTimer(initial.startedAtMs);
   let runStatus: SudokuFoldedState['runStatus'] = 'running';
@@ -89,10 +106,16 @@ export function foldMovesToState(
   for (const raw of moves) {
     if (raw.schemaVersion !== 1) continue;
 
+    // Once a run is terminal nothing else can change it — not the timer, not
+    // the counters, and not the board.
+    const isTerminal = runStatus === 'completed' || runStatus === 'failed';
+    if (isTerminal) continue;
+
     switch (raw.kind) {
       case 'set': {
         if (!isFiniteInt(raw.cell) || !isFiniteInt(raw.value)) break;
         const idx = clampCellIndex(raw.cell);
+        if (isGiven(idx)) break;
         const v = clampDigit(raw.value);
         if (v === 0) break;
         puzzle[idx] = v;
@@ -101,12 +124,14 @@ export function foldMovesToState(
       case 'clear': {
         if (!isFiniteInt(raw.cell)) break;
         const idx = clampCellIndex(raw.cell);
+        if (isGiven(idx)) break;
         puzzle[idx] = 0;
         break;
       }
       case 'note_add': {
         if (!isFiniteInt(raw.cell) || !isFiniteInt(raw.value)) break;
         const idx = clampCellIndex(raw.cell);
+        if (isGiven(idx)) break;
         const v = clampDigit(raw.value);
         if (v === 0) break;
         const set = notes[idx];
@@ -117,6 +142,7 @@ export function foldMovesToState(
       case 'note_remove': {
         if (!isFiniteInt(raw.cell) || !isFiniteInt(raw.value)) break;
         const idx = clampCellIndex(raw.cell);
+        if (isGiven(idx)) break;
         const v = clampDigit(raw.value);
         if (v === 0) break;
         const set = notes[idx];
@@ -125,31 +151,31 @@ export function foldMovesToState(
         break;
       }
       case 'pause': {
-        if (runStatus === 'completed') break;
         runTimer = pauseRunTimer(runTimer, raw.ts);
         runStatus = 'paused';
         break;
       }
       case 'resume': {
-        if (runStatus === 'completed') break;
         runTimer = resumeRunTimer(runTimer, raw.ts);
         runStatus = 'running';
         break;
       }
       case 'complete': {
-        if (runStatus === 'completed') break;
         runTimer = pauseRunTimer(runTimer, raw.ts);
         runStatus = 'completed';
         completedAtMs = raw.ts;
         completionClientSubmissionId = typeof raw.clientSubmissionId === 'string' ? raw.clientSubmissionId : null;
         break;
       }
+      case 'fail': {
+        runTimer = pauseRunTimer(runTimer, raw.ts);
+        runStatus = 'failed';
+        break;
+      }
       case 'mistake':
-        if (runStatus === 'completed') break;
         mistakesCount += 1;
         break;
       case 'hint':
-        if (runStatus === 'completed') break;
         if (!raw.hintType) break;
         hintsUsedCount += 1;
         hintBreakdown = { ...hintBreakdown, [raw.hintType]: (hintBreakdown[raw.hintType] ?? 0) + 1 };

@@ -3,5 +3,13 @@
 /_expo/static/*
   Cache-Control: public, max-age=31536000, immutable
 
+# The service worker and the manifest must always be revalidated: a stale copy
+# pins installed clients to the previous deploy's caching rules/icons.
+/sw.js
+  Cache-Control: no-cache
+
+/manifest.webmanifest
+  Cache-Control: no-cache
+
 /*
   X-Content-Type-Options: nosniff

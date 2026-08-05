@@ -6,6 +6,7 @@ import {
   isSudokuStatsV2,
   isSudokuStatsV3,
   mergeStatsV3,
+  statsV3NeedsPush,
   type BucketAggV3,
   type RunAggV3,
   type RunModeKey,
@@ -142,25 +143,52 @@ function migrateV2ToV3(v2: SudokuStatsV2): SudokuStatsV3 {
   };
 }
 
+async function bestEffortWriteStats(data: SudokuStatsV3): Promise<void> {
+  try {
+    await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data });
+  } catch {
+    // Storage full/blocked: keep the in-memory value rather than failing the caller.
+    // Boot, run recording and the Stats screen must all survive an unwritable device.
+  }
+}
+
+/**
+ * Load stats. NEVER throws: this runs at boot and inside every run recorder, so a corrupt or
+ * unwritable stats value must degrade to defaults instead of stranding the app or silently
+ * stopping all stats recording.
+ */
 export async function loadLocalStats(): Promise<SudokuStatsV3> {
   const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
-  const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
-  const parsed = saved?.data;
+  let parsed: unknown = undefined;
+  try {
+    const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
+    parsed = saved?.data;
+  } catch {
+    parsed = undefined;
+  }
   if (isSudokuStatsV3(parsed)) return parsed;
   if (isSudokuStatsV2(parsed)) {
     const migrated = migrateV2ToV3(parsed);
-    await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data: migrated });
+    await bestEffortWriteStats(migrated);
     return migrated;
   }
   if (isSudokuStatsV1(parsed)) {
     const migrated = migrateV1ToV3(parsed, deviceId);
-    await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data: migrated });
+    await bestEffortWriteStats(migrated);
     return migrated;
   }
 
   const created = defaultStatsV3(deviceId);
-  await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data: created });
+  await bestEffortWriteStats(created);
   return created;
+}
+
+/**
+ * Drop this device's stats document. Used on sign-out so the next account that signs in on a
+ * shared device does not inherit (and upload) the previous account's play history.
+ */
+export async function clearLocalStats(): Promise<void> {
+  await saveService.local.clear(GAME_KEY, SLOT);
 }
 
 async function writeLocalStats(next: SudokuStatsV3): Promise<void> {
@@ -176,7 +204,9 @@ async function updateStats(mutator: (prev: SudokuStatsV3) => SudokuStatsV3): Pro
     updatedAtMs: Date.now(),
     updatedByDeviceId: deviceId,
   };
-  await writeLocalStats(stamped);
+  // Recorders are fire-and-forget from the game screens: never turn an unwritable device into
+  // an unhandled rejection.
+  await bestEffortWriteStats(stamped);
   return stamped;
 }
 
@@ -371,10 +401,17 @@ export async function syncStatsOnce(): Promise<void> {
   }
 
   const winner = remote ? mergeStatsV3(local, remote) : local;
-  if (winner !== local) await writeLocalStats(winner);
+  if (winner !== local) {
+    try {
+      await writeLocalStats(winner);
+    } catch {
+      // Local storage unavailable; the merged document is still pushed below.
+    }
+  }
 
-  // If local is newer (or remote missing), push local.
-  if (!remote || winner === local) {
+  // Push whenever the merged document carries anything the remote row is missing.
+  // (Identity comparison cannot work here: mergeStatsV3 always returns a fresh object.)
+  if (!remote || statsV3NeedsPush(winner, remote)) {
     await pushSave(SLOT, winner);
   }
 }

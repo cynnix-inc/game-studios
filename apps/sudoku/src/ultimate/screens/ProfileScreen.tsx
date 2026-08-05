@@ -12,6 +12,8 @@ import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { signOutAll } from '../../services/auth';
 import { isSupabaseConfigured } from '../../services/backendConfig';
+import { clearLocalAccountScopedData } from '../../services/cloudSaveSync';
+import { clearStoredProfile } from '../../services/profileStorage';
 import { loadLocalStats } from '../../services/stats';
 import { summarizeStats, winRatePct, type StatsSummary } from '../../services/statsSummary';
 import { getSettingsToggles } from '../../services/settingsModel';
@@ -153,7 +155,18 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
               onPress={async () => {
                 try {
                   await signOutAll();
+                } catch {
+                  // Offline/server failure: the local session is cleared regardless, so the user
+                  // is genuinely signed out on this device.
                 } finally {
+                  // Account-scoped data must not survive into whoever signs in next on this
+                  // device (in-progress puzzle, queued daily scores, stats).
+                  try {
+                    await clearLocalAccountScopedData();
+                    await clearStoredProfile();
+                  } catch {
+                    // Best-effort cleanup; never block sign-out.
+                  }
                   setProfile(null);
                 }
               }}

@@ -258,6 +258,22 @@ function countMoves(moves: SudokuMove[]) {
   return { setCount, clearCount, noteAddCount, noteRemoveCount };
 }
 
+/**
+ * Monotonic token for daily payload loads.
+ *
+ * A daily load can stay in flight for a long time (manifest + payload, each retried across two
+ * base URLs). Without a token, a slow response that resolves after the player already started a
+ * different run would overwrite the live board (moves, timer and undo history included).
+ * Every code path that installs a new board bumps this; `loadDaily` bails out when its captured
+ * token is no longer current.
+ */
+let dailyLoadToken = 0;
+
+function beginBoardInstall(): number {
+  dailyLoadToken += 1;
+  return dailyLoadToken;
+}
+
 const initial = (() => {
   // Important: the legacy `generate()` does not enforce uniqueness. Keep our initial state unique.
   // Use a deterministic seed so tests and snapshots remain stable.
@@ -389,6 +405,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   newPuzzle: (difficulty = get().difficulty, meta) => {
     // Starting a new run implicitly abandons the current one if the player has taken at least one action.
     recordAbandonedIfStarted();
+    // Invalidate any daily payload still in flight: it must not overwrite this fresh board.
+    beginBoardInstall();
     const pick = freePlayPacksService.getPuzzleSync(difficulty);
     const givensMask = pick.puzzle.map((v) => v !== 0);
     const nowMs = Date.now();
@@ -430,9 +448,18 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   loadDaily: async (dateKey) => {
     // Starting a daily run implicitly abandons the current one if the player has taken at least one action.
-    recordAbandonedIfStarted();
+    // Exception: resuming/restarting the SAME daily date goes through this same path, and recording the
+    // run you are about to continue as "abandoned" would inflate the abandoned counter and Play Time on
+    // every menu round-trip.
+    const s0 = get();
+    const isSameDailyRun = s0.mode === 'daily' && s0.dailyDateKey === dateKey;
+    if (!isSameDailyRun) recordAbandonedIfStarted();
+    const token = beginBoardInstall();
     set({ dailyLoad: { status: 'loading' }, dailySource: null });
     const res = await loadDailyByDateKey(dateKey);
+    // A newer load (or a new free-play run) started while this request was in flight: drop the response
+    // instead of overwriting whatever board the player is looking at now.
+    if (token !== dailyLoadToken) return;
     if (!res.ok) {
       set({ mode: 'daily', dailyDateKey: dateKey, dailyLoad: { status: 'unavailable', reason: res.reason }, dailySource: null });
       return;
@@ -775,7 +802,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   },
 
   hintRevealCellValue: () => {
-    const { selectedIndex, puzzle, givensMask, solution, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
+    const { selectedIndex, puzzle, givensMask, solution, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus, undoStack } = get();
     if (runStatus !== 'running') return;
     if (selectedIndex == null) return;
     if (givensMask[selectedIndex]) return;
@@ -810,6 +837,11 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       hintBreakdown: nextBreakdown,
       revision: deviceId ? revision + 2 : revision,
       moves: nextMoves,
+      // A revealed digit is a first-class board mutation: it must be undoable, and it must invalidate
+      // the redo stack. Otherwise a stale redo overwrites the revealed digit (the player already paid
+      // the hint penalty for it) and an undo wipes it while the penalty stays on the score.
+      undoStack: [...undoStack, { kind: 'cell', cell: selectedIndex, prev: existingValue ?? 0, next: correctValue }],
+      redoStack: [],
     });
 
     const solved = next.every((v, i) => v !== 0 && v === solution[i]);
@@ -917,9 +949,13 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       ? [...moves, { schemaVersion: 1, device_id: deviceId, rev: revision + 1, ts, kind: 'hint', hintType: 'explain_technique' }]
       : moves;
 
+    // Logic is the "teach me" hint and is priced far below Direct (explain_technique vs
+    // reveal_cell_value). It must therefore point at the reasoning, never state the placement:
+    // naming the digit here would sell a Direct reveal at a quarter of its score penalty, and the
+    // ranked daily leaderboard compares both strategies against each other.
     const explanation =
       chosenCandidates.size === 1
-        ? `This cell has only one possible value: ${Array.from(chosenCandidates)[0]}.`
+        ? "Naked single: every other value already appears in this cell's row, column, or 3×3 box. Scan those three groups to find the one value still missing."
         : `Try this cell next. Candidates: ${Array.from(chosenCandidates).join(', ')}.`;
 
     set({
@@ -1044,6 +1080,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   hydrateFromSave: (serializedPuzzle, serializedSolution, givensMask, meta) => {
     const nowMs = Date.now();
+    // Restoring a save installs a board: invalidate any daily payload still in flight.
+    beginBoardInstall();
     const baseMoves = meta?.moves ?? [];
     const startedAtMs =
       meta?.runTimer?.startedAtMs ??
@@ -1063,7 +1101,11 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       runId: meta?.runId ?? newRunId(),
       statsStartedCounted: meta?.statsStartedCounted ?? false,
       zenModeAtStart: meta?.zenModeAtStart ?? null,
-      deviceId: meta?.deviceId ?? null,
+      // NOTE: deliberately NOT restoring meta.deviceId. The store's deviceId is this install's id
+      // (set once at boot) and every stats write is keyed by it. Adopting a save's id — e.g. a save
+      // pulled from another device, or a legacy save with no id at all — would file this device's
+      // stats under a foreign device entry (merge then discards one side) and, when null, silently
+      // stop the move log / autosave from advancing. Saved moves keep their original attribution.
       revision: meta?.revision ?? 0,
       moves: baseMoves,
       puzzle: (folded?.puzzle ?? parseGrid(serializedPuzzle)) as unknown as Grid,

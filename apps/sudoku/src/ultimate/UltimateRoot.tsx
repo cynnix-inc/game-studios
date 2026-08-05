@@ -22,6 +22,7 @@ import { syncSignedInSaveSlotsOnce } from '../services/cloudSaveSync';
 import { useDevModeStore } from '../state/useDevModeStore';
 import { isDevToolsAllowed } from '../services/runtimeEnv';
 import { UltimateDeveloperMenuOverlay } from './components/UltimateDeveloperMenuOverlay';
+import { PwaInstallHint } from './components/pwa/PwaInstallHint';
 
 /**
  * Design-faithful container for the Figma Make UI.
@@ -163,6 +164,15 @@ export function UltimateRoot() {
     };
   }, []);
 
+  // A session can end while the player is mid-puzzle: they sign out in another tab
+  // (broadcast SIGNED_OUT), or a refresh token gets revoked because they signed out
+  // on another device. `SIGN_OUT` forces the menu, which would pull the board out
+  // from under them mid-move. The puzzle is entirely local and plays fine signed
+  // out, so hold the UI reaction while the game screen is up and apply it when they
+  // leave — they land on the signed-out menu naturally.
+  // (Deliberate sign-out lives on the Profile screen, so this never blocks it.)
+  const holdSignOutForRun = state.screen === 'game';
+
   // Mirror auth state from the real profile into the local UI state machine.
   React.useEffect(() => {
     if (profile?.mode === 'supabase') {
@@ -172,10 +182,11 @@ export function UltimateRoot() {
       }
       return;
     }
-    if (state.isAuthenticated) {
-      dispatch({ type: 'SIGN_OUT' });
-    }
-  }, [profile, state.isAuthenticated, state.username]);
+    if (!state.isAuthenticated) return;
+    // Re-runs when `holdSignOutForRun` flips false, so the deferred sign-out lands then.
+    if (holdSignOutForRun) return;
+    dispatch({ type: 'SIGN_OUT' });
+  }, [profile, state.isAuthenticated, state.username, holdSignOutForRun]);
 
   // Placeholder container: real screens will be introduced in the next todo.
   const devMenuOpen = useDevModeStore((s) => s.open);
@@ -367,6 +378,8 @@ export function UltimateRoot() {
           </View>
         </View>
       ) : null}
+      {/* Web-only, and only when the browser says the app is actually installable. */}
+      <PwaInstallHint enabled={state.screen === 'menu'} />
       <UltimateDeveloperMenuOverlay open={devMenuOpen} onClose={closeDevMenu} />
     </>
   );

@@ -219,6 +219,22 @@ export function isSudokuStatsV3(v: unknown): v is SudokuStatsV3 {
   return true;
 }
 
+/**
+ * Does `merged` hold anything the remote document does not already have?
+ *
+ * `mergeStatsV3` always allocates a new object, so identity checks (`merged === local`) can never
+ * decide this — using one meant cloud stats froze at the first-ever synced snapshot.
+ */
+export function statsV3NeedsPush(merged: SudokuStatsV3, remote: SudokuStatsV3): boolean {
+  if (merged.updatedAtMs > remote.updatedAtMs) return true;
+  for (const [deviceId, dev] of Object.entries(merged.devices)) {
+    const remoteDev = remote.devices[deviceId];
+    if (!remoteDev) return true;
+    if (dev.updatedAtMs > remoteDev.updatedAtMs) return true;
+  }
+  return false;
+}
+
 export function mergeStatsV3(local: SudokuStatsV3, remote: SudokuStatsV3): SudokuStatsV3 {
   const devices: Record<string, SudokuStatsDeviceV3> = { ...local.devices };
   for (const [deviceId, remoteDev] of Object.entries(remote.devices)) {

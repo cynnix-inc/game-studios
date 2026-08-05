@@ -1,20 +1,6 @@
 import React from 'react';
 import { Modal, Platform, Pressable, useWindowDimensions, View } from 'react-native';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Bell,
-  ChevronDown,
-  Gamepad2,
-  Grid3x3,
-  Info,
-  Lightbulb,
-  Maximize2,
-  Music,
-  Palette,
-  Volume2,
-  Vibrate,
-} from 'lucide-react-native';
+import { ArrowLeft, ArrowRight, ChevronDown, Gamepad2, Grid3x3, Info, Lightbulb, Maximize2, Palette } from 'lucide-react-native';
 
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeCard } from '../../components/make/MakeCard';
@@ -26,12 +12,9 @@ import { usePlayerStore } from '../../state/usePlayerStore';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
 import {
-  AUDIO_LIMITS,
-  getAudioSettings,
   getGameplaySettings,
   getSettingsToggles,
   type HintMode,
-  setAudioSettings,
   setGameplaySettings,
   setSettingsToggles,
 } from '../../services/settingsModel';
@@ -90,6 +73,9 @@ function InfoHelp({ text, label }: { text: string; label: string }) {
   const [open, setOpen] = React.useState(false);
   const [pinned, setPinned] = React.useState(false);
   const { theme: makeTheme } = useMakeTheme();
+  const { width: viewportWidth } = useWindowDimensions();
+  // 280 is the design width, but it overflows the card (and gets clipped) on a 320px screen.
+  const tooltipWidth = Math.max(180, Math.min(280, viewportWidth - 96));
 
   if (Platform.OS === 'web') {
     const isShown = open || pinned;
@@ -123,7 +109,7 @@ function InfoHelp({ text, label }: { text: string; label: string }) {
               position: 'absolute',
               top: 22,
               left: 0,
-              width: 280,
+              width: tooltipWidth,
               paddingHorizontal: 10,
               paddingVertical: 8,
               borderRadius: 12,
@@ -334,7 +320,6 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
   }
 
   const toggles = getSettingsToggles(settings);
-  const audio = getAudioSettings(settings);
   const gameplay = getGameplaySettings(settings);
   const zenDisabled = toggles.zenMode;
   const hintOptions: readonly [SelectOption<HintMode>, ...SelectOption<HintMode>[]] = [
@@ -478,6 +463,9 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
               </View>
               <Slider
                 accessibilityLabel="Lives limit"
+                // Zen mode means unlimited lives: the control is dimmed, so it must
+                // actually be inert (and announce itself as disabled) too.
+                disabled={zenDisabled}
                 value={gameplay.livesLimit}
                 min={0}
                 max={11}
@@ -534,141 +522,10 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
           </View>
         </MakeCard>
 
-        {/* Audio */}
-        <MakeCard
-          style={[
-            { borderRadius: 16 },
-            Platform.select({
-              web: { boxShadow: '0 20px 50px rgba(0,0,0,0.20)' } as unknown as object,
-              ios: { shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 18, shadowOffset: { width: 0, height: 10 } },
-              android: { elevation: 10 },
-            }),
-          ]}
-        >
-          <View style={{ padding: 20, gap: 16 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <Volume2 width={24} height={24} color={makeTheme.accent} />
-              <MakeText weight="semibold" style={{ fontSize: 20 }}>
-                Audio
-              </MakeText>
-            </View>
-
-            <View style={{ gap: 16 }}>
-              {/* Sound Effects */}
-              <View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <Volume2 width={16} height={16} color={toggles.soundEnabled ? makeTheme.accent : makeTheme.text.muted} />
-                    <MakeText tone={toggles.soundEnabled ? 'secondary' : 'muted'} style={{ fontSize: 14 }}>
-                      Sound Effects
-                    </MakeText>
-                    <MakeSwitch
-                      accessibilityLabel="Sound Effects"
-                      value={toggles.soundEnabled}
-                      onChange={(soundEnabled) => {
-                        const next = setSettingsToggles(settings, { soundEnabled }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                updateLocalSettings(next);
-              }}
-                    />
-                  </View>
-                  {toggles.soundEnabled ? <MakeText style={{ fontSize: 14 }}>{Math.round(audio.soundVolume)}%</MakeText> : null}
-              </View>
-
-            {toggles.soundEnabled ? (
-                  <View>
-                <Slider
-                  accessibilityLabel="Sound volume"
-                  value={audio.soundVolume}
-                  min={AUDIO_LIMITS.volume.min}
-                  max={AUDIO_LIMITS.volume.max}
-                  step={AUDIO_LIMITS.volume.step}
-                  onChange={(soundVolume) => {
-                    const next = setAudioSettings(settings, { soundVolume }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                    updateLocalSettings(next);
-                  }}
-                />
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        0%
-                      </MakeText>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        100%
-                      </MakeText>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-
-              {/* Music */}
-              <View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <Music width={16} height={16} color={toggles.musicEnabled ? makeTheme.accent : makeTheme.text.muted} />
-                    <MakeText tone={toggles.musicEnabled ? 'secondary' : 'muted'} style={{ fontSize: 14 }}>
-                      Music
-                    </MakeText>
-                    <MakeSwitch
-                      accessibilityLabel="Music"
-                      value={toggles.musicEnabled}
-                      onChange={(musicEnabled) => {
-                        const next = setSettingsToggles(settings, { musicEnabled }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                updateLocalSettings(next);
-              }}
-                    />
-                  </View>
-                  {toggles.musicEnabled ? <MakeText style={{ fontSize: 14 }}>{Math.round(audio.musicVolume)}%</MakeText> : null}
-              </View>
-
-            {toggles.musicEnabled ? (
-                  <View>
-                <Slider
-                  accessibilityLabel="Music volume"
-                  value={audio.musicVolume}
-                  min={AUDIO_LIMITS.musicVolume.min}
-                  max={AUDIO_LIMITS.musicVolume.max}
-                  step={AUDIO_LIMITS.musicVolume.step}
-                  onChange={(musicVolume) => {
-                    const next = setAudioSettings(settings, { musicVolume }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                    updateLocalSettings(next);
-                  }}
-                />
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        0%
-                      </MakeText>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        100%
-                      </MakeText>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-
-              <View style={{ height: 1, backgroundColor: makeTheme.card.border, opacity: 0.8 }} />
-
-              {/* Haptics */}
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <Vibrate width={16} height={16} color={toggles.hapticsEnabled ? makeTheme.accent : makeTheme.text.muted} />
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <MakeText tone={toggles.hapticsEnabled ? 'secondary' : 'muted'} style={{ fontSize: 14 }}>
-                      Haptics
-                    </MakeText>
-                    <InfoHelp label="Haptics help" text="Provides tactile feedback when interacting with the game." />
-                  </View>
-                  <MakeSwitch
-                    accessibilityLabel="Haptics"
-                    value={toggles.hapticsEnabled}
-                    onChange={(hapticsEnabled) => {
-                      const next = setSettingsToggles(settings, { hapticsEnabled }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                updateLocalSettings(next);
-              }}
-                  />
-                </View>
-              </View>
-            </View>
-          </View>
-        </MakeCard>
+        {/* Audio controls (sound effects, music, haptics) were removed: nothing in the app
+            produced sound or vibration, so the toggles and volume sliders promised behaviour
+            that did not exist. The persisted settings fields are untouched, so the controls
+            can come back unchanged once audio/haptics are actually implemented. */}
 
         {/* Preferences */}
         <MakeCard
@@ -715,22 +572,9 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
               </View>
             </View>
 
-            <View style={{ height: 1, backgroundColor: makeTheme.card.border, opacity: 0.8 }} />
-
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <Bell width={16} height={16} color={toggles.notificationsEnabled ? makeTheme.accent : makeTheme.text.muted} />
-              <MakeText tone={toggles.notificationsEnabled ? 'secondary' : 'muted'} style={{ fontSize: 14 }}>
-                Push Notifications
-            </MakeText>
-              <MakeSwitch
-                accessibilityLabel="Push Notifications"
-                value={toggles.notificationsEnabled}
-                onChange={(notificationsEnabled) => {
-                  const next = setSettingsToggles(settings, { notificationsEnabled }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                  updateLocalSettings(next);
-                }}
-              />
-            </View>
+            {/* Push Notifications toggle removed for the same reason as the audio controls:
+                the app never requests permission or sends a notification. The persisted
+                field stays put so nothing has to migrate when it is implemented. */}
           </View>
         </MakeCard>
 

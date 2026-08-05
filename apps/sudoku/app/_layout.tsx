@@ -10,7 +10,12 @@ import { loadLocalSettings, syncSettingsOnce } from '../src/services/settings';
 import { loadLocalStats, syncStatsOnce } from '../src/services/stats';
 import { trackEvent } from '../src/services/telemetry';
 import { usePlayerStore } from '../src/state/usePlayerStore';
+import { startPwaWebRuntime } from '../src/ultimate/components/pwa/pwaWebRuntime';
 import { UltimateLoadingScreen } from '../src/ultimate/screens/LoadingScreen';
+
+// Web only, and a no-op during static export (no `window`). Runs at module scope
+// because `beforeinstallprompt` can fire before React has mounted anything.
+startPwaWebRuntime();
 
 function readMinLoadingMs(): number {
   const raw = process.env.EXPO_PUBLIC_ULTIMATE_LOADING_MIN_MS;
@@ -60,7 +65,15 @@ export default function RootLayout() {
         const step = steps[i]!;
         if (cancelled) return;
         setBoot({ status: 'loading', message: step.message, progress01: steps.length ? i / steps.length : null });
-        await step.run();
+        // No boot step may strand the splash screen. Each one degrades to its
+        // own defaults (settings/stats already fail soft internally); a device
+        // with blocked or corrupt storage still reaches a playable menu.
+        try {
+          await step.run();
+        } catch {
+          // Intentionally swallowed: reaching the menu matters more than any
+          // single warm-up step succeeding.
+        }
       }
 
       // Best-effort background sync (auth-dependent); keep UI responsive.

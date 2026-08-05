@@ -45,10 +45,30 @@ export function createSaveService(opts?: { storage?: SaveStorage }): SaveService
   return {
     local: {
       async read<T extends object>(gameKey: string, slot = 'main') {
-        const storage = await getStorage();
-        const raw = await storage.getItem(makeKey(gameKey, slot));
+        // Reads must fail soft: a corrupt or unreadable value must never brick boot,
+        // stats recording, or resume. Callers all handle `null` with safe defaults.
+        const key = makeKey(gameKey, slot);
+        let storage: SaveStorage;
+        let raw: string | null;
+        try {
+          storage = await getStorage();
+          raw = await storage.getItem(key);
+        } catch {
+          return null;
+        }
         if (!raw) return null;
-        return JSON.parse(raw) as GameSave<T>;
+        try {
+          return JSON.parse(raw) as GameSave<T>;
+        } catch {
+          // Corrupt/truncated value (e.g. AsyncStorage truncation on process kill).
+          // Drop it so the slot can self-heal on the next write instead of throwing forever.
+          try {
+            await storage.removeItem(key);
+          } catch {
+            // Best-effort only.
+          }
+          return null;
+        }
       },
       async write<T extends object>(save: Omit<GameSave<T>, 'updatedAtMs'>) {
         const storage = await getStorage();

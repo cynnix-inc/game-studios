@@ -16,6 +16,11 @@ export * from './engine/freePlayPacksValidation';
 export * from './engine/puzzleContract';
 export * from './engine/uniqueness';
 export * from './engine/techniqueSolver/subset';
+export * from './engine/rng';
+export * from './engine/fastSolve';
+export * from './engine/techniqueSolver/contract';
+export * from './engine/techniqueSolver/rate';
+export * from './engine/generatorRated';
 
 
 

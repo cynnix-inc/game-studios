@@ -15,6 +15,7 @@ import { loadDailyByDateKey } from '../../services/daily';
 import { readDailyCompletionIndex } from '../../services/dailyCompletion';
 import { getSettingsToggles } from '../../services/settingsModel';
 import { useSettingsStore } from '../../state/useSettingsStore';
+import { computeDailyStreak } from './daily/streakModel';
 
 /** Derive an rgba() string from a #RRGGBB theme token (keeps accents theme-driven). */
 function withAlpha(hex: string, alpha: number): string {
@@ -128,19 +129,13 @@ export function UltimateDailyChallengesScreen({
     };
   }, [difficultyByDateKey, todayKey]);
 
-  // Make parity: streak counts consecutive completed days ending yesterday (today doesn't count until completed).
-  const currentStreak = React.useMemo(() => {
-    let streak = 0;
-    const cursor = new Date(`${todayKey}T00:00:00.000Z`);
-    cursor.setUTCDate(cursor.getUTCDate() - 1);
-    while (true) {
-      const key = cursor.toISOString().slice(0, 10);
-      if (!completedKeys.has(key)) break;
-      streak++;
-      cursor.setUTCDate(cursor.getUTCDate() - 1);
-    }
-    return streak;
-  }, [completedKeys, todayKey]);
+  // Streak = consecutive days completed on the day itself, ending today (or yesterday
+  // when today hasn't been played yet). Archive replays are deliberately excluded so the
+  // number matches the calendar's promise below ("won't affect streak").
+  const currentStreak = React.useMemo(
+    () => computeDailyStreak({ todayKey, byDateKey: completionIndex?.byDateKey ?? {} }),
+    [completionIndex, todayKey],
+  );
 
   const monthPrefix = `${todayKey.slice(0, 7)}-`;
   const completedThisMonth = React.useMemo(() => {

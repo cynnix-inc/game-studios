@@ -12,8 +12,14 @@ function isGuestProfile(v: unknown): v is GuestProfile {
   return o.mode === 'guest' && typeof o.guestId === 'string' && typeof o.displayName === 'string';
 }
 
+/** Never throws: a corrupt or unreadable profile must not stop guest restore at boot. */
 export async function readStoredGuestProfile(): Promise<GuestProfile | null> {
-  const saved = await profileSaveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
+  let saved: Awaited<ReturnType<typeof profileSaveService.local.read<Record<string, unknown>>>> = null;
+  try {
+    saved = await profileSaveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
+  } catch {
+    return null;
+  }
   if (!saved) return null;
   const data = saved.data;
   if (!isGuestProfile(data)) return null;

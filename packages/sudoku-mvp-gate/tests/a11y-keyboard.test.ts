@@ -8,23 +8,28 @@ function readRepoFile(relPath: string): string {
 
 describe('Sudoku web accessibility: keyboard + focus (rule 10)', () => {
   test('SudokuGrid implements keyboard controls (arrows, digits, clear)', () => {
-    const src = readRepoFile('apps/sudoku/src/components/SudokuGrid.tsx');
+    // Key-to-action resolution lives in a pure, unit-tested helper; SudokuGrid
+    // owns the listener that feeds it. Both halves are asserted so the gate
+    // still fails if either the key handling or its wiring disappears.
+    const keys = readRepoFile('apps/sudoku/src/ultimate/screens/game/gridKeyAction.ts');
+    const grid = readRepoFile('apps/sudoku/src/components/SudokuGrid.tsx');
 
     // Keyboard support must exist on web; this is a repo-gate static check.
-    expect(src).toMatch(/onKeyDown/);
-    expect(src).toMatch(/ArrowUp/);
-    expect(src).toMatch(/ArrowDown/);
-    expect(src).toMatch(/ArrowLeft/);
-    expect(src).toMatch(/ArrowRight/);
-    expect(src).toMatch(/Backspace/);
-    expect(src).toMatch(/Delete/);
+    expect(grid).toMatch(/onKeyDown/);
+    expect(grid).toMatch(/resolveGridKeyAction/);
+    expect(keys).toMatch(/ArrowUp/);
+    expect(keys).toMatch(/ArrowDown/);
+    expect(keys).toMatch(/ArrowLeft/);
+    expect(keys).toMatch(/ArrowRight/);
+    expect(keys).toMatch(/Backspace/);
+    expect(keys).toMatch(/Delete/);
     // PRD 7.2 minimum shortcut set includes Esc (close-only behavior).
-    expect(src).toMatch(/Escape/);
+    expect(keys).toMatch(/Escape/);
     // PRD 7.2 also requires Notes/Undo/Redo shortcuts.
-    expect(src).toMatch(/toLowerCase\(\)/);
-    expect(src).toMatch(/lower === 'n'/);
-    expect(src).toMatch(/lower === 'u'/);
-    expect(src).toMatch(/lower === 'r'/);
+    expect(keys).toMatch(/toLowerCase\(\)/);
+    expect(keys).toMatch(/lower === 'n'/);
+    expect(keys).toMatch(/lower === 'u'/);
+    expect(keys).toMatch(/lower === 'r'/);
   });
 
   test('SudokuGrid provides non-color selection affordance + screen reader hint', () => {

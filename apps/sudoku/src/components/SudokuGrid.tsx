@@ -10,33 +10,10 @@ import { computeGridHighlights } from './gridHighlight';
 import { computeGridConflicts } from './gridConflicts';
 import { MakeText } from './make/MakeText';
 import { useMakeTheme } from './make/MakeThemeProvider';
+import { buildCellAccessibilityLabel, resolveCellNotes } from '../ultimate/screens/game/gridCellDisplay';
+import { resolveGridKeyAction, type GridKeyEvent } from '../ultimate/screens/game/gridKeyAction';
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-
-function digitFromKey(key: string): Digit | null {
-  switch (key) {
-    case '1':
-      return 1;
-    case '2':
-      return 2;
-    case '3':
-      return 3;
-    case '4':
-      return 4;
-    case '5':
-      return 5;
-    case '6':
-      return 6;
-    case '7':
-      return 7;
-    case '8':
-      return 8;
-    case '9':
-      return 9;
-    default:
-      return null;
-  }
-}
 
 function Cell({
   i,
@@ -113,7 +90,16 @@ function Cell({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`Cell row ${r + 1} column ${c + 1}${given ? ', given' : ''}${selected ? ', selected' : ''}`}
+      // The accessible name replaces the rendered digit for assistive tech, so it has to carry the
+      // full state of the cell (value/emptiness, notes, given vs entered, conflict, selection).
+      accessibilityLabel={buildCellAccessibilityLabel({
+        index: i,
+        value,
+        given,
+        selected,
+        notes,
+        hasConflict,
+      })}
       style={(state) => {
         const hovered =
           Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
@@ -306,61 +292,37 @@ export function SudokuGrid({
   }, [puzzle, showConflicts]);
 
   const handleKey = useCallback(
-    (args: { key: string; shiftKey?: boolean }, preventDefault?: () => void) => {
-      const key = args.key;
-      const lower = key.toLowerCase();
+    (event: GridKeyEvent, preventDefault?: () => void) => {
+      // Mapping lives in resolveGridKeyAction so modifier combos (Ctrl+R must reload the page, not
+      // redo a move) and the "nothing selected yet" case are unit tested. Keys that resolve to
+      // 'none' are left untouched for the browser.
+      const action = resolveGridKeyAction(event, { selectedIndex });
+      if (action.type === 'none') return;
 
-      // Esc: close-only (modal/overlay) per PRD 7.2. If nothing is open, this is a no-op.
-      if (key === 'Escape') {
-        preventDefault?.();
-        onEscape?.();
-        return;
-      }
-
-      if (lower === 'n') {
-        preventDefault?.();
-        onToggleNotesMode?.();
-        return;
-      }
-      if (lower === 'u') {
-        preventDefault?.();
-        onUndo?.();
-        return;
-      }
-      if (lower === 'r') {
-        preventDefault?.();
-        onRedo?.();
-        return;
-      }
-
-      // Digits
-      const digit = digitFromKey(key);
-      if (digit) {
-        preventDefault?.();
-        onDigit?.(digit, { autoAdvanceDirection: args.shiftKey ? 'backward' : 'forward' });
-        return;
-      }
-
-      // Clear
-      if (key === 'Backspace' || key === 'Delete' || key === '0') {
-        preventDefault?.();
-        onClear?.();
-        return;
-      }
-
-      // Navigation
-      const startIndex = selectedIndex ?? 0;
-      let next = startIndex;
-      if (key === 'ArrowUp') next = Math.max(0, startIndex - 9);
-      if (key === 'ArrowDown') next = Math.min(80, startIndex + 9);
-      if (key === 'ArrowLeft') next = startIndex % 9 === 0 ? startIndex : startIndex - 1;
-      if (key === 'ArrowRight') next = startIndex % 9 === 8 ? startIndex : startIndex + 1;
-
-      if (next !== startIndex || selectedIndex == null) {
-        if (key.startsWith('Arrow') || selectedIndex == null) {
-          preventDefault?.();
-          onSelectCell(next);
-        }
+      preventDefault?.();
+      switch (action.type) {
+        // Esc: close-only (modal/overlay) per PRD 7.2. If nothing is open, this is a no-op.
+        case 'escape':
+          onEscape?.();
+          return;
+        case 'toggleNotes':
+          onToggleNotesMode?.();
+          return;
+        case 'undo':
+          onUndo?.();
+          return;
+        case 'redo':
+          onRedo?.();
+          return;
+        case 'digit':
+          onDigit?.(action.digit, { autoAdvanceDirection: action.direction });
+          return;
+        case 'clear':
+          onClear?.();
+          return;
+        case 'select':
+          onSelectCell(action.index);
+          return;
       }
     },
     [onClear, onDigit, onEscape, onRedo, onSelectCell, onToggleNotesMode, onUndo, selectedIndex],
@@ -373,7 +335,9 @@ export function SudokuGrid({
 
     function onKeyDown(e: KeyboardEvent) {
       // NOTE: keeping this local allows keyboard support without relying on react-native-web specific props.
-      handleKey({ key: e.key, shiftKey: e.shiftKey }, () => e.preventDefault());
+      handleKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey }, () =>
+        e.preventDefault(),
+      );
     }
 
     window.addEventListener('keydown', onKeyDown);
@@ -467,8 +431,11 @@ export function SudokuGrid({
                         const v = puzzle[i] ?? 0;
                         const inlineHintCandidates =
                           hintCandidates && hintCandidates.cell === i && hintCandidates.candidates.size > 0 ? hintCandidates.candidates : null;
-                        const notesToShow =
-                          notes?.[i] && notes[i]!.size > 0 ? notes[i] : inlineHintCandidates ? inlineHintCandidates : autoNotes?.[i];
+                        const notesToShow = resolveCellNotes({
+                          manualNotes: notes?.[i],
+                          hintCandidates: inlineHintCandidates,
+                          autoNotes: autoNotes?.[i],
+                        });
 
                         return (
                           <Cell

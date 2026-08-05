@@ -96,9 +96,45 @@ const GAME_KEY = 'sudoku';
 const SLOT = 'pending_daily_submissions';
 const pendingSaveService = createSaveService();
 
-function isUtcDateWithinLast30Days(utcDate: string, nowMs: number = Date.now()): boolean {
-  // Archive window: last 30 days including today.
-  return getLastNUtcDateKeys(nowMs, 30).includes(utcDate);
+/**
+ * Ranked-submission window.
+ *
+ * This MUST match the submit-score edge function, which accepts only today or yesterday (UTC)
+ * and answers anything else with HTTP 400 (`supabase/functions/submit-score/index.ts`).
+ * Accepting a wider window on the client only produced submissions the server rejects forever:
+ * they were queued, retried on every app start / auth event / reconnect, and never ranked.
+ * Archive days (older than yesterday) are playable, they are just not ranked.
+ */
+export function isRankableUtcDate(utcDate: string, nowMs: number = Date.now()): boolean {
+  // getLastNUtcDateKeys(nowMs, 2) === [today, yesterday] in UTC.
+  return getLastNUtcDateKeys(nowMs, 2).includes(utcDate);
+}
+
+/**
+ * HTTP statuses the submit-score function will keep answering the same way no matter how often
+ * we retry. Anything else (401 token about to refresh, 408/429 throttling, 5xx, network errors)
+ * stays queued so a later flush can retry it.
+ */
+function isPermanentSubmitRejection(status: number): boolean {
+  return status === 400 || status === 403 || status === 404 || status === 409 || status === 413 || status === 422;
+}
+
+/**
+ * Every mutation of the pending-submissions slot runs through this chain.
+ *
+ * Without it, a flush that started before an enqueue would write back its own pre-enqueue
+ * snapshot when the network finally answered, silently deleting the score the player had just
+ * finished (and, because a daily is only submitted on its first completion, losing it for good).
+ */
+let pendingQueueChain: Promise<unknown> = Promise.resolve();
+
+function withPendingQueueLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = pendingQueueChain.then(task, task);
+  pendingQueueChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 }
 
 async function readPendingDailySubmissions(): Promise<PendingDailySubmissionsSave> {
@@ -114,13 +150,21 @@ async function writePendingDailySubmissions(next: PendingDailySubmissionsSave): 
   });
 }
 
-export async function enqueuePendingDailySubmission(submission: SubmitDailyRunInput): Promise<void> {
-  const existing = await readPendingDailySubmissions();
-  await writePendingDailySubmissions({
-    byUtcDate: {
-      ...existing.byUtcDate,
-      [submission.utc_date]: { ...submission, createdAtMs: Date.now() },
-    },
+/**
+ * Queue a submission for a later flush. Returns false when the submission is not rankable
+ * (archive day): the server would reject it forever, so queueing it would only poison the queue.
+ */
+export async function enqueuePendingDailySubmission(submission: SubmitDailyRunInput): Promise<boolean> {
+  if (!isRankableUtcDate(submission.utc_date)) return false;
+  return withPendingQueueLock(async () => {
+    const existing = await readPendingDailySubmissions();
+    await writePendingDailySubmissions({
+      byUtcDate: {
+        ...existing.byUtcDate,
+        [submission.utc_date]: { ...submission, createdAtMs: Date.now() },
+      },
+    });
+    return true;
   });
 }
 
@@ -151,9 +195,10 @@ export async function submitDailyRun(input: Omit<SubmitDailyRunInput, 'client_su
       : undefined);
   if (!base) return { ok: false, queued: false, error: { code: 'missing_functions_url', message: 'Missing EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL' } };
 
-  // Product policy: accept ranked submissions only within the Daily archive window (30 days, UTC-keyed).
-  if (!isUtcDateWithinLast30Days(input.utc_date)) {
-    return { ok: false, queued: false, error: { code: 'utc_date_out_of_range', message: 'Daily submission is outside the 30-day window' } };
+  // Only today's and yesterday's dailies are ranked (same rule as the submit-score function).
+  // Archive days still count towards local stats/streaks; they are simply never sent.
+  if (!isRankableUtcDate(input.utc_date)) {
+    return { ok: false, queued: false, error: { code: 'utc_date_out_of_range', message: 'Only today’s and yesterday’s dailies are ranked' } };
   }
 
   const { getAccessToken } = await import('./auth');
@@ -185,8 +230,11 @@ export async function submitDailyRun(input: Omit<SubmitDailyRunInput, 'client_su
 
     const json = (await res.json().catch(() => null)) as unknown;
     if (!res.ok) {
-      await enqueuePendingDailySubmission(payload);
-      return { ok: false, queued: true };
+      if (isPermanentSubmitRejection(res.status)) {
+        // Retrying would fail identically forever; report it instead of queueing a doomed entry.
+        return { ok: false, queued: false, error: { code: `http_${res.status}`, message: `Submission rejected (HTTP ${res.status})` } };
+      }
+      return await queueForLaterFlush(payload);
     }
 
     // Expect stable `{ ok: true, data }` shape from edge.
@@ -195,15 +243,46 @@ export async function submitDailyRun(input: Omit<SubmitDailyRunInput, 'client_su
     }
 
     // Unknown response shape; treat as failure and queue for retry.
-    await enqueuePendingDailySubmission(payload);
-    return { ok: false, queued: true };
+    return await queueForLaterFlush(payload);
   } catch {
-    await enqueuePendingDailySubmission(payload);
-    return { ok: false, queued: true };
+    return await queueForLaterFlush(payload);
   }
 }
 
-export async function flushPendingDailySubmissions(): Promise<{ ok: true; flushed: number } | { ok: false; flushed: number }> {
+/** Queue a failed submission, and only report `queued: true` if it really was queued. */
+async function queueForLaterFlush(payload: SubmitDailyRunInput): Promise<SubmitDailyRunResult> {
+  const queued = await enqueuePendingDailySubmission(payload);
+  if (queued) return { ok: false, queued: true };
+  return { ok: false, queued: false, error: { code: 'utc_date_out_of_range', message: 'Only today’s and yesterday’s dailies are ranked' } };
+}
+
+let flushInFlight: Promise<{ ok: true; flushed: number } | { ok: false; flushed: number }> | null = null;
+
+/**
+ * Retry queued daily submissions. Called from several places at once at boot (bootstrap init,
+ * the auth-event subscription, the browser `online` event), so it is single-flighted: a second
+ * caller joins the run already in progress instead of starting a competing one.
+ */
+export function flushPendingDailySubmissions(): Promise<{ ok: true; flushed: number } | { ok: false; flushed: number }> {
+  if (flushInFlight) return flushInFlight;
+  const clear = () => {
+    if (flushInFlight === run) flushInFlight = null;
+  };
+  const run = flushPendingDailySubmissionsOnce().then(
+    (v) => {
+      clear();
+      return v;
+    },
+    (e: unknown) => {
+      clear();
+      throw e;
+    },
+  );
+  flushInFlight = run;
+  return run;
+}
+
+async function flushPendingDailySubmissionsOnce(): Promise<{ ok: true; flushed: number } | { ok: false; flushed: number }> {
   const e2eToken = process.env.EXPO_PUBLIC_E2E_ACCESS_TOKEN;
   const base =
     process.env.EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL ??
@@ -221,12 +300,15 @@ export async function flushPendingDailySubmissions(): Promise<{ ok: true; flushe
   if (entries.length === 0) return { ok: true, flushed: 0 };
 
   let flushed = 0;
-  const remaining: PendingDailySubmissionsSave = { byUtcDate: { ...existing.byUtcDate } };
+  // Entries we are finished with: sent, or rejected in a way that will never change.
+  // Keyed by utc_date -> the client_submission_id we actually handled, so an entry that was
+  // re-queued while we were on the network is not deleted by mistake.
+  const resolved = new Map<string, string>();
 
   for (const sub of entries) {
-    // Drop submissions that are no longer eligible (outside last 30 days).
-    if (!isUtcDateWithinLast30Days(sub.utc_date)) {
-      delete remaining.byUtcDate[sub.utc_date];
+    // Drop submissions the server will never accept (older than yesterday UTC).
+    if (!isRankableUtcDate(sub.utc_date)) {
+      resolved.set(sub.utc_date, sub.client_submission_id);
       continue;
     }
     try {
@@ -243,16 +325,36 @@ export async function flushPendingDailySubmissions(): Promise<{ ok: true; flushe
         // NOTE: Do not retry POST inline; flush itself is the retry mechanism.
         { timeoutMs: 10_000, maxAttempts: 1, idempotent: true },
       );
-      if (!res.ok) continue;
-      // success -> remove
-      delete remaining.byUtcDate[sub.utc_date];
+      if (!res.ok) {
+        // Permanent rejection: stop retrying it on every app start / auth event / reconnect.
+        if (isPermanentSubmitRejection(res.status)) resolved.set(sub.utc_date, sub.client_submission_id);
+        continue;
+      }
+      resolved.set(sub.utc_date, sub.client_submission_id);
       flushed++;
     } catch {
       continue;
     }
   }
 
-  if (flushed > 0) await writePendingDailySubmissions(remaining);
+  if (resolved.size > 0) {
+    // Re-read under the queue lock: entries enqueued while we were on the network must survive.
+    await withPendingQueueLock(async () => {
+      const current = await readPendingDailySubmissions();
+      const next: PendingDailySubmissionsSave = { byUtcDate: { ...current.byUtcDate } };
+      let changed = false;
+      for (const [utcDate, clientSubmissionId] of resolved) {
+        const entry = next.byUtcDate[utcDate];
+        if (!entry) continue;
+        // A different submission for the same date was queued after we read it; keep it.
+        if (entry.client_submission_id !== clientSubmissionId) continue;
+        delete next.byUtcDate[utcDate];
+        changed = true;
+      }
+      if (changed) await writePendingDailySubmissions(next);
+    });
+  }
+
   return { ok: true, flushed };
 }
 

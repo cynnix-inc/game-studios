@@ -1,6 +1,8 @@
 import React from 'react';
 import { AccessibilityInfo, Platform, useColorScheme } from 'react-native';
 
+import { createSaveService } from '@cynnix-studios/game-foundation';
+
 import { makeThemes, type MakeTheme, type MakeThemeType } from '../../theme/makeTheme';
 import { THEME_STORAGE_KEY, resolveThemeType, type SystemColorScheme } from '../../ultimate/theme/UltimateTheme';
 
@@ -47,11 +49,52 @@ function writeStoredThemeTypeWeb(t: MakeThemeType): void {
   }
 }
 
+// Native has no localStorage; persist through the same save service the rest of the
+// app uses (see services/lockModePreference.ts for the same pattern).
+const GAME_KEY = 'sudoku';
+const THEME_SLOT = 'themeType';
+const saveService = createSaveService();
+
+function coerceThemeType(v: unknown): MakeThemeType | null {
+  // Migration: 'vibrant' was removed; coerce to 'default' to avoid a broken/stuck theme.
+  if (v === 'vibrant') return 'default';
+  if (v === 'default' || v === 'light' || v === 'dark' || v === 'grayscale' || v === 'device') return v;
+  return null;
+}
+
+async function readStoredThemeTypeNative(): Promise<MakeThemeType | null> {
+  try {
+    const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, THEME_SLOT);
+    return coerceThemeType(saved?.data.themeType);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredThemeTypeNative(t: MakeThemeType): void {
+  void (async () => {
+    try {
+      await saveService.local.write({ gameKey: GAME_KEY, slot: THEME_SLOT, data: { themeType: t } });
+    } catch {
+      // Best-effort: a failed preference write must never break the app.
+    }
+  })();
+}
+
+/**
+ * Read the stored theme synchronously on web so the very first paint already uses it.
+ * Reading it in an effect made everyone who picked Light see a dark frame on every load.
+ */
+function initialThemeType(): MakeThemeType {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return 'default';
+  return readStoredThemeTypeWeb() ?? 'default';
+}
+
 export function MakeThemeProvider({ children }: { children: React.ReactNode }) {
   const scheme = useColorScheme();
   const system: SystemColorScheme = scheme === 'light' ? 'light' : 'dark';
 
-  const [themeType, setThemeTypeState] = React.useState<MakeThemeType>('default');
+  const [themeType, setThemeTypeState] = React.useState<MakeThemeType>(initialThemeType);
   const [reducedMotion, setReducedMotion] = React.useState<boolean | null>(null);
 
   React.useEffect(() => {
@@ -83,10 +126,13 @@ export function MakeThemeProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // Theme persistence (web only; native persistence is a design gap for now)
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const stored = readStoredThemeTypeWeb();
-      if (stored) setThemeTypeState(stored);
+    // Web reads its stored theme synchronously in the state initializer (no dark flash).
+    // Native storage is async, so it hydrates here.
+    if (Platform.OS !== 'web') {
+      void (async () => {
+        const stored = await readStoredThemeTypeNative();
+        if (!cancelled && stored) setThemeTypeState(stored);
+      })();
     }
 
     return () => {
@@ -97,7 +143,11 @@ export function MakeThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setThemeType = React.useCallback((t: MakeThemeType) => {
     setThemeTypeState(t);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') writeStoredThemeTypeWeb(t);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      writeStoredThemeTypeWeb(t);
+      return;
+    }
+    writeStoredThemeTypeNative(t);
   }, []);
 
   const resolvedThemeType = resolveThemeType({ selected: themeType, system });

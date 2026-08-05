@@ -157,7 +157,32 @@ export async function fetchDailyManifest(): Promise<DailyManifestV1> {
   return await fetchDailyManifestForBase(base);
 }
 
-async function fetchDailyManifestForBase(base: string): Promise<DailyManifestV1> {
+// The Daily screen asks for many days at once; without this every one of them would fetch its
+// own copy of the same manifest. Concurrent callers share one request per base.
+const manifestInFlightByBase = new Map<string, Promise<DailyManifestV1>>();
+
+function fetchDailyManifestForBase(base: string): Promise<DailyManifestV1> {
+  const existing = manifestInFlightByBase.get(base);
+  if (existing) return existing;
+
+  const run = fetchDailyManifestForBaseUncached(base);
+  manifestInFlightByBase.set(base, run);
+  const clear = () => {
+    if (manifestInFlightByBase.get(base) === run) manifestInFlightByBase.delete(base);
+  };
+  return run.then(
+    (v) => {
+      clear();
+      return v;
+    },
+    (e: unknown) => {
+      clear();
+      throw e;
+    },
+  );
+}
+
+async function fetchDailyManifestForBaseUncached(base: string): Promise<DailyManifestV1> {
   const cache = makeManifestCache();
   const res = await fetchJsonWithEtagCache<DailyManifestV1>({
     cache,
@@ -182,35 +207,60 @@ export async function fetchDailyPayload(url: string): Promise<DailyPayloadV1> {
   return assertDailyPayload(normalizeDailyPayloadJson(json));
 }
 
-export async function loadDailyByDateKey(dateKey: string): Promise<DailyLoadResult> {
+// Concurrent requests for the same day share one load (the Daily screen prefetches a whole month).
+const loadInFlightByDateKey = new Map<string, Promise<DailyLoadResult>>();
+
+export function loadDailyByDateKey(dateKey: string): Promise<DailyLoadResult> {
+  const existing = loadInFlightByDateKey.get(dateKey);
+  if (existing) return existing;
+
+  const run = loadDailyByDateKeyOnce(dateKey);
+  loadInFlightByDateKey.set(dateKey, run);
+  const clear = () => {
+    if (loadInFlightByDateKey.get(dateKey) === run) loadInFlightByDateKey.delete(dateKey);
+  };
+  return run.then(
+    (v) => {
+      clear();
+      return v;
+    },
+    (e: unknown) => {
+      clear();
+      throw e;
+    },
+  );
+}
+
+async function loadDailyByDateKeyOnce(dateKey: string): Promise<DailyLoadResult> {
+  // A day's puzzle never changes, so a cached copy is as good as a fresh download — and it keeps
+  // the Daily screen from re-downloading every visible day on every visit.
+  const cached = await readCachedDaily(dateKey);
+  if (cached) return { ok: true, payload: cached, source: 'cache' };
+
   const bases = dailyBaseUrlCandidates();
   if (bases.length === 0) {
     return { ok: false, reason: 'missing_base_url' };
   }
+
+  let sawManifestWithoutDate = false;
 
   for (const base of bases) {
     try {
       const manifest = await fetchDailyManifestForBase(base);
       const entry = manifest.entries.find((e) => e.date_key === dateKey);
       if (!entry) {
-        return { ok: false, reason: 'invalid_remote_payload' };
+        // A stale CDN manifest must not stop us from trying the same-origin fallback,
+        // which may already have the day we were asked for.
+        sawManifestWithoutDate = true;
+        continue;
       }
 
       const payload = await fetchDailyPayload(resolveUrl(base, entry.url));
       await writeCachedDaily(payload);
 
       // Opportunistic background warm-cache of today + last 30 days (PRD: still requires internet to play Daily).
-      // Never blocks returning today's requested payload.
-      const keep = getLastNUtcDateKeys(Date.now(), 30);
-      void warmDailyCacheAndEvict({
-        saveService: dailySaveService,
-        manifest,
-        keepDateKeys: keep,
-        fetchPayload: fetchDailyPayload,
-        resolveUrl: (u) => resolveUrl(base, u),
-      }).catch(() => {
-        // Best-effort background caching; never crash the caller.
-      });
+      // Never blocks returning today's requested payload, and runs at most once per UTC day.
+      startDailyCacheWarm(base, manifest);
 
       return { ok: true, payload, source: 'remote' };
     } catch {
@@ -219,7 +269,45 @@ export async function loadDailyByDateKey(dateKey: string): Promise<DailyLoadResu
     }
   }
 
-  return { ok: false, reason: 'offline' };
+  return { ok: false, reason: sawManifestWithoutDate ? 'invalid_remote_payload' : 'offline' };
+}
+
+// The warm pass downloads the whole 30-day keep set. It used to be spawned by every successful
+// load, so opening the Daily screen started a dozen of them at once, each re-downloading the same
+// payloads. One at a time, once per UTC day, is enough.
+let warmInFlight: Promise<void> | null = null;
+let lastWarmedUtcDay: string | null = null;
+
+function utcDayKey(nowMs: number): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+function startDailyCacheWarm(base: string, manifest: DailyManifestV1): void {
+  const today = utcDayKey(Date.now());
+  if (warmInFlight) return;
+  if (lastWarmedUtcDay === today) return;
+
+  const keep = getLastNUtcDateKeys(Date.now(), 30);
+  const run = warmDailyCacheAndEvict({
+    saveService: dailySaveService,
+    manifest,
+    keepDateKeys: keep,
+    fetchPayload: fetchDailyPayload,
+    resolveUrl: (u) => resolveUrl(base, u),
+  }).then(
+    () => {
+      // Only mark the day done when it actually completed; a failed warm may retry later.
+      lastWarmedUtcDay = today;
+    },
+    () => {
+      // Best-effort background caching; never crash the caller.
+    },
+  );
+
+  const done: Promise<void> = run.then(() => {
+    if (warmInFlight === done) warmInFlight = null;
+  });
+  warmInFlight = done;
 }
 
 export function warmDailyCacheInBackground(): void {
@@ -227,17 +315,12 @@ export function warmDailyCacheInBackground(): void {
   if (bases.length === 0) return;
   const base0 = bases[0];
   if (!base0) return;
+  if (warmInFlight) return;
+  if (lastWarmedUtcDay === utcDayKey(Date.now())) return;
   void (async () => {
     try {
       const manifest = await fetchDailyManifestForBase(base0);
-      const keep = getLastNUtcDateKeys(Date.now(), 30);
-      await warmDailyCacheAndEvict({
-        saveService: dailySaveService,
-        manifest,
-        keepDateKeys: keep,
-        fetchPayload: fetchDailyPayload,
-        resolveUrl: (u) => resolveUrl(base0, u),
-      });
+      startDailyCacheWarm(base0, manifest);
     } catch {
       // Swallow: this is best-effort background caching.
     }

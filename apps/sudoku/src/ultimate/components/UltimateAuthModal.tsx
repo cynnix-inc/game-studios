@@ -40,6 +40,11 @@ function GoogleLogo({ size = 20 }: { size?: number }) {
   );
 }
 
+// Last-resort guard so the modal can never sit on a spinner forever (the sign-in
+// services have their own, shorter timeouts; this only fires if one of them hangs).
+const SIGN_IN_WATCHDOG_MS = 20_000;
+const SIGN_IN_TIMEOUT_MESSAGE = 'Sign-in is taking longer than expected. Check your connection and try again.';
+
 export function UltimateAuthModal({
   open,
   onClose,
@@ -63,27 +68,67 @@ export function UltimateAuthModal({
   const inputHeight = 48; // match button height
   const inputRadius = 12; // match button radius
 
-  // Web: allow Esc to close the auth modal when idle.
+  // Web: Esc always closes the auth modal. Dismissing is safe even mid-request —
+  // Google sign-in re-runs from scratch and sending a magic link is idempotent.
   React.useEffect(() => {
     if (Platform.OS !== 'web') return;
     if (typeof window === 'undefined') return;
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (loading !== 'none') return;
       e.preventDefault();
       onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [loading, onClose, open]);
+  }, [onClose, open]);
+
+  // Every fresh open starts from a clean form: no leftover spinner, error, or "link sent" view.
+  React.useEffect(() => {
+    if (!open) return;
+    setLoading('none');
+    setError('');
+    setMagicLinkSent(false);
+  }, [open]);
+
+  // Web Google sign-in navigates away; pressing Back restores this page from the
+  // back/forward cache with its JS state intact, which used to leave the modal
+  // stuck on "Signing in…" forever. Clear the spinner whenever the page comes back.
+  React.useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (!open) return;
+    if (loading !== 'google') return;
+    const clearRedirectSpinner = () => setLoading('none');
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') clearRedirectSpinner();
+    };
+    window.addEventListener('pageshow', clearRedirectSpinner);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pageshow', clearRedirectSpinner);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [loading, open]);
+
+  // Backstop for a request that never settles (no TCP reset, captive portal, …).
+  React.useEffect(() => {
+    if (!open) return;
+    if (loading === 'none') return;
+    const t = setTimeout(() => {
+      setLoading('none');
+      setError(SIGN_IN_TIMEOUT_MESSAGE);
+    }, SIGN_IN_WATCHDOG_MS);
+    return () => clearTimeout(t);
+  }, [loading, open]);
 
   if (!open) return null;
 
   const isLoading = loading !== 'none';
 
-  const closeIfIdle = () => {
-    if (isLoading) return;
+  // Dismissal is never blocked by a pending request: a modal the player cannot
+  // close is worse than a sign-in they have to retry.
+  const dismiss = () => {
     onClose();
   };
 
@@ -138,7 +183,7 @@ export function UltimateAuthModal({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close auth modal"
-          onPress={closeIfIdle}
+          onPress={dismiss}
           style={{
             flex: 1,
             backgroundColor: 'rgba(0,0,0,0.50)',
@@ -223,7 +268,7 @@ export function UltimateAuthModal({
                     title="Close"
                     variant="ghost"
                     radius={12}
-                    onPress={closeIfIdle}
+                    onPress={dismiss}
                     contentStyle={{ height: buttonHeight, paddingVertical: 0, paddingHorizontal: 18 }}
                     titleStyle={{ fontSize: 16, lineHeight: 24 }}
                   />
@@ -241,7 +286,7 @@ export function UltimateAuthModal({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Close auth modal"
-        onPress={closeIfIdle}
+        onPress={dismiss}
         style={{
           flex: 1,
           backgroundColor: 'rgba(0,0,0,0.50)',
@@ -292,8 +337,7 @@ export function UltimateAuthModal({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Close"
-                onPress={closeIfIdle}
-                disabled={isLoading}
+                onPress={dismiss}
                 style={(state) => {
                   const hovered =
                     Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
@@ -310,7 +354,6 @@ export function UltimateAuthModal({
                     justifyContent: 'center',
                     backgroundColor:
                       (Platform.OS === 'web' && hovered) || state.pressed ? makeTheme.card.hoverBackground : 'transparent',
-                    opacity: isLoading ? 0.5 : 1,
                     ...(Platform.OS === 'web'
                       ? ({
                           transition: 'background-color 150ms ease, opacity 150ms ease',

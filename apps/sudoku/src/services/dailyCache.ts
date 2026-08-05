@@ -42,27 +42,50 @@ export async function writeDailyCacheIndex(saveService: SaveService, index: Dail
   });
 }
 
+/**
+ * The cache index is a single stored list, and several cache passes can run at once (a warm pass
+ * plus whatever the Daily screen is loading). Read-modify-write on it must not interleave, or
+ * index entries are lost and the payloads they point at are never evicted. Every mutation below
+ * runs through this chain, and re-reads the index inside it.
+ */
+let indexMutationChain: Promise<unknown> = Promise.resolve();
+
+function withDailyIndexLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = indexMutationChain.then(task, task);
+  indexMutationChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 export async function upsertDailyIndexForDateKey(saveService: SaveService, dateKey: string): Promise<void> {
-  const idx = await readDailyCacheIndex(saveService);
-  if (idx.cachedDateKeys.includes(dateKey)) return;
-  await writeDailyCacheIndex(saveService, { v: 1, cachedDateKeys: [...idx.cachedDateKeys, dateKey] });
+  await withDailyIndexLock(async () => {
+    const idx = await readDailyCacheIndex(saveService);
+    if (idx.cachedDateKeys.includes(dateKey)) return;
+    await writeDailyCacheIndex(saveService, { v: 1, cachedDateKeys: [...idx.cachedDateKeys, dateKey] });
+  });
 }
 
 export async function evictDailiesNotInKeepSet(saveService: SaveService, keepDateKeys: string[]): Promise<string[]> {
-  const idx = await readDailyCacheIndex(saveService);
-  const evict = computeDailyCacheKeysToEvict({ cachedKeys: idx.cachedDateKeys, keepKeys: keepDateKeys });
-  if (evict.length === 0) return [];
+  return withDailyIndexLock(async () => {
+    const idx = await readDailyCacheIndex(saveService);
+    const evict = computeDailyCacheKeysToEvict({ cachedKeys: idx.cachedDateKeys, keepKeys: keepDateKeys });
+    if (evict.length === 0) return [];
 
-  for (const dateKey of evict) {
-    await saveService.local.clear(GAME_KEY, dailySlot(dateKey));
-  }
+    for (const dateKey of evict) {
+      await saveService.local.clear(GAME_KEY, dailySlot(dateKey));
+    }
 
-  await writeDailyCacheIndex(saveService, {
-    v: 1,
-    cachedDateKeys: idx.cachedDateKeys.filter((k) => !evict.includes(k)),
+    // Re-read: another pass may have added keys while we were clearing payloads.
+    const latest = await readDailyCacheIndex(saveService);
+    await writeDailyCacheIndex(saveService, {
+      v: 1,
+      cachedDateKeys: latest.cachedDateKeys.filter((k) => !evict.includes(k)),
+    });
+
+    return evict;
   });
-
-  return evict;
 }
 
 /**
@@ -78,17 +101,13 @@ export async function warmDailyCacheAndEvict(args: {
 }): Promise<{ downloaded: string[]; evicted: string[] }> {
   const downloaded: string[] = [];
 
-  // Load index once, then keep it consistent through the loop.
-  let idx = await readDailyCacheIndex(args.saveService);
-
+  // Index updates go through upsertDailyIndexForDateKey so they stay atomic against any other
+  // pass running at the same time (holding a local copy of the index here lost writes).
   for (const dateKey of args.keepDateKeys) {
     const slot = dailySlot(dateKey);
     const existing = await args.saveService.local.read<Record<string, unknown>>(GAME_KEY, slot);
     if (existing) {
-      if (!idx.cachedDateKeys.includes(dateKey)) {
-        idx = { v: 1, cachedDateKeys: [...idx.cachedDateKeys, dateKey] };
-        await writeDailyCacheIndex(args.saveService, idx);
-      }
+      await upsertDailyIndexForDateKey(args.saveService, dateKey);
       continue;
     }
 
@@ -103,10 +122,7 @@ export async function warmDailyCacheAndEvict(args: {
     });
     downloaded.push(dateKey);
 
-    if (!idx.cachedDateKeys.includes(dateKey)) {
-      idx = { v: 1, cachedDateKeys: [...idx.cachedDateKeys, dateKey] };
-      await writeDailyCacheIndex(args.saveService, idx);
-    }
+    await upsertDailyIndexForDateKey(args.saveService, dateKey);
   }
 
   const evicted = await evictDailiesNotInKeepSet(args.saveService, args.keepDateKeys);

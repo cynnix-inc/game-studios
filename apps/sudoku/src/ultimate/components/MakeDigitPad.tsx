@@ -6,6 +6,7 @@ import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import { getUiSizingSettings } from '../../services/settingsModel';
+import { buildDigitKeyAccessibilityLabel, resolveDigitKeyState } from '../screens/game/digitPadKeyState';
 
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
@@ -18,6 +19,7 @@ export function MakeDigitPad({
   lockedDigit,
   highlightDigits,
   digitCounts,
+  selectedCellDigit,
   disabled,
   onDigit,
 }: {
@@ -34,6 +36,12 @@ export function MakeDigitPad({
    * When present, digits with count >= 9 are disabled and visually deemphasized (Make parity).
    */
   digitCounts?: ReadonlyArray<number> | null;
+  /**
+   * Digit currently in the selected cell (null when the cell is empty or nothing is selected).
+   * Tapping that digit clears the cell, so its key must stay pressable even when all nine of that
+   * digit are on the board — otherwise a wrong ninth placement traps itself with no touch way out.
+   */
+  selectedCellDigit?: number | null;
   disabled: boolean;
   onDigit: (d: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9) => void;
 }) {
@@ -51,19 +59,6 @@ export function MakeDigitPad({
   const baseDigitSize = isMd ? 32 : 16;
   const digitFontSize = clamp(Math.round(baseDigitSize * digitScale), 14, isMd ? 36 : 26);
 
-  // Make parity: disable digits that are already complete (9 occurrences).
-  const isNumberComplete = (d: number) => {
-    const c = digitCounts?.[d];
-    return typeof c === 'number' && Number.isFinite(c) && c >= 9;
-  };
-
-  // Remaining count per digit (data already computed by the caller); shown small under the digit.
-  const remainingFor = (d: number): number | null => {
-    const c = digitCounts?.[d];
-    if (typeof c !== 'number' || !Number.isFinite(c)) return null;
-    return Math.max(0, 9 - c);
-  };
-
   // Fixed key height keeps the game view's vertical budget deterministic (no scrolling).
   const keyHeight = isMd ? 64 : 48;
   const countFontSize = isMd ? 12 : 10;
@@ -80,8 +75,16 @@ export function MakeDigitPad({
       {/* Make parity: 9-column keypad with gap-2 (separate square buttons) */}
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {digits.map((d) => {
-          const complete = isNumberComplete(d);
-          const remaining = remainingFor(d);
+          const keyState = resolveDigitKeyState({
+            digit: d,
+            counts: digitCounts,
+            padDisabled: disabled,
+            // Lock mode never edits the selected cell, so the clear-affordance exception does not apply.
+            selectedCellDigit: lockMode ? null : selectedCellDigit,
+          });
+          const { complete, remaining } = keyState;
+          // Exhausted keys look spent, unless pressing this one is the way to clear the selected cell.
+          const looksSpent = complete && !keyState.clearsSelectedCell;
           const isLocked = !!lockMode && lockedDigit === d;
           const isHintHighlighted = !lockMode && highlightDigits && highlightDigits.has(d);
           const isHintDimmed = !lockMode && highlightDigits && !highlightDigits.has(d);
@@ -90,8 +93,9 @@ export function MakeDigitPad({
             <Pressable
               key={d}
               accessibilityRole="button"
-              accessibilityLabel={`Digit ${d}`}
-              disabled={disabled || complete}
+              accessibilityLabel={buildDigitKeyAccessibilityLabel({ digit: d, state: keyState })}
+              accessibilityState={{ disabled: keyState.pressDisabled }}
+              disabled={keyState.pressDisabled}
               onPress={() => onDigit(d)}
               style={(state) => {
                 const hovered =
@@ -109,10 +113,10 @@ export function MakeDigitPad({
                   borderWidth: 1,
                   borderColor: isLocked || isHintHighlighted ? makeTheme.accent : makeTheme.card.border,
                   // Exhausted digits dim to 30%; hint-dimmed keys stay slightly stronger.
-                  opacity: disabled ? 0.5 : complete ? 0.3 : state.pressed ? 0.9 : isHintDimmed ? 0.35 : 1,
+                  opacity: disabled ? 0.5 : looksSpent ? 0.3 : state.pressed ? 0.9 : isHintDimmed ? 0.35 : 1,
                   ...(Platform.OS === 'web'
                     ? ({
-                        cursor: disabled || complete ? 'not-allowed' : 'pointer',
+                        cursor: keyState.pressDisabled ? 'not-allowed' : 'pointer',
                         // Make keypad hover is subtle; keep it flat.
                         transform: hovered && !state.pressed ? 'scale(1.005)' : 'scale(1)',
                         transition: 'transform 140ms ease, opacity 150ms ease',

@@ -201,8 +201,18 @@ function parseInProgressSaveV1(raw: unknown): InProgressSaveV1 | null {
   return null;
 }
 
+async function readMainSlot(): Promise<{ data: unknown } | null> {
+  // Never throws: an unreadable/corrupt save must degrade to "no save", not break Continue,
+  // New Game or daily resume.
+  try {
+    return await saveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
+  } catch {
+    return null;
+  }
+}
+
 export async function readLocalInProgressSave(): Promise<InProgressSaveV1 | null> {
-  const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
+  const saved = await readMainSlot();
   if (!saved) return null;
 
   const parsed = parseInProgressSaveV1(saved.data);
@@ -247,7 +257,7 @@ export async function readLocalInProgressSave(): Promise<InProgressSaveV1 | null
 }
 
 export async function readLocalResumeTarget(): Promise<{ mode: 'free' | 'daily'; dailyDateKey?: string } | null> {
-  const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
+  const saved = await readMainSlot();
   if (!saved) return null;
   const parsed = parseInProgressSaveV1(saved.data);
   if (!parsed) return null;

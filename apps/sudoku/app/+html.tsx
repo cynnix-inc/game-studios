@@ -30,8 +30,18 @@ export default function Root({ children }: { children: React.ReactNode }) {
           name="description"
           content="Free daily Sudoku puzzles and unlimited free play — no ads, works offline."
         />
-        {/* Matches the default dark UI background (slate-900). */}
-        <meta name="theme-color" content="#0f172a" />
+        {/*
+          Matches the Midnight Focus ground (makeThemeDefault.backgroundGradient[0]
+          in src/theme/makeTheme.ts) and the manifest's theme_color/background_color.
+        */}
+        <meta name="theme-color" content="#10161A" />
+        {/* Installed/standalone behaviour. `apple-` prefixed tags are the iOS legacy spelling. */}
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        {/* "black" keeps the iOS status bar opaque and dark; "black-translucent" would
+            push content under the status bar, which this layout does not account for. */}
+        <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+        <meta name="apple-mobile-web-app-title" content="Sudoku" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <link rel="manifest" href="/manifest.webmanifest" />
         {/*

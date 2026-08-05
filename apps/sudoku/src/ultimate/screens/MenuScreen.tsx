@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { BarChart3, LogIn, Settings, Trophy, User } from 'lucide-react-native';
 
 import { theme } from '@cynnix-studios/ui';
@@ -20,7 +20,7 @@ import { useSettingsStore } from '../../state/useSettingsStore';
 import { usePlayerStore } from '../../state/usePlayerStore';
 import type { UltimateScreen } from '../navigation/UltimateNavState';
 import { SudokuLogoMark } from '../components/SudokuLogoMark';
-import { shouldShowSignInButton } from './menuModel';
+import { dailyCardStatus, shouldClearStoreRunStatsFlag, shouldShowSignInButton } from './menuModel';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 import { getSettingsToggles } from '../../services/settingsModel';
 
@@ -181,10 +181,11 @@ export function UltimateMenuScreen({
 
         const todayKey = nowUtcDateKey(nowMs);
         const completed = Boolean(completion.byDateKey[todayKey]);
-        const dailyResume = Boolean(saved && saved.mode === 'daily' && saved.dailyDateKey === todayKey && saved.runStatus !== 'completed');
 
-        setDailyStatus(completed ? 'completed' : dailyResume ? 'resume' : 'play');
-        // Gap policy: streak isn't modeled yet; keep at 0 (hidden).
+        // A failed daily (out of lives) has nothing to resume — offering "Resume"
+        // would drop the player straight onto the Game Over overlay.
+        setDailyStatus(dailyCardStatus({ todayKey, completedToday: completed, saved }));
+        // The Daily Challenge screen owns the streak stat; the menu card keeps it hidden.
         setDailyStreak(0);
 
         if (saved && saved.mode === 'free' && saved.runStatus !== 'completed') {
@@ -226,7 +227,9 @@ export function UltimateMenuScreen({
   const titleSize = isLg ? 60 : isMd ? 48 : 30; // Make: text-3xl / md:text-5xl / lg:text-6xl
 
   return (
-    <MakeScreen scroll={false} style={{ paddingHorizontal: 16, paddingVertical: 32, justifyContent: 'center' }}>
+    // Padding lives on the scroll container so short viewports can reach the whole stack
+    // (the menu is ~620px tall and used to be clipped, with no way to scroll).
+    <MakeScreen scroll={false} style={{ paddingHorizontal: 0, paddingVertical: 0 }}>
       {/* Profile button - Top Right (only when authenticated) */}
       {signedIn ? (
         <View style={{ position: 'absolute', top: isMd ? 24 : 16, right: isMd ? 24 : 16, zIndex: 10 }}>
@@ -244,7 +247,16 @@ export function UltimateMenuScreen({
         </View>
       ) : null}
 
-      <View style={{ alignSelf: 'center', width: '100%', maxWidth: 896, alignItems: 'center', gap: sectionGap }}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: 'center',
+          paddingHorizontal: 16,
+          paddingVertical: 32,
+        }}
+      >
+        <View style={{ alignSelf: 'center', width: '100%', maxWidth: 896, alignItems: 'center', gap: sectionGap }}>
         {/* Logo/Title */}
         <View style={{ alignItems: 'center', gap: logoGap }}>
           <View style={{ alignItems: 'center' }}>
@@ -318,6 +330,21 @@ export function UltimateMenuScreen({
                   hintsUsedCount: saved.hintsUsedCount,
                   hintBreakdown: saved.hintBreakdown ?? {},
                 });
+
+                // The player store may still hold this exact run (leaving the game only
+                // pauses it). Starting the next puzzle would record the same abandon a
+                // second time, so clear the store's "already counted" flag here.
+                const store = usePlayerStore.getState();
+                if (
+                  shouldClearStoreRunStatsFlag({
+                    savedRunId: saved.runId,
+                    storeRunId: store.runId,
+                    storeStatsStartedCounted: store.statsStartedCounted,
+                    storeRunStatus: store.runStatus,
+                  })
+                ) {
+                  usePlayerStore.setState({ statsStartedCounted: false });
+                }
               }
               await clearLocalInProgressSave();
               setSaveCheckNonce((n) => n + 1);
@@ -379,7 +406,8 @@ export function UltimateMenuScreen({
             Cynnix Studios © {new Date(nowMs).getFullYear()}
           </MakeText>
         </View>
-      </View>
+        </View>
+      </ScrollView>
     </MakeScreen>
   );
 }
