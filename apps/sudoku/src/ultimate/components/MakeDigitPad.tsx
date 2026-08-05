@@ -57,6 +57,17 @@ export function MakeDigitPad({
     return typeof c === 'number' && Number.isFinite(c) && c >= 9;
   };
 
+  // Remaining count per digit (data already computed by the caller); shown small under the digit.
+  const remainingFor = (d: number): number | null => {
+    const c = digitCounts?.[d];
+    if (typeof c !== 'number' || !Number.isFinite(c)) return null;
+    return Math.max(0, 9 - c);
+  };
+
+  // Fixed key height keeps the game view's vertical budget deterministic (no scrolling).
+  const keyHeight = isMd ? 64 : 48;
+  const countFontSize = isMd ? 12 : 10;
+
   return (
     <View
       style={{
@@ -70,6 +81,7 @@ export function MakeDigitPad({
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {digits.map((d) => {
           const complete = isNumberComplete(d);
+          const remaining = remainingFor(d);
           const isLocked = !!lockMode && lockedDigit === d;
           const isHintHighlighted = !lockMode && highlightDigits && highlightDigits.has(d);
           const isHintDimmed = !lockMode && highlightDigits && !highlightDigits.has(d);
@@ -87,17 +99,16 @@ export function MakeDigitPad({
 
                 return {
                   flex: 1,
-                  aspectRatio: 1,
-                  minHeight: isMd ? 64 : 48,
+                  height: keyHeight,
                   // Make `Button` uses rounded-md.
                   borderRadius: 6,
                   overflow: 'hidden',
                   alignItems: 'center',
                   justifyContent: 'center',
                   backgroundColor: isLocked ? 'transparent' : makeTheme.button.secondaryBackground,
-                  borderWidth: isLocked || isHintHighlighted ? 1 : 0,
-                  // Make keypad uses card.border for the lock border.
-                  borderColor: isLocked ? makeTheme.card.border : isHintHighlighted ? makeTheme.accent : 'transparent',
+                  borderWidth: 1,
+                  borderColor: isLocked || isHintHighlighted ? makeTheme.accent : makeTheme.card.border,
+                  // Exhausted digits dim to 30%; hint-dimmed keys stay slightly stronger.
                   opacity: disabled ? 0.5 : complete ? 0.3 : state.pressed ? 0.9 : isHintDimmed ? 0.35 : 1,
                   ...(Platform.OS === 'web'
                     ? ({
@@ -122,14 +133,48 @@ export function MakeDigitPad({
                     justifyContent: 'center',
                   }}
                 >
-                  <MakeText weight="bold" style={{ fontSize: digitFontSize, color: makeTheme.button.textOnPrimary }}>
+                  <MakeText
+                    weight="bold"
+                    style={{ fontSize: digitFontSize, lineHeight: digitFontSize + 2, color: makeTheme.button.textOnPrimary, fontVariant: ['tabular-nums'] }}
+                  >
                     {d}
                   </MakeText>
+                  {remaining != null ? (
+                    <MakeText
+                      style={{
+                        fontSize: countFontSize,
+                        lineHeight: countFontSize + 1,
+                        color: makeTheme.button.textOnPrimary,
+                        opacity: 0.6,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {remaining}
+                    </MakeText>
+                  ) : null}
                 </LinearGradient>
               ) : (
-                <MakeText weight="bold" style={{ fontSize: digitFontSize }}>
-                  {d}
-                </MakeText>
+                <>
+                  <MakeText
+                    weight="bold"
+                    style={{ fontSize: digitFontSize, lineHeight: digitFontSize + 2, color: makeTheme.board.keypadDigit, fontVariant: ['tabular-nums'] }}
+                  >
+                    {d}
+                  </MakeText>
+                  {remaining != null ? (
+                    <MakeText
+                      style={{
+                        fontSize: countFontSize,
+                        lineHeight: countFontSize + 1,
+                        color: makeTheme.board.keypadDigit,
+                        opacity: 0.6,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {remaining}
+                    </MakeText>
+                  ) : null}
+                </>
               )}
             </Pressable>
           );

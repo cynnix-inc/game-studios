@@ -472,27 +472,56 @@ export function UltimateGameScreen({
   const gridHighlights = settings ? getGridHighlightSettings(settings) : null;
 
   // --- Grid + keypad sizing ---
-  // Goal:
+  // Goal (Midnight Focus layout requirement):
+  // - the default game view (board + keypad + tools) must fit WITHOUT scrolling on any viewport
+  //   from 320x568 up: the board sizes itself to min(available width, available height minus
+  //   header/keypad/tools chrome), staying square (aspect ratio 1)
   // - grid never exceeds viewport width (no horizontal scroll)
   // - keypad matches the grid's overall width
   const contentMaxWidth = Math.min(containerMaxWidth, Math.max(0, Math.floor(width - horizontalPadding * 2)));
-  // Make parity sizing:
+  // Sizing constants:
   // - board card padding: p-2 (8) / md:p-3 (12)
   // - controls padding: px-3 (12) / md:px-6 (24)
-  // - major 3×3 gap: gap-1.5 (6)
-  // - outer board inset: p-1.5 (6)
   const boardCardPad = isMd ? 12 : 8;
-  const gridGap = 6;
-  // Compute a base cell size that fits the viewport at scale=1.0, then apply Make-style scaling.
-  // Board outer size = 9*cell + 4*gap (outer inset + 2 block gaps).
-  // Card outer size = board outer size + 2*boardCardPad.
-  // NOTE: allow desktop sizes similar to Make (cell ~80px) by using a higher cap than 56.
-  // Important: avoid `floor()` so the board can fill the available width exactly (prevents a “frosted ring” gap around the grid).
-  const rawCellFromViewport = (contentMaxWidth - 2 * boardCardPad - 4 * gridGap) / 9;
-  const baseCellFromViewport = Math.max(20, Math.min(96, rawCellFromViewport));
-  const stackBaseWidth = 9 * baseCellFromViewport + 4 * gridGap + 2 * boardCardPad;
+  // Card chrome: padding on both sides + the MakeCard 1px border on both sides.
+  const boardCardChrome = 2 * boardCardPad + 2;
+  // Board chrome inside the card: 2px frame edge ×2 + 2px box separators ×2 (must match SudokuGrid).
+  const boardChrome = 8;
+  // Fixed heights for the rows below the board (must match MakeDigitPad / the tools row below).
+  const padKeyHeight = isMd ? 64 : 48;
+  const toolButtonHeight = isMd ? 64 : 56;
+  const boardPadGap = isMd ? 16 : 12; // gap between board card and keypad
+  const padToolsGap = isMd ? 12 : 8; // gap between keypad and tools row
+  const shortcutsHintHeight = isMd ? 29 : 0; // keyboard-shortcuts hint line (+ its gap), md only
+  const contentTopPad = isMd ? 16 : 12;
+  const contentBottomPad = theme.spacing.md;
+  // Compute a base cell size that fits the viewport (both axes) at scale=1.0, then apply Make-style scaling.
+  // Board outer size = 9*cell + boardChrome. Card outer size = board outer size + boardCardChrome.
+  // Important: avoid `floor()` so the board can fill the available width exactly (prevents a ring gap around the grid).
+  const rawCellFromViewport = (contentMaxWidth - boardCardChrome - boardChrome) / 9;
+  // Vertical budget: everything except the board card itself.
+  const availableBoardOuter =
+    height -
+    headerHeight -
+    contentTopPad -
+    contentBottomPad -
+    boardPadGap -
+    padKeyHeight -
+    padToolsGap -
+    toolButtonHeight -
+    shortcutsHintHeight;
+  const rawCellFromHeight = (availableBoardOuter - boardCardChrome - boardChrome) / 9;
+  const baseCellFromViewport = Math.max(20, Math.min(96, Math.min(rawCellFromViewport, rawCellFromHeight)));
+  const stackBaseWidth = 9 * baseCellFromViewport + boardChrome + boardCardChrome;
+  const stackBaseHeight =
+    9 * baseCellFromViewport + boardChrome + boardCardChrome + boardPadGap + padKeyHeight + padToolsGap + toolButtonHeight + shortcutsHintHeight;
   const desiredScale = (sizing?.gridSizePct ?? UI_SIZING_LIMITS.gridSizePct.default) / 100;
-  const maxScaleToFit = stackBaseWidth > 0 ? contentMaxWidth / stackBaseWidth : 1;
+  const availableStackHeight = Math.max(0, height - headerHeight - contentTopPad - contentBottomPad);
+  // Cap the user's grid-size scale so the scaled stack still fits both axes (no scrolling).
+  const maxScaleToFit = Math.min(
+    stackBaseWidth > 0 ? contentMaxWidth / stackBaseWidth : 1,
+    stackBaseHeight > 0 ? availableStackHeight / stackBaseHeight : 1,
+  );
   const effectiveScale = Math.min(desiredScale, maxScaleToFit);
   // Header content should not exceed the effective game area width (grid stack after scaling).
   const headerContentMaxWidth = Math.max(0, Math.floor(stackBaseWidth * effectiveScale));
@@ -706,9 +735,9 @@ export function UltimateGameScreen({
             <MakeCard style={{ borderRadius: 18, padding: isMd ? 20 : 16 }}>
               <View style={{ alignItems: 'center', gap: 10 }}>
                 {isComplete ? (
-                  <CheckCircle2 width={isMd ? 48 : 40} height={isMd ? 48 : 40} color="#4ade80" />
+                  <CheckCircle2 width={isMd ? 48 : 40} height={isMd ? 48 : 40} color={makeTheme.accentWarm} />
                 ) : (
-                  <AlertTriangle width={isMd ? 48 : 40} height={isMd ? 48 : 40} color="#f87171" />
+                  <AlertTriangle width={isMd ? 48 : 40} height={isMd ? 48 : 40} color={makeTheme.board.errorDigit} />
                 )}
                 <MakeText weight="bold" style={{ fontSize: isMd ? 24 : 20, textAlign: 'center' }}>
                   {isComplete ? 'Puzzle Complete!' : 'Game Over'}
@@ -719,7 +748,7 @@ export function UltimateGameScreen({
                   </MakeText>
                 ) : null}
                 {zenModeEnabled ? null : (
-                  <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center' }}>
+                  <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
                     Mistakes: {mistakes} • Hints: {hintsUsedCount} • Time: {timeLabel}
                   </MakeText>
                 )}
@@ -869,14 +898,17 @@ export function UltimateGameScreen({
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: isMd ? 24 : 12 }}>
                   {/* Mistakes */}
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <AlertTriangle width={isMd ? 20 : 16} height={isMd ? 20 : 16} color={mistakes > 3 ? '#f87171' : makeTheme.text.muted} />
+                    <AlertTriangle width={isMd ? 20 : 16} height={isMd ? 20 : 16} color={mistakes > 3 ? makeTheme.board.errorDigit : makeTheme.text.muted} />
                     <View>
                       {isMd ? (
                         <MakeText tone="muted" style={{ fontSize: 12 }}>
                           Mistakes
                         </MakeText>
                       ) : null}
-                      <MakeText style={{ fontSize: isMd ? 16 : 14, color: mistakes > 3 ? '#f87171' : makeTheme.text.primary }} weight="semibold">
+                      <MakeText
+                        style={{ fontSize: isMd ? 16 : 14, color: mistakes > 3 ? makeTheme.board.errorDigit : makeTheme.text.primary, fontVariant: ['tabular-nums'] }}
+                        weight="semibold"
+                      >
                         {mistakes}
                       </MakeText>
                     </View>
@@ -891,7 +923,7 @@ export function UltimateGameScreen({
                           Hints
                         </MakeText>
                       ) : null}
-                      <MakeText style={{ fontSize: isMd ? 16 : 14 }} weight="semibold">
+                      <MakeText style={{ fontSize: isMd ? 16 : 14, fontVariant: ['tabular-nums'] }} weight="semibold">
                         {hintsUsedCount}
                       </MakeText>
                     </View>
@@ -906,7 +938,7 @@ export function UltimateGameScreen({
                           Time
                         </MakeText>
                       ) : null}
-                      <MakeText style={{ fontSize: isMd ? 16 : 14, fontVariant: ['tabular-nums'] }} weight="semibold">
+                      <MakeText style={{ fontSize: isMd ? 16 : 14, color: makeTheme.accent, fontVariant: ['tabular-nums'] }} weight="semibold">
                         {timeLabel}
                       </MakeText>
                     </View>
@@ -1553,13 +1585,15 @@ export function UltimateGameScreen({
                             <MakeText tone="secondary" style={{ fontSize: 13 }}>
                               Mistakes
                             </MakeText>
-                            <MakeText style={{ fontSize: 13, color: mistakes > 3 ? '#f87171' : makeTheme.text.primary }}>{mistakes}</MakeText>
+                            <MakeText style={{ fontSize: 13, color: mistakes > 3 ? makeTheme.board.errorDigit : makeTheme.text.primary, fontVariant: ['tabular-nums'] }}>
+                              {mistakes}
+                            </MakeText>
                           </View>
                           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                             <MakeText tone="secondary" style={{ fontSize: 13 }}>
                               Hints Used
                             </MakeText>
-                            <MakeText style={{ fontSize: 13 }}>{hintsUsedCount}</MakeText>
+                            <MakeText style={{ fontSize: 13, fontVariant: ['tabular-nums'] }}>{hintsUsedCount}</MakeText>
                           </View>
                         </>
                       )}
@@ -1605,8 +1639,8 @@ export function UltimateGameScreen({
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingHorizontal: horizontalPadding,
-            paddingTop: isMd ? 16 : 12,
-            paddingBottom: theme.spacing.md,
+            paddingTop: contentTopPad,
+            paddingBottom: contentBottomPad,
             alignItems: 'center',
           }}
         >
@@ -1687,7 +1721,7 @@ export function UltimateGameScreen({
                   }}
                 />
               </MakeCard>
-              <View style={{ marginTop: isMd ? 16 : 12 }}>
+              <View style={{ marginTop: boardPadGap }}>
                 <MakeDigitPad
                   widthPx={stackBaseWidth}
                   contentPaddingPx={isMd ? 24 : 12}
@@ -1713,8 +1747,8 @@ export function UltimateGameScreen({
                 />
               </View>
 
-              {/* Toolbar (Make parity): 4 icon-only square controls (Hint, Undo, Notes, Lock) */}
-              <View style={{ marginTop: isMd ? 12 : 8, paddingHorizontal: isMd ? 24 : 12, gap: isMd ? 12 : 8 }}>
+              {/* Toolbar: 4 labeled controls (Hint, Undo, Notes, Lock); active toggles are solid accent */}
+              <View style={{ marginTop: padToolsGap, paddingHorizontal: isMd ? 24 : 12, gap: isMd ? 12 : 8 }}>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <MakeButton
                     title=""
@@ -1724,10 +1758,17 @@ export function UltimateGameScreen({
                     radius={6}
                     onPress={onHintPress}
                     disabled={isComplete || selectedIndex == null}
-                    leftIcon={<Lightbulb width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />}
-                    style={{ flex: 1, aspectRatio: 1 }}
+                    leftIcon={
+                      <View style={{ alignItems: 'center', gap: 2 }}>
+                        <Lightbulb width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />
+                        <MakeText weight="semibold" style={{ fontSize: isMd ? 11 : 10, lineHeight: isMd ? 13 : 12, color: makeTheme.text.secondary }}>
+                          Hint
+                        </MakeText>
+                      </View>
+                    }
+                    style={{ flex: 1 }}
                     contentStyle={{
-                      minHeight: isMd ? 64 : 48,
+                      height: toolButtonHeight,
                       paddingVertical: 0,
                       paddingHorizontal: 0,
                       borderColor: makeTheme.card.border,
@@ -1741,10 +1782,17 @@ export function UltimateGameScreen({
                     radius={6}
                     onPress={undo}
                     disabled={!canUndo || isComplete}
-                    leftIcon={<Undo2 width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />}
-                    style={{ flex: 1, aspectRatio: 1 }}
+                    leftIcon={
+                      <View style={{ alignItems: 'center', gap: 2 }}>
+                        <Undo2 width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />
+                        <MakeText weight="semibold" style={{ fontSize: isMd ? 11 : 10, lineHeight: isMd ? 13 : 12, color: makeTheme.text.secondary }}>
+                          Undo
+                        </MakeText>
+                      </View>
+                    }
+                    style={{ flex: 1 }}
                     contentStyle={{
-                      minHeight: isMd ? 64 : 48,
+                      height: toolButtonHeight,
                       paddingVertical: 0,
                       paddingHorizontal: 0,
                       borderColor: makeTheme.card.border,
@@ -1759,19 +1807,31 @@ export function UltimateGameScreen({
                     onPress={toggleNotesMode}
                     disabled={isComplete}
                     leftIcon={
-                      <Edit3
-                        width={isMd ? 24 : 20}
-                        height={isMd ? 24 : 20}
-                        color={notesMode ? '#60a5fa' : makeTheme.text.primary}
-                      />
+                      <View style={{ alignItems: 'center', gap: 2 }}>
+                        <Edit3
+                          width={isMd ? 24 : 20}
+                          height={isMd ? 24 : 20}
+                          color={notesMode ? makeTheme.button.textOnPrimary : makeTheme.text.primary}
+                        />
+                        <MakeText
+                          weight="semibold"
+                          style={{
+                            fontSize: isMd ? 11 : 10,
+                            lineHeight: isMd ? 13 : 12,
+                            color: notesMode ? makeTheme.button.textOnPrimary : makeTheme.text.secondary,
+                          }}
+                        >
+                          Notes
+                        </MakeText>
+                      </View>
                     }
-                    style={{ flex: 1, aspectRatio: 1 }}
+                    style={{ flex: 1 }}
                     contentStyle={{
-                      minHeight: isMd ? 64 : 48,
+                      height: toolButtonHeight,
                       paddingVertical: 0,
                       paddingHorizontal: 0,
-                      borderColor: makeTheme.card.border,
-                      ...(notesMode ? ({ backgroundColor: 'rgba(59,130,246,0.20)' } as const) : null),
+                      borderColor: notesMode ? makeTheme.accent : makeTheme.card.border,
+                      ...(notesMode ? ({ backgroundColor: makeTheme.accent } as const) : null),
                     }}
                   />
                   <MakeButton
@@ -1789,25 +1849,37 @@ export function UltimateGameScreen({
                       });
                     }}
                     leftIcon={
-                      <Lock
-                        width={isMd ? 24 : 20}
-                        height={isMd ? 24 : 20}
-                        color={lockMode ? '#c084fc' : makeTheme.text.primary}
-                      />
+                      <View style={{ alignItems: 'center', gap: 2 }}>
+                        <Lock
+                          width={isMd ? 24 : 20}
+                          height={isMd ? 24 : 20}
+                          color={lockMode ? makeTheme.button.textOnPrimary : makeTheme.text.primary}
+                        />
+                        <MakeText
+                          weight="semibold"
+                          style={{
+                            fontSize: isMd ? 11 : 10,
+                            lineHeight: isMd ? 13 : 12,
+                            color: lockMode ? makeTheme.button.textOnPrimary : makeTheme.text.secondary,
+                          }}
+                        >
+                          Lock
+                        </MakeText>
+                      </View>
                     }
-                    style={{ flex: 1, aspectRatio: 1 }}
+                    style={{ flex: 1 }}
                     contentStyle={{
-                      minHeight: isMd ? 64 : 48,
+                      height: toolButtonHeight,
                       paddingVertical: 0,
                       paddingHorizontal: 0,
-                      borderColor: makeTheme.card.border,
-                      ...(lockMode ? ({ backgroundColor: 'rgba(168,85,247,0.20)' } as const) : null),
+                      borderColor: lockMode ? makeTheme.accent : makeTheme.card.border,
+                      ...(lockMode ? ({ backgroundColor: makeTheme.accent } as const) : null),
                     }}
                   />
                 </View>
 
                 {isMd ? (
-                  <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center' }}>
+                  <MakeText tone="muted" numberOfLines={1} style={{ fontSize: 12, lineHeight: 17, textAlign: 'center' }}>
                     Notes: N · Undo: U · Redo: R · Clear: Backspace/Delete · Close menu: Esc
                   </MakeText>
                 ) : null}

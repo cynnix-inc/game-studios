@@ -324,9 +324,10 @@ export function GridCustomizerModal({
   const containerMaxWidth = isXl ? 1024 : isLg ? 896 : 672;
   const contentMaxWidth = Math.min(containerMaxWidth, Math.max(0, Math.floor(width - horizontalPadding * 2)));
   const stackPad = isMd ? 24 : 12;
-  const gridGap = 6;
-  const baseCellFromViewport = Math.max(20, Math.min(56, Math.floor((contentMaxWidth - 2 * stackPad - 4 * gridGap) / 9)));
-  const stackBaseWidth = 9 * baseCellFromViewport + 4 * gridGap + 2 * stackPad;
+  // Board chrome inside the frame: 2px frame edge ×2 + 2px box separators ×2 (must match SudokuGrid).
+  const boardChrome = 8;
+  const baseCellFromViewport = Math.max(20, Math.min(56, Math.floor((contentMaxWidth - 2 * stackPad - boardChrome) / 9)));
+  const stackBaseWidth = 9 * baseCellFromViewport + boardChrome + 2 * stackPad;
   const desiredScale = gridSizeToNumber[gridSize] / 100;
   const maxScaleToFit = stackBaseWidth > 0 ? contentMaxWidth / stackBaseWidth : 1;
   const effectiveScale = Math.min(desiredScale, maxScaleToFit);

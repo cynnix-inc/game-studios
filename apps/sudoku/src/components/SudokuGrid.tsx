@@ -4,6 +4,7 @@ import { Platform, Pressable, View } from 'react-native';
 import { candidatesForCell, type Grid } from '@cynnix-studios/sudoku-core';
 
 import type { UiSizingSettings } from '../services/settingsModel';
+import type { MakeTheme } from '../theme/makeTheme';
 
 import { computeGridHighlights } from './gridHighlight';
 import { computeGridConflicts } from './gridConflicts';
@@ -41,6 +42,7 @@ function Cell({
   i,
   value,
   notes,
+  notesAreHint,
   selected,
   highlightRowCol,
   highlightBox,
@@ -53,7 +55,6 @@ function Cell({
   numberFontSize,
   noteFontSize,
   makeTheme,
-  resolvedThemeType,
   highlightContrast,
   highlightAssistance,
   onPress,
@@ -61,6 +62,7 @@ function Cell({
   i: number;
   value: number;
   notes?: ReadonlySet<number>;
+  notesAreHint?: boolean;
   selected: boolean;
   highlightRowCol: boolean;
   highlightBox: boolean;
@@ -72,50 +74,40 @@ function Cell({
   cellSize: number;
   numberFontSize: number;
   noteFontSize: number;
-  makeTheme: { card: { background: string; border: string }; text: { primary: string; secondary: string; muted: string }; accent: string };
-  resolvedThemeType: 'default' | 'light' | 'dark' | 'grayscale';
+  makeTheme: MakeTheme;
   highlightContrast: number;
   highlightAssistance: boolean;
   onPress: () => void;
 }) {
   const r = Math.floor(i / 9);
   const c = i % 9;
+  const board = makeTheme.board;
 
-  const isLight = resolvedThemeType === 'light';
-  // We want the glass card to be the only “surface” behind the grid (Figma parity),
-  // so leave unhighlighted cells transparent and let the board card show through.
-  const baseBg = 'transparent';
+  // Midnight Focus: cells are opaque; alternating 3×3 boxes form a subtle checkerboard.
+  const boxAlt = (Math.floor(r / 3) + Math.floor(c / 3)) % 2 === 1;
+  const baseBg = boxAlt ? board.cellAlt : board.cell;
   const contrastFactor = Math.max(0, Math.min(2, highlightContrast / 100));
   const assist = highlightAssistance && contrastFactor > 0;
-  // Make parity: sudoku highlights are neutral overlays (not accent-tinted).
-  // From Make `ThemeContext.tsx`:
-  // - selected: 20%
-  // - row/col: 10%
-  // - box: 5%
-  // - same number: 15%
-  const rgb = isLight ? '15,23,42' : '255,255,255';
-  const alphaSelected = Math.min(0.5, 0.2 * Math.max(1, contrastFactor));
-  const alphaRowCol = Math.min(0.35, 0.1 * contrastFactor);
-  const alphaBox = Math.min(0.25, 0.05 * contrastFactor);
-  const alphaSame = Math.min(0.4, 0.15 * contrastFactor);
 
-  const rowColBg = assist ? `rgba(${rgb},${alphaRowCol.toFixed(3)})` : baseBg;
-  const boxBg = assist ? `rgba(${rgb},${alphaBox.toFixed(3)})` : baseBg;
-  const sameValueBg = assist ? `rgba(${rgb},${alphaSame.toFixed(3)})` : baseBg;
-  const selectedBg = `rgba(${rgb},${alphaSelected.toFixed(3)})`;
-  const conflictBg = isLight ? 'rgba(239,68,68,0.16)' : 'rgba(239,68,68,0.20)'; // Make: bg-red-500/20
+  // Error states are two DISTINCT looks:
+  // - the wrong entry (user cell in conflict): error ground + error digit
+  // - the cell it collides with (a given): only a subtle ground tint; digit keeps its normal color
+  const isWrongEntry = hasConflict && !given;
+  const isConflictPeer = hasConflict && given;
 
-  const bg = hasConflict
-    ? conflictBg
-    : selected
-      ? selectedBg
-      : highlightSameValue
-        ? sameValueBg
-        : highlightRowCol
-          ? rowColBg
-          : highlightBox
-            ? boxBg
+  const bg = isWrongEntry
+    ? board.errorCell
+    : isConflictPeer
+      ? board.conflictPeerCell
+      : selected
+        ? board.selectedCell
+        : assist && highlightSameValue
+          ? board.sameDigitCell
+          : assist && (highlightRowCol || highlightBox)
+            ? board.peerCell
             : baseBg;
+
+  const digitColor = isWrongEntry ? board.errorDigit : given ? board.digitGiven : board.digitUser;
 
   return (
     <Pressable
@@ -125,20 +117,14 @@ function Cell({
       style={(state) => {
         const hovered =
           Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-        const hoverBg =
-          !selected && !hasConflict && bg === 'transparent'
-            ? isLight
-              ? 'rgba(15,23,42,0.03)'
-              : 'rgba(255,255,255,0.04)'
-            : null;
         return {
           width: cellSize,
           height: cellSize,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: hovered && hoverBg ? hoverBg : bg,
-          // Make parity: minor cell dividers only (right/bottom). Selection is a bg overlay, not a thick border.
-          borderColor: makeTheme.card.border,
+          backgroundColor: bg,
+          // 1px gaps acting as minor grid lines (right/bottom only; box separators are stronger).
+          borderColor: board.minorLine,
           borderWidth: 0,
           borderRightWidth: isRightEdge ? 0 : 1,
           borderBottomWidth: isBottomEdge ? 0 : 1,
@@ -153,6 +139,13 @@ function Cell({
         };
       }}
     >
+      {/* Selection: inset 2px accent ring (drawn as an overlay so minor lines stay intact). */}
+      {selected ? (
+        <View
+          pointerEvents="none"
+          style={{ position: 'absolute', inset: 0, borderWidth: 2, borderColor: board.selectionRing }}
+        />
+      ) : null}
       {value === 0 ? (
         notes && notes.size > 0 ? (
           <View style={{ position: 'absolute', inset: 0, flexDirection: 'row', flexWrap: 'wrap' }}>
@@ -173,7 +166,8 @@ function Cell({
                     fontSize: noteFontSize,
                     // Make web uses line-height: 1 for notes.
                     lineHeight: noteFontSize,
-                    color: makeTheme.text.muted,
+                    color: notesAreHint ? board.digitHint : board.note,
+                    fontVariant: ['tabular-nums'],
                   }}
                 >
                   {String(n)}
@@ -190,9 +184,8 @@ function Cell({
           style={{
             fontSize: numberFontSize,
             lineHeight: Math.round(numberFontSize * 1.1),
-            color: given ? makeTheme.text.primary : makeTheme.text.secondary,
-            // Make web uses `opacity-80` for user-entered digits.
-            opacity: given ? 1 : 0.8,
+            color: digitColor,
+            fontVariant: ['tabular-nums'],
           }}
         >
           {String(value)}
@@ -267,41 +260,20 @@ export function SudokuGrid({
   const [active, setActive] = useState(false);
   const [focusRing, setFocusRing] = useState(false);
   const pointerDownRef = React.useRef(false);
-  const { theme: makeTheme, resolvedThemeType } = useMakeTheme();
+  const { theme: makeTheme } = useMakeTheme();
   const highlights = React.useMemo(() => computeGridHighlights({ puzzle, selectedIndex }), [puzzle, selectedIndex]);
 
-  // Make uses `backgroundColor: var(--border-color)` for the “gutters” (outer inset + 3×3 gaps).
-  // We cannot locate a definition for `--border-color` in the exported Make source; in practice this often
-  // means it resolves to transparent and the gaps simply show the board card’s glass surface.
-  // Runtime evidence: any non-transparent gutter tends to read as an “extra frosted frame” on web.
-  // So on web we intentionally keep the gutter transparent (Make parity).
-  // On native we keep a subtle gutter derived from card.border to preserve separation without relying on CSS vars.
-  function softenBorderForGutter(border: string): string {
-    const m = border.match(/^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
-    if (!m) return border;
-    const r = Number(m[1]);
-    const g = Number(m[2]);
-    const b = Number(m[3]);
-    const a = m[4] != null ? Number(m[4]) : 1;
-    if (![r, g, b, a].every((n) => Number.isFinite(n))) return border;
-    const nextA = Math.max(0, Math.min(1, a * 0.6));
-    return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${nextA.toFixed(3)})`;
-  }
-
-  const gutterColor = Platform.OS === 'web' ? 'transparent' : softenBorderForGutter(makeTheme.card.border);
-
-  // Board sizing (Make semantics):
-  // - cellSizePx is the rendered cell size for a single cell
-  // - fixed Tailwind spacing: p-1.5 and gap-1.5 (≈ 6px), which scale with the overall container transform
-  // NOTE: Make desktop can exceed 56px/cell; allow larger so the grid can truly fill the board card.
-  // Important: don't round; fractional px keeps the board perfectly “flush” inside its card like Make (no extra inner panel).
+  // Midnight Focus board frame:
+  // - the outer wrapper paints the board frame (theme.board.frame)
+  // - the inner container paints the 3×3 box separators (theme.board.boxSeparator) through 2px gaps
+  // - minor lines are 1px right/bottom cell borders (theme.board.minorLine); cells are opaque
+  // Important: don't round the cell size; fractional px keeps the board perfectly “flush” inside its card.
   const cellSize = Math.max(20, Math.min(96, cellSizePx ?? 36));
-  const gap = 6;
-  const outerPad = gap; // Make: p-1.5 around the board
-  const majorGap = gap; // Make: gap-1.5 between 3×3 blocks
+  const outerPad = 2; // visible frame edge
+  const majorGap = 2; // 3×3 box separator thickness
   const blockSize = cellSize * 3;
-  // Make: outer padding + 2 internal gaps.
-  const boardSize = 9 * cellSize + 4 * gap;
+  // Outer frame padding + 2 internal box-separator gaps.
+  const boardSize = 9 * cellSize + 2 * outerPad + 2 * majorGap;
 
   const digitScale = (uiSizing?.digitSizePct ?? 100) / 100;
   // Make parity: base digit size is ~40% of cell size at default, then scaled by digitSizePct.
@@ -446,20 +418,28 @@ export function SudokuGrid({
           : null),
       })}
     >
-      {/* Outer wrapper with gap background (Make parity) */}
+      {/* Outer wrapper: board frame */}
       <View
         style={{
           width: boardSize,
           height: boardSize,
-          backgroundColor: gutterColor,
+          backgroundColor: makeTheme.board.frame,
           // Make: rounded-lg
           borderRadius: 8,
           overflow: 'hidden',
           padding: outerPad,
         }}
       >
-        {/* 3×3 major grid with gaps */}
-        <View style={{ width: boardSize - 2 * outerPad, height: boardSize - 2 * outerPad, flexDirection: 'row', flexWrap: 'wrap' }}>
+        {/* 3×3 major grid; this container's background shows through the 2px gaps as the box separators */}
+        <View
+          style={{
+            width: boardSize - 2 * outerPad,
+            height: boardSize - 2 * outerPad,
+            backgroundColor: makeTheme.board.boxSeparator,
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+          }}
+        >
           {([0, 1, 2] as const).flatMap((majorRow) =>
             ([0, 1, 2] as const).map((majorCol) => {
               const isLastMajorCol = majorCol === 2;
@@ -472,20 +452,7 @@ export function SudokuGrid({
                     height: blockSize,
                     marginRight: isLastMajorCol ? 0 : majorGap,
                     marginBottom: isLastMajorRow ? 0 : majorGap,
-                    // Important for Make parity: avoid introducing a second “surface” inside the board card.
-                    // The board card itself is the glass surface; the grid should sit directly on it.
-                    // Using an additional translucent background (or nested backdrop-blur) here reads like an
-                    // extra frosted layer between the card and the cells (and makes 3×3 gutters look heavier).
-                    // Make parity: each 3×3 block is a slightly tinted “panel” sitting on the gutter frame.
-                    // The gutter (outer wrapper) provides the visible separation between blocks.
-                    backgroundColor: makeTheme.card.background,
-                    // Make web uses `backdrop-blur-xl` for the same `theme.card.background` class used here.
-                    ...(Platform.OS === 'web'
-                      ? ({
-                          backdropFilter: 'blur(24px)',
-                          WebkitBackdropFilter: 'blur(24px)',
-                        } as unknown as object)
-                      : null),
+                    // Cells are opaque (Midnight Focus); the block itself needs no surface of its own.
                   }}
                 >
                   {/* 3×3 minor grid of cells */}
@@ -509,6 +476,7 @@ export function SudokuGrid({
                             i={i}
                             value={v}
                             notes={notesToShow}
+                            notesAreHint={inlineHintCandidates != null && notesToShow === inlineHintCandidates}
                             selected={selectedIndex === i}
                             highlightRowCol={effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
                             highlightBox={effectiveHighlightAssistance && selectedIndex != null && highlights.box.has(i)}
@@ -521,7 +489,6 @@ export function SudokuGrid({
                             numberFontSize={numberFontSize}
                             noteFontSize={noteFontSize}
                             makeTheme={makeTheme}
-                            resolvedThemeType={resolvedThemeType}
                             highlightContrast={effectiveHighlightContrast}
                             highlightAssistance={effectiveHighlightAssistance}
                             onPress={() => {

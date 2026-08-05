@@ -31,65 +31,102 @@ export type MakeTheme = {
     textOnSecondary: string;
   };
   accent: string;
+  /** Warm accent reserved for hearts/streak/celebration affordances only. */
+  accentWarm: string;
+  /** Game board tokens (grid frame, cells, digits, selection/error states, keypad digits). */
+  board: {
+    frame: string;
+    minorLine: string;
+    boxSeparator: string;
+    cell: string;
+    cellAlt: string;
+    digitGiven: string;
+    digitUser: string;
+    digitHint: string;
+    note: string;
+    selectedCell: string;
+    selectionRing: string;
+    peerCell: string;
+    sameDigitCell: string;
+    errorCell: string;
+    errorDigit: string;
+    conflictPeerCell: string;
+    keypadDigit: string;
+  };
 };
 
 export type MakeThemeType = 'default' | 'light' | 'dark' | 'grayscale' | 'device';
 
 /**
- * Figma Make “current” theme (glassmorphism) port.
+ * "Midnight Focus" theme: dark blue-black ground with a single teal interactive accent.
  *
- * Source: Make `ThemeContext.tsx` class intent + Make web styling.
- * NOTE: Make uses Tailwind color tokens (e.g., slate-900, purple-500). Here we
- * map them to hex using Tailwind's default palette. If the Make file is using
- * a customized Tailwind config, these values may differ (documented as a gap).
+ * Replaces the original Figma Make purple glassmorphism port for the default theme.
+ * The page must read as a solid, calm ground (near-identical gradient stops; particles off).
  */
 const makeThemeDefault: MakeTheme = {
-  // bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900
-  backgroundGradient: ['#0f172a', '#581c87', '#0f172a'],
+  // Solid, calm ground (stops are near-identical on purpose — reads as solid #10161A).
+  backgroundGradient: ['#10161A', '#0E1B20', '#10161A'],
 
-  // bg-*-500/20
+  // Particles visually off (fully transparent).
   particles: {
-    primary: 'rgba(168, 85, 247, 0.20)', // purple-500
-    secondary: 'rgba(59, 130, 246, 0.20)', // blue-500
-    tertiary: 'rgba(236, 72, 153, 0.20)', // pink-500
+    primary: 'rgba(0, 0, 0, 0)',
+    secondary: 'rgba(0, 0, 0, 0)',
+    tertiary: 'rgba(0, 0, 0, 0)',
   },
 
-  // bg-white/10, border-white/20
   card: {
-    background: 'rgba(255, 255, 255, 0.10)',
-    border: 'rgba(255, 255, 255, 0.20)',
-    hoverBackground: 'rgba(255, 255, 255, 0.20)',
+    background: '#1A2328',
+    border: '#26333A',
+    hoverBackground: '#1F2A30',
   },
 
-  // Make: theme.input.*
   input: {
-    background: 'rgba(255, 255, 255, 0.10)',
-    border: 'rgba(255, 255, 255, 0.20)',
-    text: '#ffffff',
-    placeholder: 'rgba(255, 255, 255, 0.60)',
+    background: '#141B20',
+    border: '#26333A',
+    text: '#F2F5F5',
+    placeholder: '#7C8B90',
   },
 
   text: {
-    primary: '#ffffff',
-    secondary: 'rgba(255, 255, 255, 0.80)',
-    muted: 'rgba(255, 255, 255, 0.60)',
+    primary: '#F2F5F5',
+    secondary: '#B9C7CB',
+    muted: '#7C8B90',
   },
 
   button: {
-    // bg-gradient-to-r from-purple-500 to-pink-500
-    primaryGradient: ['#a855f7', '#ec4899'],
-    // hover:from-purple-600 hover:to-pink-600
-    primaryGradientHover: ['#9333ea', '#db2777'],
-    secondaryBackground: 'rgba(255, 255, 255, 0.10)',
-    // hover:bg-white/20
-    secondaryBackgroundHover: 'rgba(255, 255, 255, 0.20)',
-    border: 'rgba(255, 255, 255, 0.20)',
-    textOnPrimary: '#ffffff',
-    textOnSecondary: '#ffffff',
+    // Primary button is SOLID teal (both stops identical).
+    primaryGradient: ['#2FC4D6', '#2FC4D6'],
+    primaryGradientHover: ['#4AD1E1', '#4AD1E1'],
+    secondaryBackground: '#1A2328',
+    secondaryBackgroundHover: '#1F2A30',
+    border: '#26333A',
+    textOnPrimary: '#0C1417',
+    textOnSecondary: '#CFE7EA',
   },
 
-  // text-purple-400
-  accent: '#c084fc',
+  // The ONE interactive color.
+  accent: '#2FC4D6',
+  // Reserved for hearts/streak/celebration accents only.
+  accentWarm: '#FFB347',
+  board: {
+    frame: '#0A0E11',
+    minorLine: '#2A3438',
+    boxSeparator: '#3A4A50',
+    cell: '#172025',
+    cellAlt: '#141B20',
+    digitGiven: '#F2F5F5',
+    digitUser: '#2FC4D6',
+    digitHint: '#9AE1EA',
+    note: '#8FA0A6',
+    selectedCell: '#0E3A42',
+    selectionRing: '#2FC4D6',
+    peerCell: '#1D2B32',
+    sameDigitCell: '#143036',
+    errorCell: '#3A1E1D',
+    errorDigit: '#FF8B80',
+    conflictPeerCell: '#33262A',
+    keypadDigit: '#E8F5F7',
+  },
 };
 
 const makeThemeLight: MakeTheme = {
@@ -129,6 +166,27 @@ const makeThemeLight: MakeTheme = {
     textOnSecondary: '#0f172a',
   },
   accent: '#9333ea',
+  accentWarm: '#d97706',
+  // Board tokens derived from this variant's existing palette (not part of Midnight Focus).
+  board: {
+    frame: '#cbd5e1',
+    minorLine: '#cbd5e1',
+    boxSeparator: '#64748b',
+    cell: '#ffffff',
+    cellAlt: '#f8fafc',
+    digitGiven: '#0f172a',
+    digitUser: '#9333ea',
+    digitHint: '#0e7490',
+    note: '#64748b',
+    selectedCell: '#f3e8ff',
+    selectionRing: '#9333ea',
+    peerCell: '#f1f5f9',
+    sameDigitCell: '#e9d5ff',
+    errorCell: '#fecaca',
+    errorDigit: '#dc2626',
+    conflictPeerCell: '#fee2e2',
+    keypadDigit: '#0f172a',
+  },
 };
 
 const makeThemeDark: MakeTheme = {
@@ -168,6 +226,27 @@ const makeThemeDark: MakeTheme = {
     textOnSecondary: '#ffffff',
   },
   accent: '#cbd5e1',
+  accentWarm: '#FFB347',
+  // Board tokens derived from this variant's existing palette (not part of Midnight Focus).
+  board: {
+    frame: '#09090b',
+    minorLine: '#27272a',
+    boxSeparator: '#3f3f46',
+    cell: '#18181b',
+    cellAlt: '#131316',
+    digitGiven: '#ffffff',
+    digitUser: '#cbd5e1',
+    digitHint: '#a5f3fc',
+    note: '#71717a',
+    selectedCell: '#334155',
+    selectionRing: '#cbd5e1',
+    peerCell: '#1e1e21',
+    sameDigitCell: '#2a2a2e',
+    errorCell: '#3f1d1d',
+    errorDigit: '#f87171',
+    conflictPeerCell: '#2c2022',
+    keypadDigit: '#e4e4e7',
+  },
 };
 
 const makeThemeGrayscale: MakeTheme = {
@@ -207,6 +286,28 @@ const makeThemeGrayscale: MakeTheme = {
     textOnSecondary: '#ffffff',
   },
   accent: '#d1d5db',
+  // Grayscale stays colorless: warm accent maps to a neutral gray.
+  accentWarm: '#d1d5db',
+  // Board tokens derived from this variant's existing palette (not part of Midnight Focus).
+  board: {
+    frame: '#030712',
+    minorLine: '#374151',
+    boxSeparator: '#6b7280',
+    cell: '#1f2937',
+    cellAlt: '#111827',
+    digitGiven: '#f9fafb',
+    digitUser: '#d1d5db',
+    digitHint: '#e5e7eb',
+    note: '#9ca3af',
+    selectedCell: '#4b5563',
+    selectionRing: '#d1d5db',
+    peerCell: '#2a3442',
+    sameDigitCell: '#394456',
+    errorCell: '#3b2626',
+    errorDigit: '#fca5a5',
+    conflictPeerCell: '#2e2626',
+    keypadDigit: '#e5e7eb',
+  },
 };
 
 export const makeThemes: Record<Exclude<MakeThemeType, 'device'>, MakeTheme> = {
