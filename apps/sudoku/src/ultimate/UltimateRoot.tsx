@@ -23,6 +23,9 @@ import { useDevModeStore } from '../state/useDevModeStore';
 import { isDevToolsAllowed } from '../services/runtimeEnv';
 import { UltimateDeveloperMenuOverlay } from './components/UltimateDeveloperMenuOverlay';
 import { PwaInstallHint } from './components/pwa/PwaInstallHint';
+import { OnboardingIntroScreen } from './screens/onboarding/OnboardingIntroScreen';
+import { readOnboardingEnv, shouldShowIntro } from './screens/onboarding/introGate';
+import { readOnboardingFlags, readOnboardingFlagsWebSync, writeOnboardingFlags } from './screens/onboarding/onboardingFlags';
 
 /**
  * Design-faithful container for the Figma Make UI.
@@ -72,6 +75,33 @@ export function UltimateRoot() {
   React.useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 60_000);
     return () => clearInterval(t);
+  }, []);
+
+  // First-run intro gate. Web reads its flag synchronously so the very first
+  // paint is already the intro (no menu flash); native storage is async, so it
+  // hydrates in the effect below. shouldShowIntro also keeps the intro out of
+  // every e2e/visual harness run (see screens/onboarding/introGate.ts).
+  const [introVisible, setIntroVisible] = React.useState<boolean>(() => {
+    if (Platform.OS !== 'web') return false;
+    return shouldShowIntro({ hasSeenIntro: readOnboardingFlagsWebSync().hasSeenIntro, env: readOnboardingEnv() });
+  });
+  React.useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let cancelled = false;
+    void (async () => {
+      const flags = await readOnboardingFlags();
+      if (cancelled) return;
+      if (shouldShowIntro({ hasSeenIntro: flags.hasSeenIntro, env: readOnboardingEnv() })) setIntroVisible(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const dismissIntro = React.useCallback(() => {
+    setIntroVisible(false);
+    // Best-effort persistence (writeOnboardingFlags never throws): if storage is
+    // broken the player simply sees the intro again next launch — still skippable.
+    void writeOnboardingFlags({ hasSeenIntro: true });
   }, []);
 
   // Daily is online-only: when the payload fetch fails we must NOT navigate into the game
@@ -348,6 +378,32 @@ export function UltimateRoot() {
     );
   }
 
+  // First launch: the intro replaces the menu (never a game screen — starting a
+  // game flips `introVisible` off first). Every exit path persists dismissal.
+  if (introVisible) {
+    content = (
+      <OnboardingIntroScreen
+        onSkip={dismissIntro}
+        onStartFreePlay={(difficulty) => {
+          // Exactly the FreePlaySetupScreen start path: seed the puzzle, then
+          // dispatch the same reducer action. No new navigation machinery.
+          newPuzzle(difficulty, { mode: 'free', variantId: 'classic', subVariantId: 'classic:9x9' });
+          dispatch({ type: 'SELECT_DIFFICULTY', difficulty });
+          dismissIntro();
+        }}
+        onStartDaily={async () => {
+          // Exactly the menu's daily start path. Daily is online-only: on a
+          // failed payload fetch we stay on the intro (still skippable) and the
+          // root's existing error toast explains why.
+          await loadTodayDaily();
+          if (!dailyReadyOrShowError()) return;
+          dispatch({ type: 'START_DAILY' });
+          dismissIntro();
+        }}
+      />
+    );
+  }
+
   return (
     <>
       {content}
@@ -379,7 +435,7 @@ export function UltimateRoot() {
         </View>
       ) : null}
       {/* Web-only, and only when the browser says the app is actually installable. */}
-      <PwaInstallHint enabled={state.screen === 'menu'} />
+      <PwaInstallHint enabled={state.screen === 'menu' && !introVisible} />
       <UltimateDeveloperMenuOverlay open={devMenuOpen} onClose={closeDevMenu} />
     </>
   );

@@ -10,6 +10,9 @@ import { MakeCard } from '../../components/make/MakeCard';
 import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
+import { AchievementsSection } from '../components/achievements/AchievementsSection';
+import { refreshAchievements } from '../../services/achievements';
+import type { AchievementsStateV1 } from '../../services/achievementsModel';
 import { signOutAll } from '../../services/auth';
 import { isSupabaseConfigured } from '../../services/backendConfig';
 import { clearLocalAccountScopedData } from '../../services/cloudSaveSync';
@@ -53,6 +56,22 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
 
   const [loading, setLoading] = React.useState(true);
   const [summary, setSummary] = React.useState<StatsSummary | null>(null);
+  const [achievements, setAchievements] = React.useState<AchievementsStateV1 | null>(null);
+
+  // Lazy achievements evaluation on Profile open: computes any newly-provable unlocks
+  // from stats + daily history and persists them (fail-soft inside the service).
+  // Achievements are device-local, so this runs for guests and signed-in players alike.
+  React.useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const res = await refreshAchievements();
+      if (!alive) return;
+      setAchievements(res.state);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   React.useEffect(() => {
     if (!signedIn) return;
@@ -149,6 +168,9 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
               ))}
             </View>
 
+            {/* Real achievements: earned badges with how + when; locked ones with an honest how-to. */}
+            <AchievementsSection state={achievements} style={{ marginBottom: 16 }} />
+
             <MakeButton
               title="Sign Out"
               variant="secondary"
@@ -174,33 +196,38 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
             />
           </>
         ) : (
-          /* Signed out: friendly sign-in prompt, no invented data. */
-          <MakeCard style={{ borderRadius: 18 }}>
-            <View style={{ padding: 24, gap: 10, alignItems: 'center' }}>
-              <View
-                style={{
-                  width: 72,
-                  height: 72,
-                  borderRadius: 36,
-                  borderWidth: 1,
-                  borderColor: makeTheme.card.border,
-                  backgroundColor: makeTheme.input.background,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <User width={32} height={32} color={makeTheme.text.muted} />
+          <>
+            {/* Signed out: friendly sign-in prompt, no invented data. */}
+            <MakeCard style={{ borderRadius: 18 }}>
+              <View style={{ padding: 24, gap: 10, alignItems: 'center' }}>
+                <View
+                  style={{
+                    width: 72,
+                    height: 72,
+                    borderRadius: 36,
+                    borderWidth: 1,
+                    borderColor: makeTheme.card.border,
+                    backgroundColor: makeTheme.input.background,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <User width={32} height={32} color={makeTheme.text.muted} />
+                </View>
+                <MakeText weight="bold" style={{ fontSize: 20 }}>
+                  {profile?.mode === 'guest' ? `Playing as ${name}` : 'You’re not signed in'}
+                </MakeText>
+                <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center', maxWidth: 420 }}>
+                  {isSupabaseConfigured()
+                    ? 'Sign in from the main menu to keep your progress and stats in sync across devices.'
+                    : 'Your progress and stats are saved on this device.'}
+                </MakeText>
               </View>
-              <MakeText weight="bold" style={{ fontSize: 20 }}>
-                {profile?.mode === 'guest' ? `Playing as ${name}` : 'You’re not signed in'}
-              </MakeText>
-              <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center', maxWidth: 420 }}>
-                {isSupabaseConfigured()
-                  ? 'Sign in from the main menu to keep your progress and stats in sync across devices.'
-                  : 'Your progress and stats are saved on this device.'}
-              </MakeText>
-            </View>
-          </MakeCard>
+            </MakeCard>
+
+            {/* Achievements are earned on this device, signed in or not. */}
+            <AchievementsSection state={achievements} style={{ marginTop: 16 }} />
+          </>
         )}
 
         <View style={{ height: theme.spacing.lg }} />

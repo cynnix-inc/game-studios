@@ -5,15 +5,19 @@ import {
   BOX_OF,
   COL_CELLS,
   COL_OF,
-  PEERS,
   ROW_CELLS,
   ROW_OF,
-  UNITS,
   digitOfBit,
   digitsOfMask,
   popcount,
 } from '../bitboard';
-import { countSolutionsUpTo2Fast } from '../fastSolve';
+import {
+  CLASSIC_GEOMETRY,
+  SUDOKU_X_GEOMETRY,
+  geometryOf,
+  type RateGeometry,
+  type RateVariant,
+} from './geometry';
 import type { Difficulty } from '../difficulty';
 import {
   AIC_MAX_CHAIN_LENGTH,
@@ -91,6 +95,16 @@ import {
  *
  * Every technique below scans in a fixed, documented order, so rating the same
  * puzzle twice always produces the identical log (contract checks E1 and E2).
+ *
+ * VARIANTS. Every technique takes the board geometry (units, peers, "sees") as
+ * a value rather than reaching for the classic module constants, so the same
+ * pipeline rates classic boards (`rate`, 27 units) and Sudoku X boards
+ * (`rateX`, 29 units — the two diagonals — and diagonal-aware peers). The
+ * classic geometry IS the old constants, so classic ratings are byte-identical
+ * to what this file always produced. Which techniques reason through the
+ * diagonals in X rating, and the two that do not (fish stay row/col-only;
+ * unique rectangles bar diagonal corners), is documented on `geometry.ts` —
+ * that table is the contract for what "technique-rated" means for the variant.
  */
 
 export type RatedSolverLogEntry = {
@@ -162,23 +176,23 @@ type StepOutcome = {
 
 const MAX_STEPS = 2_000;
 
-function place(state: State, cell: number, digit: number): void {
+function place(geo: RateGeometry, state: State, cell: number, digit: number): void {
   const bit = 1 << (digit - 1);
   state.values[cell] = digit;
   state.cands[cell] = 0;
-  for (const p of PEERS[cell]!) {
+  for (const p of geo.peers[cell]!) {
     state.cands[p]! &= ~bit;
   }
 }
 
-function initState(gridIn: ReadonlyArray<number>): State | null {
+function initState(geo: RateGeometry, gridIn: ReadonlyArray<number>): State | null {
   const values = Int32Array.from(gridIn);
   const cands = new Int32Array(81);
 
   for (let i = 0; i < 81; i++) {
     const v = values[i]!;
     if (v === 0) continue;
-    for (const p of PEERS[i]!) {
+    for (const p of geo.peers[i]!) {
       if (values[p]! === v) return null; // duplicate in a unit
     }
   }
@@ -186,7 +200,7 @@ function initState(gridIn: ReadonlyArray<number>): State | null {
   for (let i = 0; i < 81; i++) {
     if (values[i]! !== 0) continue;
     let mask = ALL_DIGITS_MASK;
-    for (const p of PEERS[i]!) {
+    for (const p of geo.peers[i]!) {
       const v = values[p]!;
       if (v !== 0) mask &= ~(1 << (v - 1));
     }
@@ -221,8 +235,8 @@ function eliminate(state: State, cell: number, mask: number): number {
 // Novice — singles
 // ---------------------------------------------------------------------------
 
-function tryFullHouse(state: State): StepOutcome | null {
-  for (const unit of UNITS) {
+function tryFullHouse(geo: RateGeometry, state: State): StepOutcome | null {
+  for (const unit of geo.units) {
     let empty = -1;
     let emptyCount = 0;
     for (const c of unit.cells) {
@@ -235,25 +249,25 @@ function tryFullHouse(state: State): StepOutcome | null {
     if (emptyCount !== 1) continue;
     const mask = state.cands[empty]!;
     if (popcount(mask) !== 1) continue;
-    place(state, empty, digitsOfMask(mask)[0]!);
+    place(geo, state, empty, digitsOfMask(mask)[0]!);
     return { technique: 'FULL_HOUSE', placements: 1, eliminations: 0, notes: `${unit.kind}:${unit.index}` };
   }
   return null;
 }
 
-function tryNakedSingle(state: State): StepOutcome | null {
+function tryNakedSingle(geo: RateGeometry, state: State): StepOutcome | null {
   for (let i = 0; i < 81; i++) {
     if (state.values[i]! !== 0) continue;
     const mask = state.cands[i]!;
     if (popcount(mask) !== 1) continue;
-    place(state, i, digitsOfMask(mask)[0]!);
+    place(geo, state, i, digitsOfMask(mask)[0]!);
     return { technique: 'NAKED_SINGLE', placements: 1, eliminations: 0, notes: `cell:${i}` };
   }
   return null;
 }
 
-function tryHiddenSingle(state: State): StepOutcome | null {
-  for (const unit of UNITS) {
+function tryHiddenSingle(geo: RateGeometry, state: State): StepOutcome | null {
+  for (const unit of geo.units) {
     for (let d = 1; d <= 9; d++) {
       const bit = 1 << (d - 1);
       let only = -1;
@@ -271,7 +285,7 @@ function tryHiddenSingle(state: State): StepOutcome | null {
         if (count > 1) break;
       }
       if (alreadyPlaced || count !== 1) continue;
-      place(state, only, d);
+      place(geo, state, only, d);
       return {
         technique: 'HIDDEN_SINGLE',
         placements: 1,
@@ -289,11 +303,12 @@ function tryHiddenSingle(state: State): StepOutcome | null {
 // ---------------------------------------------------------------------------
 
 function tryNakedSubset(
+  geo: RateGeometry,
   state: State,
   size: 2 | 3 | 4,
   technique: RatingTechniqueId,
 ): StepOutcome | null {
-  for (const unit of UNITS) {
+  for (const unit of geo.units) {
     const empties = unit.cells.filter((c) => state.values[c]! === 0);
     const candidates = empties.filter((c) => {
       const n = popcount(state.cands[c]!);
@@ -337,11 +352,12 @@ function tryNakedSubset(
 }
 
 function tryHiddenSubset(
+  geo: RateGeometry,
   state: State,
   size: 2 | 3 | 4,
   technique: RatingTechniqueId,
 ): StepOutcome | null {
-  for (const unit of UNITS) {
+  for (const unit of geo.units) {
     const empties = unit.cells.filter((c) => state.values[c]! === 0);
     if (empties.length <= size) continue;
 
@@ -398,8 +414,17 @@ function tryHiddenSubset(
   return null;
 }
 
-/** Box -> line: digit confined to one row/column inside a box is removed from the rest of that line. */
-function tryPointing(state: State): StepOutcome | null {
+/**
+ * Box -> line: digit confined to one row/column inside a box is removed from
+ * the rest of that line. In Sudoku X the diagonals are also lines a box can
+ * point into: a box shares up to three cells with a diagonal, so a digit
+ * confined to that intersection goes from the rest of the diagonal. Row/col
+ * confinement and diagonal confinement are mutually exclusive for two-or-more
+ * holders (a diagonal crosses each row and column once), so appending the
+ * diagonal checks after the classic two changes nothing for classic boards —
+ * `geo.diagonals` is empty there anyway.
+ */
+function tryPointing(geo: RateGeometry, state: State): StepOutcome | null {
   for (let b = 0; b < 9; b++) {
     const cells = BOX_CELLS[b]!;
     for (let d = 1; d <= 9; d++) {
@@ -445,16 +470,62 @@ function tryPointing(state: State): StepOutcome | null {
           };
         }
       }
+
+      // Box -> diagonal (Sudoku X only; empty list for classic).
+      for (const diag of geo.diagonals) {
+        if (!holders.every((c) => diag.member[c]!)) continue;
+        let eliminations = 0;
+        for (const c of diag.cells) {
+          if (BOX_OF[c]! === b) continue;
+          if (state.values[c]! !== 0) continue;
+          eliminations += eliminate(state, c, bit);
+        }
+        if (eliminations > 0) {
+          return {
+            technique: 'POINTING_PAIR_TRIPLE',
+            placements: 0,
+            eliminations,
+            notes: `box:${b}->${diag.kind}:${diag.index} d:${d}`,
+          };
+        }
+      }
     }
   }
   return null;
 }
 
-/** Line -> box: digit confined to one box inside a row/column is removed from the rest of that box. */
-function tryClaiming(state: State): StepOutcome | null {
-  const lines: Array<{ kind: 'row' | 'col'; index: number; cells: readonly number[] }> = [
-    ...ROW_CELLS.map((cells, index) => ({ kind: 'row' as const, index, cells })),
-    ...COL_CELLS.map((cells, index) => ({ kind: 'col' as const, index, cells })),
+/**
+ * Line -> box: digit confined to one box inside a row/column is removed from
+ * the rest of that box. In Sudoku X the two diagonals are also lines whose
+ * candidates for a digit can be confined to one box (a diagonal shares up to
+ * three cells with a box), so they join the scan after the columns —
+ * `geo.diagonals` is empty for classic, where the behaviour is unchanged.
+ */
+function tryClaiming(geo: RateGeometry, state: State): StepOutcome | null {
+  const lines: Array<{
+    kind: string;
+    index: number;
+    cells: readonly number[];
+    inLine: (c: number) => boolean;
+  }> = [
+    ...ROW_CELLS.map((cells, index) => ({
+      kind: 'row',
+      index,
+      cells,
+      inLine: (c: number) => ROW_OF[c]! === index,
+    })),
+    ...COL_CELLS.map((cells, index) => ({
+      kind: 'col',
+      index,
+      cells,
+      inLine: (c: number) => COL_OF[c]! === index,
+    })),
+    ...geo.diagonals.map((diag) => ({
+      kind: diag.kind as string,
+      index: diag.index,
+      cells: diag.cells,
+      inLine: (c: number) => diag.member[c]!,
+    })),
   ];
 
   for (const line of lines) {
@@ -469,7 +540,7 @@ function tryClaiming(state: State): StepOutcome | null {
 
       let eliminations = 0;
       for (const c of BOX_CELLS[b]!) {
-        if (line.kind === 'row' ? ROW_OF[c]! === line.index : COL_OF[c]! === line.index) continue;
+        if (line.inLine(c)) continue;
         if (state.values[c]! !== 0) continue;
         eliminations += eliminate(state, c, bit);
       }
@@ -489,11 +560,6 @@ function tryClaiming(state: State): StepOutcome | null {
 // ---------------------------------------------------------------------------
 // Advanced — simple colouring (single-digit colouring)
 // ---------------------------------------------------------------------------
-
-/** Same row, column or box. */
-function sees(a: number, b: number): boolean {
-  return a !== b && (ROW_OF[a] === ROW_OF[b] || COL_OF[a] === COL_OF[b] || BOX_OF[a] === BOX_OF[b]);
-}
 
 /**
  * SIMPLE_COLORING — single-digit colouring on conjugate pairs.
@@ -517,13 +583,13 @@ function sees(a: number, b: number): boolean {
  * Fixed scan order: digit ascending, then components by their lowest cell index,
  * then trap before wrap.
  */
-function trySimpleColoring(state: State): StepOutcome | null {
+function trySimpleColoring(geo: RateGeometry, state: State): StepOutcome | null {
   for (let d = 1; d <= 9; d++) {
     const bit = 1 << (d - 1);
 
     // Conjugate links, deduplicated (a row pair can also be a box pair).
     const edgeKeys = new Set<number>();
-    for (const unit of UNITS) {
+    for (const unit of geo.units) {
       let a = -1;
       let b = -1;
       let n = 0;
@@ -590,7 +656,7 @@ function trySimpleColoring(state: State): StepOutcome | null {
           const a = comp[i]!;
           const b = comp[j]!;
           if (colorOf.get(a)! !== colorOf.get(b)!) continue;
-          if (!sees(a, b)) continue;
+          if (!geo.sees(a, b)) continue;
 
           const falseColor = colorOf.get(a)!;
           let eliminations = 0;
@@ -627,9 +693,9 @@ function trySimpleColoring(state: State): StepOutcome | null {
         if (state.values[c]! !== 0) continue;
         if ((state.cands[c]! & bit) === 0) continue;
         if (compOf.get(c) === id) continue;
-        const seenA = colorA.find((x) => sees(x, c));
+        const seenA = colorA.find((x) => geo.sees(x, c));
         if (seenA === undefined) continue;
-        const seenB = colorB.find((x) => sees(x, c));
+        const seenB = colorB.find((x) => geo.sees(x, c));
         if (seenB === undefined) continue;
         const n = eliminate(state, c, bit);
         if (n > 0) {
@@ -671,6 +737,12 @@ const FISH_ORIENTATIONS = ['row', 'col'] as const;
  * Fixed scan order: row-based before column-based, then base lines in ascending
  * combination order, then digit ascending — which is the contract's "lowest row,
  * then lowest column, then lowest digit" tie-break (section 7).
+ *
+ * Deliberately geometry-free: fish are row/column cover constructs, and the
+ * diagonals do NOT participate even in Sudoku X rating (a diagonal meets each
+ * row and column exactly once, so it can serve as neither base nor cover in
+ * the basic fish argument). Classic row/col fish stay sound on an X board —
+ * extra constraints never invalidate an elimination.
  */
 function tryFish(state: State, size: 2 | 3, technique: RatingTechniqueId): StepOutcome | null {
   for (const orientation of FISH_ORIENTATIONS) {
@@ -793,6 +865,7 @@ function eliminateFrom(
 
 /** Empty cells (excluding `exclude`) that see every cell in `anchors` and still hold `mask`. */
 function cellsSeeingAll(
+  geo: RateGeometry,
   state: State,
   anchors: readonly number[],
   mask: number,
@@ -805,7 +878,7 @@ function cellsSeeingAll(
     if (exclude.includes(c)) continue;
     let ok = true;
     for (const a of anchors) {
-      if (!sees(c, a)) {
+      if (!geo.sees(c, a)) {
         ok = false;
         break;
       }
@@ -826,13 +899,13 @@ function cellsSeeingAll(
  * Fixed scan order: pivot ascending, then the two pincers ascending — the
  * contract's lowest-row-then-column tie-break (section 7).
  */
-function tryXYWing(state: State): StepOutcome | null {
+function tryXYWing(geo: RateGeometry, state: State): StepOutcome | null {
   for (let pivot = 0; pivot < 81; pivot++) {
     if (state.values[pivot]! !== 0) continue;
     const pm = state.cands[pivot]!;
     if (popcount(pm) !== 2) continue;
 
-    const peers = PEERS[pivot]!;
+    const peers = geo.peers[pivot]!;
     for (let i = 0; i < peers.length; i++) {
       const a = peers[i]!;
       if (state.values[a]! !== 0) continue;
@@ -852,7 +925,7 @@ function tryXYWing(state: State): StepOutcome | null {
         if (popcount(by) !== 1 || by === ax) continue;
         if ((bm & ~pm) !== zMask) continue;
 
-        const targets = cellsSeeingAll(state, [a, b], zMask, [pivot, a, b]);
+        const targets = cellsSeeingAll(geo, state, [a, b], zMask, [pivot, a, b]);
         const { eliminations, removed } = eliminateFrom(state, targets, zMask);
         if (eliminations === 0) continue;
         return {
@@ -876,13 +949,13 @@ function tryXYWing(state: State): StepOutcome | null {
  * three. The extra "sees the pivot too" requirement is what makes this weaker
  * (and separate) rather than a special case.
  */
-function tryXYZWing(state: State): StepOutcome | null {
+function tryXYZWing(geo: RateGeometry, state: State): StepOutcome | null {
   for (let pivot = 0; pivot < 81; pivot++) {
     if (state.values[pivot]! !== 0) continue;
     const pm = state.cands[pivot]!;
     if (popcount(pm) !== 3) continue;
 
-    const peers = PEERS[pivot]!;
+    const peers = geo.peers[pivot]!;
     for (let i = 0; i < peers.length; i++) {
       const a = peers[i]!;
       if (state.values[a]! !== 0) continue;
@@ -899,7 +972,7 @@ function tryXYZWing(state: State): StepOutcome | null {
         if ((am | bm) !== pm) continue;
         const zMask = am & bm;
 
-        const targets = cellsSeeingAll(state, [pivot, a, b], zMask, [pivot, a, b]);
+        const targets = cellsSeeingAll(geo, state, [pivot, a, b], zMask, [pivot, a, b]);
         const { eliminations, removed } = eliminateFrom(state, targets, zMask);
         if (eliminations === 0) continue;
         return {
@@ -945,7 +1018,7 @@ function conjugatePairIn(state: State, cells: readonly number[], digit: number):
  * Fixed scan order: first cell ascending, second cell ascending, then the
  * eliminated digit ascending, then units in the standard row/col/box order.
  */
-function tryWWing(state: State): StepOutcome | null {
+function tryWWing(geo: RateGeometry, state: State): StepOutcome | null {
   for (let a = 0; a < 81; a++) {
     if (state.values[a]! !== 0) continue;
     const m = state.cands[a]!;
@@ -955,22 +1028,22 @@ function tryWWing(state: State): StepOutcome | null {
     for (let b = a + 1; b < 81; b++) {
       if (state.values[b]! !== 0) continue;
       if (state.cands[b]! !== m) continue;
-      if (sees(a, b)) continue;
+      if (geo.sees(a, b)) continue;
 
       for (const elim of digits) {
         const link = digits[0] === elim ? digits[1]! : digits[0]!;
         const elimMask = 1 << (elim - 1);
 
-        for (const unit of UNITS) {
+        for (const unit of geo.units) {
           const pair = conjugatePairIn(state, unit.cells, link);
           if (pair === null) continue;
           const [p, q] = pair;
           if (p === a || p === b || q === a || q === b) continue;
           // One end of the conjugate pair must cover each of the two cells.
-          const covers = (sees(p, a) && sees(q, b)) || (sees(p, b) && sees(q, a));
+          const covers = (geo.sees(p, a) && geo.sees(q, b)) || (geo.sees(p, b) && geo.sees(q, a));
           if (!covers) continue;
 
-          const targets = cellsSeeingAll(state, [a, b], elimMask, [a, b]);
+          const targets = cellsSeeingAll(geo, state, [a, b], elimMask, [a, b]);
           const { eliminations, removed } = eliminateFrom(state, targets, elimMask);
           if (eliminations === 0) continue;
           return {
@@ -1013,7 +1086,7 @@ const AIC_STATE_COUNT = 81 * 9 * 2;
  *
  * Adjacency lists are sorted so the search below is reproducible.
  */
-function buildStrongLinks(state: State): Map<number, number[]> {
+function buildStrongLinks(geo: RateGeometry, state: State): Map<number, number[]> {
   const adj = new Map<number, number[]>();
   const add = (x: number, y: number): void => {
     let list = adj.get(x);
@@ -1030,7 +1103,7 @@ function buildStrongLinks(state: State): Map<number, number[]> {
     add(nodeOf(c, d2), nodeOf(c, d1));
   }
 
-  for (const unit of UNITS) {
+  for (const unit of geo.units) {
     for (let d = 1; d <= 9; d++) {
       const pair = conjugatePairIn(state, unit.cells, d);
       if (pair === null) continue;
@@ -1051,7 +1124,11 @@ function buildStrongLinks(state: State): Map<number, number[]> {
  * nor continue through a candidate with no strong link, so the rest are dead
  * weight. This narrows the search, never widens it.
  */
-function buildWeakLinks(state: State, nodes: readonly number[]): Map<number, number[]> {
+function buildWeakLinks(
+  geo: RateGeometry,
+  state: State,
+  nodes: readonly number[],
+): Map<number, number[]> {
   const inChainGraph = new Set(nodes);
   const adj = new Map<number, number[]>();
 
@@ -1067,7 +1144,7 @@ function buildWeakLinks(state: State, nodes: readonly number[]): Map<number, num
     }
 
     const bit = 1 << (d - 1);
-    for (const p of PEERS[c]!) {
+    for (const p of geo.peers[c]!) {
       if (state.values[p]! !== 0) continue;
       if ((state.cands[p]! & bit) === 0) continue;
       const m = nodeOf(p, d);
@@ -1091,7 +1168,12 @@ function buildWeakLinks(state: State, nodes: readonly number[]): Map<number, num
  *  - otherwise: the end cells must see each other, and each loses the other
  *    end's digit.
  */
-function aicTargets(state: State, start: number, end: number): Array<{ cell: number; mask: number }> {
+function aicTargets(
+  geo: RateGeometry,
+  state: State,
+  start: number,
+  end: number,
+): Array<{ cell: number; mask: number }> {
   const cs = cellOfNode(start);
   const ds = digitOfNode(start);
   const ce = cellOfNode(end);
@@ -1105,7 +1187,7 @@ function aicTargets(state: State, start: number, end: number): Array<{ cell: num
       if (c === cs || c === ce) continue;
       if (state.values[c]! !== 0) continue;
       if ((state.cands[c]! & bit) === 0) continue;
-      if (!sees(c, cs) || !sees(c, ce)) continue;
+      if (!geo.sees(c, cs) || !geo.sees(c, ce)) continue;
       out.push({ cell: c, mask: bit });
     }
     return out;
@@ -1117,7 +1199,7 @@ function aicTargets(state: State, start: number, end: number): Array<{ cell: num
     return out;
   }
 
-  if (!sees(cs, ce)) return out;
+  if (!geo.sees(cs, ce)) return out;
   const bitS = 1 << (ds - 1);
   const bitE = 1 << (de - 1);
   if ((state.cands[cs]! & bitE) !== 0) out.push({ cell: cs, mask: bitE });
@@ -1153,11 +1235,11 @@ function chainCells(parent: Int32Array, endState: number): number[] {
  *
  * No assumption is made anywhere: `branch_depth` stays 0.
  */
-function tryAic(state: State): StepOutcome | null {
-  const strong = buildStrongLinks(state);
+function tryAic(geo: RateGeometry, state: State): StepOutcome | null {
+  const strong = buildStrongLinks(geo, state);
   if (strong.size === 0) return null;
   const nodes = Array.from(strong.keys()).sort((a, b) => a - b);
-  const weak = buildWeakLinks(state, nodes);
+  const weak = buildWeakLinks(geo, state, nodes);
 
   const dist = new Int32Array(AIC_STATE_COUNT);
   const parent = new Int32Array(AIC_STATE_COUNT);
@@ -1197,7 +1279,7 @@ function tryAic(state: State): StepOutcome | null {
 
         if (phase !== 1 || next === start) continue;
 
-        const targets = aicTargets(state, start, next);
+        const targets = aicTargets(geo, state, start, next);
         if (targets.length === 0) continue;
         let eliminations = 0;
         const removed: number[] = [];
@@ -1231,13 +1313,6 @@ function tryAic(state: State): StepOutcome | null {
 //            kept only where the two arms AGREE
 // ---------------------------------------------------------------------------
 
-/** Row, column and box cell lists for each cell, precomputed. */
-const CELL_UNITS: readonly (readonly (readonly number[])[])[] = Array.from({ length: 81 }, (_, c) => [
-  ROW_CELLS[ROW_OF[c]!]!,
-  COL_CELLS[COL_OF[c]!]!,
-  BOX_CELLS[BOX_OF[c]!]!,
-]);
-
 type BranchResult = {
   /** False when the assumption produced a contradiction; the arm is then unusable. */
   consistent: boolean;
@@ -1255,7 +1330,13 @@ type BranchResult = {
  * assumption, the arm is just weaker. Nothing here searches — the work queue
  * only ever holds placements that are already forced.
  */
-function propagateAssumption(state: State, cell: number, digit: number, maxLinks: number): BranchResult {
+function propagateAssumption(
+  geo: RateGeometry,
+  state: State,
+  cell: number,
+  digit: number,
+  maxLinks: number,
+): BranchResult {
   const values = Int32Array.from(state.values);
   const cands = Int32Array.from(state.cands);
   const queue: number[] = [nodeOf(cell, digit)];
@@ -1280,7 +1361,7 @@ function propagateAssumption(state: State, cell: number, digit: number, maxLinks
     cands[c] = 0;
     links++;
 
-    for (const p of PEERS[c]!) {
+    for (const p of geo.peers[c]!) {
       if (values[p]! !== 0) {
         if (values[p]! === d) return broken();
         continue;
@@ -1291,7 +1372,7 @@ function propagateAssumption(state: State, cell: number, digit: number, maxLinks
       if (popcount(cands[p]!) === 1) queue.push(nodeOf(p, digitOfBit(cands[p]!)));
 
       // Removing d from p can leave d only one home in one of p's units.
-      for (const unit of CELL_UNITS[p]!) {
+      for (const unit of geo.cellUnits[p]!) {
         let only = -1;
         let count = 0;
         let placed = false;
@@ -1329,7 +1410,7 @@ type ForcingSource = {
 };
 
 /** The binary splits the forcing search is allowed to make, in scan order. */
-function forcingSources(state: State): ForcingSource[] {
+function forcingSources(geo: RateGeometry, state: State): ForcingSource[] {
   const out: ForcingSource[] = [];
 
   for (let c = 0; c < 81; c++) {
@@ -1341,7 +1422,7 @@ function forcingSources(state: State): ForcingSource[] {
   }
 
   const seenPairs = new Set<number>();
-  for (const unit of UNITS) {
+  for (const unit of geo.units) {
     for (let d = 1; d <= 9; d++) {
       const pair = conjugatePairIn(state, unit.cells, d);
       if (pair === null) continue;
@@ -1379,9 +1460,10 @@ function forcingSources(state: State): ForcingSource[] {
  */
 const FORCING_CHAIN_MAX_LINKS_PER_ARM = FORCING_CHAIN_MAX_CHAIN_LENGTH / 2;
 
-function tryForcingChain(state: State): StepOutcome | null {
-  for (const source of forcingSources(state)) {
+function tryForcingChain(geo: RateGeometry, state: State): StepOutcome | null {
+  for (const source of forcingSources(geo, state)) {
     const first = propagateAssumption(
+      geo,
       state,
       source.arms[0]!.cell,
       source.arms[0]!.digit,
@@ -1389,6 +1471,7 @@ function tryForcingChain(state: State): StepOutcome | null {
     );
     if (!first.consistent) continue;
     const second = propagateAssumption(
+      geo,
       state,
       source.arms[1]!.cell,
       source.arms[1]!.digit,
@@ -1406,7 +1489,7 @@ function tryForcingChain(state: State): StepOutcome | null {
       if (state.values[c]! !== 0) continue;
       const v = first.values[c]!;
       if (v === 0 || v !== second.values[c]!) continue;
-      place(state, c, v);
+      place(geo, state, c, v);
       return {
         technique: 'FORCING_CHAIN',
         placements: 1,
@@ -1473,8 +1556,15 @@ const BAND_OF: readonly number[] = [0, 0, 0, 1, 1, 1, 2, 2, 2];
  *
  * Fixed scan order: row pair ascending, then column pair ascending, then the
  * digit pair ascending, then type 1, 2, 4.
+ *
+ * In Sudoku X (`geo.urBarredCorner` set) a rectangle with any corner on a
+ * diagonal is skipped entirely: swapping the digit pair around such a
+ * rectangle changes a diagonal's contents, so the "second arrangement is also
+ * legal, hence two solutions" argument does not go through, and reasoning from
+ * it could eliminate a true candidate.
  */
-function tryUniqueRectangle(state: State): StepOutcome | null {
+function tryUniqueRectangle(geo: RateGeometry, state: State): StepOutcome | null {
+  const barred = geo.urBarredCorner;
   for (let r1 = 0; r1 < 8; r1++) {
     for (let r2 = r1 + 1; r2 < 9; r2++) {
       const sameBand = BAND_OF[r1]! === BAND_OF[r2]!;
@@ -1484,6 +1574,7 @@ function tryUniqueRectangle(state: State): StepOutcome | null {
           if (sameBand === (BAND_OF[c1]! === BAND_OF[c2]!)) continue;
 
           const corners = [r1 * 9 + c1, r1 * 9 + c2, r2 * 9 + c1, r2 * 9 + c2];
+          if (barred !== null && corners.some((c) => barred[c]!)) continue;
           let common = ALL_DIGITS_MASK;
           let empty = true;
           for (const c of corners) {
@@ -1495,7 +1586,7 @@ function tryUniqueRectangle(state: State): StepOutcome | null {
           }
           if (!empty || popcount(common) < 2) continue;
 
-          const found = uniqueRectangleOn(state, corners, common);
+          const found = uniqueRectangleOn(geo, state, corners, common);
           if (found) return found;
         }
       }
@@ -1505,6 +1596,7 @@ function tryUniqueRectangle(state: State): StepOutcome | null {
 }
 
 function uniqueRectangleOn(
+  geo: RateGeometry,
   state: State,
   corners: readonly number[],
   common: number,
@@ -1543,7 +1635,7 @@ function uniqueRectangleOn(
     const ym = state.cands[y]!;
     if (xm === ym && popcount(xm) === 3) {
       const extra = xm & ~pair;
-      const targets = cellsSeeingAll(state, [x, y], extra, corners);
+      const targets = cellsSeeingAll(geo, state, [x, y], extra, corners);
       const { eliminations, removed } = eliminateFrom(state, targets, extra);
       if (eliminations > 0) {
         return {
@@ -1557,7 +1649,7 @@ function uniqueRectangleOn(
 
     // Type 4: in a unit holding both roof corners, one pair digit has only those
     // two homes — then the OTHER pair digit cannot sit in either of them.
-    for (const unit of UNITS) {
+    for (const unit of geo.units) {
       if (!unit.cells.includes(x) || !unit.cells.includes(y)) continue;
       for (const strong of digitsOfMask(pair)) {
         const homes = conjugatePairIn(state, unit.cells, strong);
@@ -1584,7 +1676,7 @@ function uniqueRectangleOn(
 
 type PipelineEntry = {
   technique: RatingTechniqueId;
-  run: (state: State) => StepOutcome | null;
+  run: (geo: RateGeometry, state: State) => StepOutcome | null;
 };
 
 /**
@@ -1608,19 +1700,20 @@ const PIPELINE: readonly PipelineEntry[] = [
   { technique: 'NAKED_SINGLE', run: tryNakedSingle },
   { technique: 'HIDDEN_SINGLE', run: tryHiddenSingle },
   // Skilled — pairs and box-line
-  { technique: 'NAKED_PAIR', run: (s) => tryNakedSubset(s, 2, 'NAKED_PAIR') },
-  { technique: 'HIDDEN_PAIR', run: (s) => tryHiddenSubset(s, 2, 'HIDDEN_PAIR') },
+  { technique: 'NAKED_PAIR', run: (g, s) => tryNakedSubset(g, s, 2, 'NAKED_PAIR') },
+  { technique: 'HIDDEN_PAIR', run: (g, s) => tryHiddenSubset(g, s, 2, 'HIDDEN_PAIR') },
   { technique: 'POINTING_PAIR_TRIPLE', run: tryPointing },
   { technique: 'CLAIMING_BOX_LINE', run: tryClaiming },
   // Advanced — triples, then simple colouring
-  { technique: 'NAKED_TRIPLE', run: (s) => tryNakedSubset(s, 3, 'NAKED_TRIPLE') },
-  { technique: 'HIDDEN_TRIPLE', run: (s) => tryHiddenSubset(s, 3, 'HIDDEN_TRIPLE') },
+  { technique: 'NAKED_TRIPLE', run: (g, s) => tryNakedSubset(g, s, 3, 'NAKED_TRIPLE') },
+  { technique: 'HIDDEN_TRIPLE', run: (g, s) => tryHiddenSubset(g, s, 3, 'HIDDEN_TRIPLE') },
   { technique: 'SIMPLE_COLORING', run: trySimpleColoring },
-  // Expert — quads, then fish. (MULTI_COLORING is not implemented.)
-  { technique: 'NAKED_QUAD', run: (s) => tryNakedSubset(s, 4, 'NAKED_QUAD') },
-  { technique: 'HIDDEN_QUAD', run: (s) => tryHiddenSubset(s, 4, 'HIDDEN_QUAD') },
-  { technique: 'X_WING', run: (s) => tryFish(s, 2, 'X_WING') },
-  { technique: 'SWORDFISH', run: (s) => tryFish(s, 3, 'SWORDFISH') },
+  // Expert — quads, then fish. (MULTI_COLORING is not implemented. Fish are
+  // row/col-only in every geometry — see `tryFish`.)
+  { technique: 'NAKED_QUAD', run: (g, s) => tryNakedSubset(g, s, 4, 'NAKED_QUAD') },
+  { technique: 'HIDDEN_QUAD', run: (g, s) => tryHiddenSubset(g, s, 4, 'HIDDEN_QUAD') },
+  { technique: 'X_WING', run: (_g, s) => tryFish(s, 2, 'X_WING') },
+  { technique: 'SWORDFISH', run: (_g, s) => tryFish(s, 3, 'SWORDFISH') },
   // Fiendish — wings, then forcing chains
   { technique: 'XY_WING', run: tryXYWing },
   { technique: 'XYZ_WING', run: tryXYZWing },
@@ -1705,20 +1798,26 @@ export type SingleTechniqueStep = {
  *
  * Returns null when the technique does not fire, or when the board's givens are
  * already contradictory.
+ *
+ * `variant` selects the board geometry — `'sudoku-x'` runs the technique with
+ * the diagonal units and peers. Defaults to classic, so existing callers are
+ * untouched.
  */
 export function applySingleTechnique(
   technique: RatingTechniqueId,
   gridIn: ReadonlyArray<number>,
+  variant: RateVariant = 'classic',
 ): SingleTechniqueStep | null {
   assertGrid(gridIn);
+  const geo = geometryOf(variant);
   const entry = PIPELINE.find((p) => p.technique === technique);
   if (entry === undefined) return null;
 
-  const state = initState(gridIn);
+  const state = initState(geo, gridIn);
   if (state === null) return null;
 
   const candidatesBefore = Array.from(state.cands);
-  const outcome = entry.run(state);
+  const outcome = entry.run(geo, state);
   if (outcome === null) return null;
 
   return {
@@ -1798,10 +1897,27 @@ export type RateOptions = {
 };
 
 /**
- * Rates a puzzle by the highest technique a deterministic, non-searching solver
- * needs to finish it (contract sections 7 and 8).
+ * Rates a CLASSIC puzzle by the highest technique a deterministic,
+ * non-searching solver needs to finish it (contract sections 7 and 8).
  */
 export function rate(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateResult {
+  return rateWith(CLASSIC_GEOMETRY, gridIn, opts);
+}
+
+/**
+ * Rates a SUDOKU X puzzle: the same fixed pipeline run over 29 units (rows,
+ * columns, boxes and both diagonals) and diagonal-aware peers, with uniqueness
+ * checked under Sudoku X rules. Which techniques reason through the diagonals
+ * — and that fish do not, and unique rectangles bar diagonal corners — is
+ * documented on `geometry.ts`; that table is what "technique-rated" means for
+ * the variant. Tiers carry the classic names, but no claim is made that an X
+ * tier is calibrated against the classic tier of the same name.
+ */
+export function rateX(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateResult {
+  return rateWith(SUDOKU_X_GEOMETRY, gridIn, opts);
+}
+
+function rateWith(geo: RateGeometry, gridIn: ReadonlyArray<number>, opts?: RateOptions): RateResult {
   assertGrid(gridIn);
   let clueCount = 0;
   for (const v of gridIn) if (v !== 0) clueCount++;
@@ -1819,12 +1935,12 @@ export function rate(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateRes
     clueCount,
   });
 
-  const state = initState(gridIn);
+  const state = initState(geo, gridIn);
   if (state === null) {
     return fail('invalid_givens', gridIn as Grid, [], emptyMetrics(), 'novice', null);
   }
 
-  if (opts?.checkUniqueness !== false && countSolutionsUpTo2Fast(gridIn) !== 1) {
+  if (opts?.checkUniqueness !== false && geo.countSolutionsUpTo2(gridIn) !== 1) {
     return fail('not_unique', gridIn as Grid, [], emptyMetrics(), 'novice', null);
   }
 
@@ -1859,7 +1975,7 @@ export function rate(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateRes
 
     let outcome: StepOutcome | null = null;
     for (const entry of pipeline) {
-      outcome = entry.run(state);
+      outcome = entry.run(geo, state);
       if (outcome) break;
     }
 

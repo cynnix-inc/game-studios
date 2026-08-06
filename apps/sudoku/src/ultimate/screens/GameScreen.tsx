@@ -54,6 +54,8 @@ import {
 } from '../../services/settingsModel';
 import { updateLocalSettings } from '../../services/settings';
 import { feedbackDigitPlaced, feedbackMistake, feedbackWin } from '../../services/audio';
+import { refreshAchievements } from '../../services/achievements';
+import { ACHIEVEMENT_DEFS } from '../../services/achievementsModel';
 import { readLockModePreference, writeLockModePreference } from '../../services/lockModePreference';
 import { isDevToolsAllowed } from '../../services/runtimeEnv';
 import { markDailyCompleted, readDailyCompletionIndex } from '../../services/dailyCompletion';
@@ -66,6 +68,7 @@ import {
 } from '../../services/leaderboard';
 import { trackEvent } from '../../services/telemetry';
 import { MakeDigitPad } from '../components/MakeDigitPad';
+import { OnboardingCoachTip } from './onboarding/OnboardingCoachTip';
 import { runDailyCompletion } from './game/dailyCompletionPipeline';
 import { resolveDailyRankAfterCompletion } from './game/dailyRankResolution';
 import { canCheckSelectedCell } from './game/checkHints';
@@ -623,6 +626,46 @@ export function UltimateGameScreen({
   // completion index — the card shows nothing rather than a number we have not verified. The date it
   // was computed for travels with it, so it can never be shown against a different run.
   const [dailyStreak, setDailyStreak] = React.useState<{ dateKey: string; value: number } | null>(null);
+
+  // Achievements earned by THIS run, shown on the win card. Evaluated once per
+  // completion via refreshAchievements (persisted + de-duplicated inside the
+  // service, so a badge can only ever be "new" once). Fail-soft: an evaluation
+  // failure just means no unlock line — the win card never depends on it.
+  const [unlockedNow, setUnlockedNow] = React.useState<ReadonlyArray<{ id: string; name: string }>>([]);
+  const achievementsEvaluatedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!isComplete) {
+      achievementsEvaluatedRef.current = false;
+      setUnlockedNow([]);
+      return;
+    }
+    if (achievementsEvaluatedRef.current) return;
+    achievementsEvaluatedRef.current = true;
+    const facts = {
+      mode: gameType === 'daily' ? ('daily' as const) : ('free' as const),
+      variantId: variant,
+      difficulty,
+      mistakesCount: mistakes,
+      hintsUsedCount,
+      completedAtMs: completedAtMs ?? nowMs,
+      dailyDateKey: gameType === 'daily' ? dailyDateKey : null,
+    };
+    void refreshAchievements({ runFacts: facts })
+      .then((r) => {
+        if (r.newlyUnlocked.length === 0) return;
+        const names = r.newlyUnlocked.map((u) => ({
+          id: u.id,
+          name: ACHIEVEMENT_DEFS.find((d) => d.id === u.id)?.name ?? u.id,
+        }));
+        setUnlockedNow(names);
+        announceForScreenReaders(
+          names.length === 1
+            ? `Achievement unlocked: ${names[0]!.name}`
+            : `${names.length} achievements unlocked: ${names.map((n) => n.name).join(', ')}`,
+        );
+      })
+      .catch(() => {});
+  }, [isComplete, gameType, variant, difficulty, mistakes, hintsUsedCount, completedAtMs, nowMs, dailyDateKey]);
   const [shareCopyState, setShareCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
   const winTimings = celebrationTimings({ reducedMotion });
 
@@ -1260,6 +1303,27 @@ export function UltimateGameScreen({
                     <MakeText weight="semibold" style={{ fontSize: 12, color: makeTheme.accentWarm }}>
                       {dailyStreak.value === 1 ? '1 day streak' : `${dailyStreak.value} day streak`}
                     </MakeText>
+                  </View>
+                ) : null}
+
+                {/* Achievements this run earned. Static text in the celebration colour — the
+                    unlock is information, not decoration, so it renders identically under
+                    reduced motion. */}
+                {isComplete && unlockedNow.length > 0 ? (
+                  <View style={{ width: '100%', gap: 4, marginTop: 4 }}>
+                    {unlockedNow.map((u) => (
+                      <View
+                        key={u.id}
+                        accessible
+                        accessibilityLabel={`Achievement unlocked: ${u.name}`}
+                        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                      >
+                        <Trophy width={13} height={13} color={makeTheme.accentWarm} />
+                        <MakeText weight="semibold" style={{ fontSize: 12, color: makeTheme.accentWarm }}>
+                          Achievement unlocked — {u.name}
+                        </MakeText>
+                      </View>
+                    ))}
                   </View>
                 ) : null}
 
@@ -2179,6 +2243,8 @@ export function UltimateGameScreen({
                     inputDigitWithFeedback(d);
                   }}
                 />
+                {/* First-game coach tip, anchored within this container (never fixed+measured). */}
+                <OnboardingCoachTip anchor="digitPad" />
               </View>
 
               {/* Toolbar: 4 labeled controls (Hint, Undo, Notes, Lock); active toggles are solid accent */}
@@ -2310,6 +2376,9 @@ export function UltimateGameScreen({
                       ...(lockMode ? ({ backgroundColor: makeTheme.accent } as const) : null),
                     }}
                   />
+                  {/* First-game coach tips, anchored within the toolbar row next to their targets. */}
+                  <OnboardingCoachTip anchor="hint" />
+                  <OnboardingCoachTip anchor="notes" />
                 </View>
 
                 {isMd ? (

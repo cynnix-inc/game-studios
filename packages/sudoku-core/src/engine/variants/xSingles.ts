@@ -7,7 +7,9 @@
  * puzzle fall out to the two easiest techniques alone?" — which is a useful
  * lower bound on how hard a puzzle is, and is what the Sudoku X clue-count
  * tiers are characterised against in `tests/variants/xDifficulty.test.ts`.
- * A full technique rater for the variant does not exist yet.
+ * The full technique rater for the variant is `rateX` in
+ * `techniqueSolver/rate.ts`; this probe stays because it is far cheaper and is
+ * what the clue ladder's published statistics were measured with.
  *
  * Also useful as a hint primitive: `steps` records what was forced and why.
  */
