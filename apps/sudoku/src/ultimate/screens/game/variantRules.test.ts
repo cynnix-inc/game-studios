@@ -1,8 +1,15 @@
 import {
+  WBOX_OF,
+  WINDOKU_BOX_CELLS,
+  WINDOKU_DIFFICULTIES,
   X_DIFFICULTIES,
+  countWindokuSolutionsUpTo2,
   countXSolutionsUpTo2,
+  generateWindokuPuzzle,
   generateXPuzzle,
+  givensForWindokuDifficulty,
   givensForXDifficulty,
+  isWindokuSolved,
   isXSolved,
   type Difficulty,
 } from '@cynnix-studios/sudoku-core';
@@ -14,9 +21,13 @@ import {
   diagonalForCell,
   exactCluesForVariantDifficulty,
   generateSudokuXPuzzle,
+  generateWindokuPuzzleForPlay,
   isVariantSolved,
   normalizePlayVariant,
+  shouldTintWindow,
   subVariantIdForVariant,
+  windowAccessibilityPhrase,
+  windowBoxForCell,
 } from './variantRules';
 
 /**
@@ -41,6 +52,7 @@ const ANTI_DIAGONAL = [8, 16, 24, 32, 40, 48, 56, 64, 72];
 describe('normalizePlayVariant', () => {
   it('recognises the variants this build can actually play', () => {
     expect(normalizePlayVariant('sudoku-x')).toBe('sudoku-x');
+    expect(normalizePlayVariant('windoku')).toBe('windoku');
     expect(normalizePlayVariant('classic')).toBe('classic');
   });
 
@@ -54,11 +66,20 @@ describe('normalizePlayVariant', () => {
     expect(normalizePlayVariant('killer')).toBe('classic');
     expect(normalizePlayVariant('sudoku-x-single-diagonal')).toBe('classic');
     expect(normalizePlayVariant('SUDOKU-X')).toBe('classic');
+    expect(normalizePlayVariant('WINDOKU')).toBe('classic');
+    expect(normalizePlayVariant('windoku-diagonal')).toBe('classic');
   });
 
   it('buckets stats under the rule actually in play', () => {
     expect(subVariantIdForVariant('sudoku-x')).toBe('sudoku-x:double-diagonal');
+    expect(subVariantIdForVariant('windoku')).toBe('windoku:four-windows');
     expect(subVariantIdForVariant('classic')).toBe('classic:9x9');
+  });
+
+  // The ranked daily leaderboard guard in GameScreen is literally `variant !== 'classic'`. This
+  // pins the fact that guard covers Windoku: normalising a windoku save/run can never say classic.
+  it('windoku is not classic, so every classic-only guard excludes it', () => {
+    expect(normalizePlayVariant('windoku')).not.toBe('classic');
   });
 });
 
@@ -308,6 +329,244 @@ describe('diagonal geometry and its screen-reader announcements', () => {
   it('tolerates an out-of-range index rather than throwing at render time', () => {
     expect(diagonalForCell('sudoku-x', -1)).toBe('none');
     expect(diagonalForCell('sudoku-x', 81)).toBe('none');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Windoku
+// ---------------------------------------------------------------------------
+
+// Two cells that share ONLY a shaded window: different rows (1 vs 3), different columns (3 vs 1),
+// different 3x3 boxes (1 vs 3), no diagonal — but both inside window 0 (rows 1-3, cols 1-3).
+const WINDOW_ONLY_PAIR = [12, 28] as const;
+
+describe('windoku win detection', () => {
+  it('classic: a completed classic grid wins even though it breaks a shaded window', () => {
+    const grid = classicSolutionGrid();
+    // Guard the premise: this classic solution really does repeat a digit inside window 0.
+    const windowDigits = WINDOKU_BOX_CELLS[0]!.map((i) => grid[i]!);
+    expect(new Set(windowDigits).size).toBeLessThan(9);
+
+    expect(isVariantSolved({ variant: 'classic', puzzle: grid, solution: grid })).toBe(true);
+  });
+
+  it('windoku: the same completed grid does NOT win, because a window repeats', () => {
+    const grid = classicSolutionGrid();
+    expect(isVariantSolved({ variant: 'windoku', puzzle: grid, solution: grid })).toBe(false);
+  });
+
+  it('windoku: a genuinely window-valid full board wins', () => {
+    const generated = generateWindokuPuzzle('skilled', { seed: 'win-detection' });
+    expect(isVariantSolved({ variant: 'windoku', puzzle: generated.solution, solution: generated.solution })).toBe(
+      true,
+    );
+  });
+
+  it('windoku does not win on an unfinished board', () => {
+    const generated = generateWindokuPuzzle('novice', { seed: 'win-detection-hole' });
+    const withHole = [...generated.solution];
+    withHole[40] = 0;
+    expect(isVariantSolved({ variant: 'windoku', puzzle: withHole, solution: generated.solution })).toBe(false);
+  });
+});
+
+describe('windoku conflict detection', () => {
+  it('flags a window-only clash exactly like a row clash', () => {
+    const grid = Array.from({ length: 81 }, () => 0);
+    const [a, b] = WINDOW_ONLY_PAIR;
+    grid[a] = 7;
+    grid[b] = 7;
+
+    // The premise: classic sees nothing wrong with this pair.
+    expect(conflictCellsForVariant('classic', grid).size).toBe(0);
+
+    const conflicts = conflictCellsForVariant('windoku', grid);
+    expect(conflicts.has(a)).toBe(true);
+    expect(conflicts.has(b)).toBe(true);
+  });
+
+  it('still flags every classic clash', () => {
+    const grid = Array.from({ length: 81 }, () => 0);
+    grid[36] = 4;
+    grid[44] = 4; // same row (row 4), neither cell inside any window column overlap issue
+
+    const conflicts = conflictCellsForVariant('windoku', grid);
+    expect(conflicts.has(36)).toBe(true);
+    expect(conflicts.has(44)).toBe(true);
+  });
+
+  it('windoku conflicts are a superset of classic conflicts on the same board', () => {
+    const generated = generateWindokuPuzzle('novice', { seed: 'superset' });
+    const board = [...generated.puzzle];
+    const emptyInRow0 = [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => board[i] === 0);
+    if (emptyInRow0.length >= 2) {
+      board[emptyInRow0[0]!] = 6;
+      board[emptyInRow0[1]!] = 6;
+    }
+
+    const classic = conflictCellsForVariant('classic', board);
+    const w = conflictCellsForVariant('windoku', board);
+    for (const cell of classic) expect(w.has(cell)).toBe(true);
+  });
+});
+
+describe('windoku candidates', () => {
+  it('excludes digits already in the cell window; classic does not', () => {
+    const grid = Array.from({ length: 81 }, () => 0);
+    const [a, b] = WINDOW_ONLY_PAIR;
+    grid[a] = 7;
+
+    expect(candidatesForVariantCell('classic', grid, b)).toContain(7);
+    expect(candidatesForVariantCell('windoku', grid, b)).not.toContain(7);
+  });
+
+  it('windoku candidates never include a digit that would immediately conflict', () => {
+    const generated = generateWindokuPuzzle('expert', { seed: 'candidates' });
+    const board = [...generated.puzzle] as number[];
+    for (let cell = 0; cell < 81; cell++) {
+      if (board[cell] !== 0) continue;
+      for (const digit of candidatesForVariantCell('windoku', board, cell)) {
+        const trial = board.slice();
+        trial[cell] = digit;
+        expect(conflictCellsForVariant('windoku', trial).has(cell)).toBe(false);
+      }
+    }
+  });
+
+  it('the real solution digit is always among the windoku candidates', () => {
+    const generated = generateWindokuPuzzle('advanced', { seed: 'candidates-solution' });
+    const board = [...generated.puzzle];
+    for (let cell = 0; cell < 81; cell++) {
+      if (board[cell] !== 0) continue;
+      expect(candidatesForVariantCell('windoku', board, cell)).toContain(generated.solution[cell]);
+    }
+  });
+});
+
+describe('windoku difficulty to clue mapping', () => {
+  it('windoku uses its own ladder — lower than both classic and Sudoku X', () => {
+    expect(exactCluesForVariantDifficulty('windoku', 'novice')).toBe(32);
+    expect(exactCluesForVariantDifficulty('windoku', 'skilled')).toBe(28);
+    expect(exactCluesForVariantDifficulty('windoku', 'advanced')).toBe(25);
+    expect(exactCluesForVariantDifficulty('windoku', 'expert')).toBe(22);
+    expect(exactCluesForVariantDifficulty('windoku', 'fiendish')).toBe(20);
+    expect(exactCluesForVariantDifficulty('windoku', 'ultimate')).toBe(17);
+  });
+
+  it('the ladder is strictly decreasing, and strictly below the Sudoku X ladder tier for tier', () => {
+    const order: Difficulty[] = ['novice', 'skilled', 'advanced', 'expert', 'fiendish', 'ultimate'];
+    const clues = order.map((d) => exactCluesForVariantDifficulty('windoku', d)!);
+    for (let i = 1; i < clues.length; i++) expect(clues[i]!).toBeLessThan(clues[i - 1]!);
+    // Four extra boxes constrain harder than two diagonals, so every tier digs deeper.
+    for (const d of order) {
+      expect(exactCluesForVariantDifficulty('windoku', d)!).toBeLessThan(
+        exactCluesForVariantDifficulty('sudoku-x', d)!,
+      );
+    }
+  });
+});
+
+describe('windoku generation', () => {
+  it('produces a window puzzle with exactly one solution at the tier clue count', () => {
+    for (const difficulty of WINDOKU_DIFFICULTIES) {
+      const built = generateWindokuPuzzleForPlay(difficulty, `gen-${difficulty}`);
+
+      expect(built.puzzle).toHaveLength(81);
+      expect(built.solution).toHaveLength(81);
+      expect(built.givensMask).toHaveLength(81);
+
+      // The mask must describe the board the player sees, or givens become editable.
+      expect(built.givensMask).toEqual(built.puzzle.map((v) => v !== 0));
+
+      // The clue count is the variant's own target, not a classic or Sudoku X one.
+      const givens = built.puzzle.filter((v) => v !== 0).length;
+      expect(givens).toBe(givensForWindokuDifficulty(difficulty));
+
+      // The solution really is window-valid, and the puzzle really is unique under windoku rules.
+      expect(isWindokuSolved(built.solution)).toBe(true);
+      expect(countWindokuSolutionsUpTo2(built.puzzle)).toBe(1);
+
+      // Every given agrees with the solution.
+      built.puzzle.forEach((v, i) => {
+        if (v !== 0) expect(v).toBe(built.solution[i]);
+      });
+    }
+  });
+
+  it('every tier hits its clue target across several seeds', () => {
+    // The UI prints the exact clue number on the difficulty card, so this has to be reliable
+    // rather than best-effort. If this ever fails, the card must show a range instead. (Measured
+    // in the engine lane: every tier met its target on the first dig attempt in every run.)
+    for (const difficulty of WINDOKU_DIFFICULTIES) {
+      for (const seed of ['a', 'b', 'c']) {
+        const generated = generateWindokuPuzzle(difficulty, { seed: `${seed}-${difficulty}` });
+        expect(generated.metClueTarget).toBe(true);
+        expect(generated.givens).toBe(givensForWindokuDifficulty(difficulty));
+      }
+    }
+  });
+
+  it('is deterministic for a given seed and independent across seeds', () => {
+    const a1 = generateWindokuPuzzleForPlay('skilled', 'seed-one');
+    const a2 = generateWindokuPuzzleForPlay('skilled', 'seed-one');
+    const b = generateWindokuPuzzleForPlay('skilled', 'seed-two');
+
+    expect(a1.puzzle).toEqual(a2.puzzle);
+    expect(a1.solution).toEqual(a2.solution);
+    expect(b.puzzle).not.toEqual(a1.puzzle);
+  });
+
+  it('returns copies, so mutating the board cannot corrupt the stored solution', () => {
+    const built = generateWindokuPuzzleForPlay('novice', 'copies');
+    const solutionBefore = [...built.solution];
+    built.puzzle[0] = 9;
+    expect(built.solution).toEqual(solutionBefore);
+  });
+});
+
+describe('window geometry and its screen-reader announcements', () => {
+  it('marks exactly the four engine windows, and only for windoku', () => {
+    for (let i = 0; i < 81; i++) {
+      expect(windowBoxForCell('classic', i)).toBe(-1);
+      expect(windowBoxForCell('sudoku-x', i)).toBe(-1);
+      // The board and the rules must agree cell for cell about where the windows are.
+      expect(windowBoxForCell('windoku', i)).toBe(WBOX_OF[i]);
+    }
+
+    for (let w = 0; w < 4; w++) {
+      for (const i of WINDOKU_BOX_CELLS[w]!) {
+        expect(windowBoxForCell('windoku', i)).toBe(w);
+      }
+    }
+
+    const inAnyWindow = new Set(WINDOKU_BOX_CELLS.flat());
+    expect(inAnyWindow.size).toBe(36);
+    for (let i = 0; i < 81; i++) {
+      if (inAnyWindow.has(i)) continue;
+      expect(windowBoxForCell('windoku', i)).toBe(-1);
+    }
+  });
+
+  it('announces window membership, which a screen-reader player cannot otherwise perceive', () => {
+    expect(windowAccessibilityPhrase('windoku', 10)).toBe('in a shaded box'); // window 0
+    expect(windowAccessibilityPhrase('windoku', 70)).toBe('in a shaded box'); // window 3
+    expect(windowAccessibilityPhrase('windoku', 0)).toBe(''); // a corner, outside every window
+    expect(windowAccessibilityPhrase('windoku', 40)).toBe(''); // the centre, outside every window
+    // Classic and Sudoku X announce nothing extra, so their labels are unchanged.
+    expect(windowAccessibilityPhrase('classic', 10)).toBe('');
+    expect(windowAccessibilityPhrase('sudoku-x', 10)).toBe('');
+  });
+
+  it('tolerates an out-of-range index rather than throwing at render time', () => {
+    expect(windowBoxForCell('windoku', -1)).toBe(-1);
+    expect(windowBoxForCell('windoku', 81)).toBe(-1);
+  });
+
+  it('the tint is suppressed on a conflicting cell and absent off-window', () => {
+    expect(shouldTintWindow(0, false)).toBe(true);
+    expect(shouldTintWindow(3, false)).toBe(true);
+    expect(shouldTintWindow(0, true)).toBe(false);
+    expect(shouldTintWindow(-1, false)).toBe(false);
   });
 });
 

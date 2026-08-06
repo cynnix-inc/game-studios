@@ -36,9 +36,13 @@ import { usePlayerStore } from '../usePlayerStore';
 import { useSettingsStore } from '../useSettingsStore';
 import {
   MAIN_DIAGONAL_CELLS,
+  WINDOKU_BOX_CELLS,
+  countWindokuSolutionsUpTo2,
   countXSolutionsUpTo2,
   generateRatedFreePlay,
+  generateWindokuPuzzle,
   generateXPuzzle,
+  givensForWindokuDifficulty,
   givensForXDifficulty,
   serializeGrid,
 } from '@cynnix-studios/sudoku-core';
@@ -547,5 +551,289 @@ describe('saves round-trip the variant', () => {
     expect(s.variantId).toBe('classic');
     expect(s.subVariantId).toBe('classic:9x9');
     expect(serializeGrid(s.puzzle)).toBe(saved.serializedPuzzle);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Windoku: the same guarantees Sudoku X earned, proven on the third variant.
+// ---------------------------------------------------------------------------
+
+describe('newPuzzle installs Windoku', () => {
+  it('starting Windoku deals a real window puzzle at the variant clue count', () => {
+    usePlayerStore.getState().newPuzzle('expert', { mode: 'free', variantId: 'windoku', subVariantId: 'classic:9x9' });
+    const s = usePlayerStore.getState();
+
+    expect(s.variantId).toBe('windoku');
+    // The nav layer passes a classic sub-variant for every variant; the store normalises it so the
+    // stats bucket names the rule actually being played.
+    expect(s.subVariantId).toBe('windoku:four-windows');
+    expect(s.difficulty).toBe('expert');
+    expect(s.runStatus).toBe('running');
+
+    const givens = (s.puzzle as unknown as number[]).filter((v) => v !== 0).length;
+    expect(givens).toBe(givensForWindokuDifficulty('expert'));
+    expect(countWindokuSolutionsUpTo2(s.puzzle as unknown as number[])).toBe(1);
+    expect(s.givensMask).toEqual((s.puzzle as unknown as number[]).map((v) => v !== 0));
+  });
+
+  it('"New Puzzle" inside a run stays on Windoku', () => {
+    usePlayerStore.getState().newPuzzle('skilled', { mode: 'free', variantId: 'windoku' });
+    // No meta at all — the in-game New Puzzle / Try Again buttons.
+    usePlayerStore.getState().newPuzzle('skilled');
+
+    const s = usePlayerStore.getState();
+    expect(s.variantId).toBe('windoku');
+    expect(s.subVariantId).toBe('windoku:four-windows');
+    expect(countWindokuSolutionsUpTo2(s.puzzle as unknown as number[])).toBe(1);
+  });
+
+  it('windoku runs are free play, never daily', () => {
+    usePlayerStore.getState().newPuzzle('skilled', { variantId: 'windoku' });
+    const s = usePlayerStore.getState();
+    // The ranked daily leaderboard is classic-only; a variant run must not be able to enter it.
+    // (GameScreen's guard is `variant !== 'classic'`, which windoku satisfies by not being classic.)
+    expect(s.mode).toBe('free');
+    expect(s.dailyDateKey).toBeNull();
+    expect(s.variantId).not.toBe('classic');
+  });
+});
+
+describe('Windoku win detection goes through the variant rules', () => {
+  function seedNearlyComplete(variantId: string, solution: number[]) {
+    const puzzle = solution.slice();
+    puzzle[40] = 0;
+    usePlayerStore.setState({
+      variantId,
+      puzzle: puzzle as unknown as never,
+      solution: solution as unknown as never,
+      givensMask: Array.from({ length: 81 }, () => false),
+      selectedIndex: 40,
+      runStatus: 'running',
+      completedAtMs: null,
+    } as never);
+  }
+
+  it('a full board that breaks a shaded window does NOT win', () => {
+    // classicSolutionGrid repeats a digit inside window 0 (checked in variantRules.test.ts), so it
+    // is exactly the board that would falsely win if win detection ignored the windows.
+    const solution = classicSolutionGrid();
+    seedNearlyComplete('windoku', solution);
+
+    usePlayerStore.getState().inputDigit(solution[40] as never);
+
+    const s = usePlayerStore.getState();
+    expect((s.puzzle as unknown as number[]).every((v, i) => v === solution[i])).toBe(true);
+    expect(s.runStatus).toBe('running');
+    expect(s.completedAtMs).toBeNull();
+  });
+
+  it('a genuinely window-valid board wins', () => {
+    usePlayerStore.getState().newPuzzle('novice', { variantId: 'windoku' });
+    const { solution, givensMask } = usePlayerStore.getState();
+    const solutionArr = solution as unknown as number[];
+
+    const openCells = Array.from({ length: 81 }, (_, i) => i).filter((i) => !givensMask[i]);
+    for (const cell of openCells) {
+      usePlayerStore.getState().selectCell(cell);
+      usePlayerStore.getState().inputDigit(solutionArr[cell] as never);
+    }
+
+    const s = usePlayerStore.getState();
+    expect(s.runStatus).toBe('completed');
+    expect(s.mistakes).toBe(0);
+  });
+
+  it('revealing the last cell also settles the win through the variant rules', () => {
+    const solution = classicSolutionGrid();
+    seedNearlyComplete('windoku', solution);
+
+    usePlayerStore.getState().hintRevealCellValue();
+
+    const s = usePlayerStore.getState();
+    expect((s.puzzle as unknown as number[])[40]).toBe(solution[40]);
+    // Window-invalid, so still no win even though the hint filled the board.
+    expect(s.runStatus).toBe('running');
+  });
+});
+
+describe('hints respect Windoku', () => {
+  it('Assist never offers a digit the shaded windows forbid', () => {
+    const grid = Array.from({ length: 81 }, () => 0);
+    // Cells 12 and 28 share ONLY window 0: different rows, columns and 3x3 boxes.
+    grid[12] = 7;
+    usePlayerStore.setState({
+      variantId: 'windoku',
+      puzzle: grid as unknown as never,
+      solution: grid as unknown as never,
+      givensMask: Array.from({ length: 81 }, () => false),
+      selectedIndex: 28,
+      runStatus: 'running',
+    } as never);
+
+    const candidates = usePlayerStore.getState().hintShowCandidates();
+    expect(candidates).not.toBeNull();
+    expect(candidates!.has(7)).toBe(false);
+  });
+
+  it('Assist on a classic board still offers that digit, so classic is unchanged', () => {
+    const grid = Array.from({ length: 81 }, () => 0);
+    grid[12] = 7;
+    usePlayerStore.setState({
+      variantId: 'classic',
+      puzzle: grid as unknown as never,
+      solution: grid as unknown as never,
+      givensMask: Array.from({ length: 81 }, () => false),
+      selectedIndex: 28,
+      runStatus: 'running',
+    } as never);
+
+    const candidates = usePlayerStore.getState().hintShowCandidates();
+    expect(candidates!.has(7)).toBe(true);
+  });
+});
+
+describe('the Logic hint works on Windoku, and costs exactly what it costs on classic', () => {
+  function seedRun(args: { variantId: string; puzzle: readonly number[]; solution: readonly number[] }) {
+    usePlayerStore.setState({
+      variantId: args.variantId,
+      puzzle: [...args.puzzle] as unknown as never,
+      solution: [...args.solution] as unknown as never,
+      givensMask: args.puzzle.map((v) => v !== 0),
+      selectedIndex: null,
+      runStatus: 'running',
+      hintsUsedCount: 0,
+      hintBreakdown: {},
+      moves: [],
+      revision: 0,
+    } as never);
+  }
+
+  it('teaches a real step on a Windoku board and charges the same key at the same count', () => {
+    const g = generateWindokuPuzzle('expert', { seed: 'us3:w-logic-hint:expert:0' });
+    seedRun({ variantId: 'windoku', puzzle: g.puzzle, solution: g.solution });
+
+    const outcome = usePlayerStore.getState().hintExplainTechnique();
+    expect(outcome).not.toBeNull();
+    expect(outcome!.kind).toBe('step');
+    if (outcome!.kind !== 'step') return;
+    expect(usePlayerStore.getState().selectedIndex).toBe(outcome!.focusCell);
+
+    const w = usePlayerStore.getState();
+    const wBreakdown = { ...w.hintBreakdown };
+    const wHints = w.hintsUsedCount;
+    const wMoves = w.moves.map((m) => ({ kind: m.kind, hintType: (m as { hintType?: string }).hintType }));
+    const wRevision = w.revision;
+
+    resetStoreForTest();
+    const c = generateRatedFreePlay('skilled', { seedString: 'us3:logic-hint-test:1' });
+    seedRun({ variantId: 'classic', puzzle: c.puzzle, solution: c.solution });
+    expect(usePlayerStore.getState().hintExplainTechnique()!.kind).toBe('step');
+    const cs = usePlayerStore.getState();
+
+    // Byte-for-byte the same charge: a Windoku lesson is not quietly cheaper or dearer.
+    expect(wBreakdown).toEqual({ explain_technique: 1 });
+    expect(wBreakdown).toEqual(cs.hintBreakdown);
+    expect(wHints).toBe(cs.hintsUsedCount);
+    expect(wMoves).toEqual(cs.moves.map((m) => ({ kind: m.kind, hintType: (m as { hintType?: string }).hintType })));
+    expect(wRevision).toBe(cs.revision);
+  });
+
+  it('Show Next Move points at the window-aware step on a Windoku board, charged once', () => {
+    const g = generateWindokuPuzzle('expert', { seed: 'us3:w-logic-hint:expert:0' });
+    seedRun({ variantId: 'windoku', puzzle: g.puzzle, solution: g.solution });
+
+    const res = usePlayerStore.getState().hintHighlightNextMove();
+
+    expect(res).not.toBeNull();
+    expect(res!.kind).toBe('highlighted');
+    if (res!.kind !== 'highlighted') return;
+    expect(usePlayerStore.getState().selectedIndex).toBe(res!.cell);
+    expect(usePlayerStore.getState().hintBreakdown).toEqual({ highlight_next_move: 1 });
+    expect(Object.keys(res!)).toEqual(['kind', 'cell']);
+  });
+
+  it('a window clash breaks the board honestly, and that costs nothing', () => {
+    // The Windoku-specific breakage: two equal digits sharing no row, column or box — only a
+    // shaded window. Classic rules see nothing wrong with it.
+    const g = generateWindokuPuzzle('novice', { seed: 'us3:w-logic-hint:novice:1' });
+    seedRun({ variantId: 'windoku', puzzle: g.puzzle, solution: g.solution });
+    const board = [...g.puzzle];
+
+    let planted = false;
+    outer: for (const window of WINDOKU_BOX_CELLS) {
+      for (const filled of window) {
+        if (board[filled] === 0) continue;
+        for (const empty of window) {
+          if (board[empty] !== 0) continue;
+          const sameRow = Math.floor(filled / 9) === Math.floor(empty / 9);
+          const sameCol = filled % 9 === empty % 9;
+          const sameBox =
+            Math.floor(filled / 27) === Math.floor(empty / 27) &&
+            Math.floor((filled % 9) / 3) === Math.floor((empty % 9) / 3);
+          if (sameRow || sameCol || sameBox) continue;
+          board[empty] = board[filled]!;
+          planted = true;
+          break outer;
+        }
+      }
+    }
+    expect(planted).toBe(true);
+    usePlayerStore.setState({ puzzle: board as unknown as never } as never);
+
+    const outcome = usePlayerStore.getState().hintExplainTechnique();
+
+    expect(outcome!.kind).toBe('unavailable');
+    if (outcome!.kind !== 'unavailable') return;
+    expect(outcome!.reason).toBe('board_broken');
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(0);
+    expect(usePlayerStore.getState().hintBreakdown).toEqual({});
+    expect(usePlayerStore.getState().moves).toEqual([]);
+  });
+
+  it('the check hints judge a Windoku board against the solution, unchanged', () => {
+    const g = generateWindokuPuzzle('novice', { seed: 'us3:w-logic-hint:novice:0' });
+    seedRun({ variantId: 'windoku', puzzle: g.puzzle, solution: g.solution });
+    const open = g.puzzle.findIndex((v) => v === 0);
+
+    usePlayerStore.getState().selectCell(open);
+    usePlayerStore.getState().inputDigit(g.solution[open] as never);
+    const right = usePlayerStore.getState().hintCheckSelectedCell();
+    expect(right!.correct).toBe(true);
+    expect(right!.body).not.toMatch(/[0-9]/);
+    expect(usePlayerStore.getState().hintBreakdown.check_selected_cell).toBe(1);
+  });
+});
+
+describe('saves round-trip Windoku', () => {
+  it('a Windoku save records the variant and restores as Windoku', () => {
+    usePlayerStore.getState().newPuzzle('advanced', { variantId: 'windoku' });
+    const payload = usePlayerStore.getState().getSavePayload();
+
+    expect(payload).not.toBeNull();
+    expect(payload!.mode).toBe('free');
+    expect(payload!.variantId).toBe('windoku');
+    expect(payload!.subVariantId).toBe('windoku:four-windows');
+
+    const saved = payload as Extract<NonNullable<typeof payload>, { mode: 'free' }>;
+    const savedPuzzle = saved.serializedPuzzle;
+
+    // Wipe to a classic run, then restore the save.
+    resetStoreForTest();
+    expect(usePlayerStore.getState().variantId).toBe('classic');
+
+    usePlayerStore
+      .getState()
+      .hydrateFromSave(saved.serializedPuzzle, saved.serializedSolution, saved.givensMask, {
+        variantId: saved.variantId,
+        subVariantId: saved.subVariantId,
+        difficulty: saved.difficulty,
+        runStatus: 'paused',
+      });
+
+    const s = usePlayerStore.getState();
+    expect(s.variantId).toBe('windoku');
+    expect(s.subVariantId).toBe('windoku:four-windows');
+    expect(s.difficulty).toBe('advanced');
+    expect(serializeGrid(s.puzzle)).toBe(savedPuzzle);
   });
 });

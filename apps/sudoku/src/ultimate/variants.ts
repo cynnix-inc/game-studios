@@ -136,7 +136,8 @@ export const VARIANT_DEFINITIONS: Record<UltimateVariant, VariantDefinition> = {
     description: 'Four extra shaded 3x3 regions must contain 1–9. Denser classic Sudoku with more constraints.',
     shortDescription: 'Extra boxes, tighter logic',
     popularityRank: 10,
-    comingSoon: true,
+    comingSoon: false,
+    // No sub-variants: the engine implements the standard four-window layout and nothing else.
   },
   jigsaw: {
     id: 'jigsaw',

@@ -102,6 +102,8 @@ export function variantShortLabel(variantId: string | null | undefined): string 
   switch (variant) {
     case 'sudoku-x':
       return 'Sudoku X';
+    case 'windoku':
+      return 'Windoku';
     case 'classic':
       return 'Classic';
   }

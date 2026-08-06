@@ -74,6 +74,10 @@ describe('variantShortLabel', () => {
     expect(variantShortLabel('sudoku-x')).toBe('Sudoku X');
   });
 
+  it('names Windoku so a saved windoku game is not described as Classic', () => {
+    expect(variantShortLabel('windoku')).toBe('Windoku');
+  });
+
   it('treats classic, unknown and pre-variant saves as Classic', () => {
     expect(variantShortLabel('classic')).toBe('Classic');
     expect(variantShortLabel(undefined)).toBe('Classic');
@@ -86,8 +90,8 @@ describe('variantShortLabel', () => {
     // actually restores as is what the card has to say. Both go through
     // normalizePlayVariant, so pin that they agree for every input shape,
     // including ids for variants that exist in metadata but are not playable.
-    const inputs = ['sudoku-x', 'classic', 'killer', 'thermo', '', undefined, null];
-    const expected: Record<string, string> = { classic: 'Classic', 'sudoku-x': 'Sudoku X' };
+    const inputs = ['sudoku-x', 'windoku', 'classic', 'killer', 'thermo', '', undefined, null];
+    const expected: Record<string, string> = { classic: 'Classic', 'sudoku-x': 'Sudoku X', windoku: 'Windoku' };
     for (const input of inputs) {
       expect(variantShortLabel(input)).toBe(expected[normalizePlayVariant(input)]);
     }

@@ -22,11 +22,17 @@
 import {
   ON_ANTI_DIAGONAL,
   ON_MAIN_DIAGONAL,
+  WBOX_OF,
   candidatesForCell,
+  findWindokuConflicts,
   findXConflicts,
+  generateWindokuPuzzle,
   generateXPuzzle,
+  givensForWindokuDifficulty,
   givensForXDifficulty,
+  isWindokuSolved,
   isXSolved,
+  windokuCandidatesForCell,
   xCandidatesForCell,
   type Difficulty,
 } from '@cynnix-studios/sudoku-core';
@@ -40,10 +46,13 @@ import { computeGridConflicts } from '../../../components/gridConflicts';
  * one day). A value only belongs here once the engine can generate it, enforce its rules and
  * detect its win state.
  */
-export type PlayVariant = 'classic' | 'sudoku-x';
+export type PlayVariant = 'classic' | 'sudoku-x' | 'windoku';
 
 /** Stats/analytics bucket for a Sudoku X run. Names the rule that is actually implemented. */
 export const SUDOKU_X_SUB_VARIANT_ID = 'sudoku-x:double-diagonal';
+
+/** Stats/analytics bucket for a Windoku run. Names the rule that is actually implemented. */
+export const WINDOKU_SUB_VARIANT_ID = 'windoku:four-windows';
 
 /** Stats/analytics bucket for a classic run. Unchanged from before variants existed. */
 export const CLASSIC_SUB_VARIANT_ID = 'classic:9x9';
@@ -56,12 +65,16 @@ export const CLASSIC_SUB_VARIANT_ID = 'classic:9x9';
  * game, whereas treating an unknown id as a variant would mean enforcing rules we do not have.
  */
 export function normalizePlayVariant(variantId: string | null | undefined): PlayVariant {
-  return variantId === 'sudoku-x' ? 'sudoku-x' : 'classic';
+  if (variantId === 'sudoku-x') return 'sudoku-x';
+  if (variantId === 'windoku') return 'windoku';
+  return 'classic';
 }
 
 /** The sub-variant bucket that belongs with a play variant. */
 export function subVariantIdForVariant(variant: PlayVariant): string {
-  return variant === 'sudoku-x' ? SUDOKU_X_SUB_VARIANT_ID : CLASSIC_SUB_VARIANT_ID;
+  if (variant === 'sudoku-x') return SUDOKU_X_SUB_VARIANT_ID;
+  if (variant === 'windoku') return WINDOKU_SUB_VARIANT_ID;
+  return CLASSIC_SUB_VARIANT_ID;
 }
 
 // ---------------------------------------------------------------------------
@@ -85,6 +98,9 @@ export function isVariantSolved(args: {
   solution: ReadonlyArray<number>;
 }): boolean {
   if (args.variant === 'sudoku-x') return isXSolved(args.puzzle);
+  // Same reasoning as Sudoku X: check the rule the player was asked to follow (all 31 units,
+  // the four windows included), not the coincidence that a full valid board equals the solution.
+  if (args.variant === 'windoku') return isWindokuSolved(args.puzzle);
   return args.puzzle.every((v, i) => v !== 0 && v === args.solution[i]);
 }
 
@@ -102,6 +118,9 @@ export function isVariantSolved(args: {
  */
 export function conflictCellsForVariant(variant: PlayVariant, puzzle: ReadonlyArray<number>): ReadonlySet<number> {
   if (variant === 'sudoku-x') return new Set<number>(findXConflicts(puzzle).cells);
+  // Windoku: a repeat inside a shaded window is a rule break exactly like a row repeat — two 7s
+  // in one window must go as red as two 7s in one row, even when they share no row/column/box.
+  if (variant === 'windoku') return new Set<number>(findWindokuConflicts(puzzle).cells);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return computeGridConflicts(puzzle as any);
 }
@@ -123,6 +142,7 @@ export function candidatesForVariantCell(
   cell: number,
 ): number[] {
   if (variant === 'sudoku-x') return xCandidatesForCell(puzzle, cell);
+  if (variant === 'windoku') return windokuCandidatesForCell(puzzle, cell);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return candidatesForCell(puzzle as any, cell);
 }
@@ -194,6 +214,49 @@ export function diagonalAccessibilityPhrase(variant: PlayVariant, index: number)
 }
 
 // ---------------------------------------------------------------------------
+// Windoku windows (geometry the player has to be able to perceive)
+// ---------------------------------------------------------------------------
+
+/**
+ * Which of the four shaded 3x3 windows a cell belongs to: 0..3, or -1 for none.
+ *
+ * Windows are disjoint (they never overlap each other), so unlike the diagonals there is no
+ * "both" case. The indices come straight from the engine's `WBOX_OF` table — the same table the
+ * rules enforce — so the board can never shade a window the rules are not checking.
+ */
+export function windowBoxForCell(variant: PlayVariant, index: number): number {
+  if (variant !== 'windoku') return -1;
+  if (index < 0 || index > 80) return -1;
+  const w = WBOX_OF[index];
+  return typeof w === 'number' ? w : -1;
+}
+
+/**
+ * Whether a cell should actually be painted with the window tint.
+ *
+ * Suppressed on a conflicting cell, for exactly the reason the Sudoku X diagonal marking is: the
+ * error look signals through HUE, and laying a neutral tint over it would dilute the one state on
+ * the board that means "this is wrong" in order to show background structure. A player loses
+ * nothing — the window is still announced to screen readers, and the other cells of the window
+ * keep their tint, so the region stays legible.
+ */
+export function shouldTintWindow(windowBox: number, hasConflict: boolean): boolean {
+  return windowBox >= 0 && !hasConflict;
+}
+
+/**
+ * What a screen reader is told about a cell's window membership.
+ *
+ * Mirrors `diagonalAccessibilityPhrase`: load-bearing rule information a sighted player gets from
+ * the shading, and the only way a screen-reader player can learn why a digit was rejected. Empty
+ * string when there is nothing to say, so callers can append unconditionally. The phrase uses the
+ * same "shaded box" vocabulary the Logic hint uses, so a player hears one name for one thing.
+ */
+export function windowAccessibilityPhrase(variant: PlayVariant, index: number): string {
+  return windowBoxForCell(variant, index) >= 0 ? 'in a shaded box' : '';
+}
+
+// ---------------------------------------------------------------------------
 // Generation
 // ---------------------------------------------------------------------------
 
@@ -221,6 +284,21 @@ export function generateSudokuXPuzzle(difficulty: Difficulty, seed?: number | st
   };
 }
 
+/**
+ * Builds a fresh Windoku board. Same shape and same reasoning as `generateSudokuXPuzzle`:
+ * Windoku has no pre-validated packs, so it always generates, and generation is fast enough to
+ * call synchronously (measured on this machine Aug 2026: 2-6ms median per tier, 32ms median at
+ * ultimate, 343ms worst case — all far under the 2s budget).
+ */
+export function generateWindokuPuzzleForPlay(difficulty: Difficulty, seed?: number | string): VariantPuzzle {
+  const generated = generateWindokuPuzzle(difficulty, seed === undefined ? undefined : { seed });
+  return {
+    puzzle: [...generated.puzzle],
+    solution: [...generated.solution],
+    givensMask: [...generated.givensMask],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Difficulty presentation
 // ---------------------------------------------------------------------------
@@ -232,8 +310,12 @@ export function generateSudokuXPuzzle(difficulty: Difficulty, seed?: number | st
  * RANGE, and the setup screen already shows those ranges. Sudoku X generates to an exact target
  * (34/30/27/24/22/20), which is a different and much lower ladder — the two diagonals are extra
  * constraint, so classic clue counts would make a far easier puzzle than the tier name suggests.
+ * Windoku's ladder (32/28/25/22/20/17) is lower still: four whole extra boxes are a much stronger
+ * constraint than two diagonals (measured on this machine: the windows buy roughly eight to nine
+ * clues of digging room where the diagonals buy five to six).
  */
 export function exactCluesForVariantDifficulty(variant: PlayVariant, difficulty: Difficulty): number | null {
   if (variant === 'sudoku-x') return givensForXDifficulty(difficulty);
+  if (variant === 'windoku') return givensForWindokuDifficulty(difficulty);
   return null;
 }

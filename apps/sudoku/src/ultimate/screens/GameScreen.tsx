@@ -926,8 +926,8 @@ export function UltimateGameScreen({
   const livesRemaining = Math.max(0, livesLimit - mistakes);
   // Name the variant in the header: two boards that look alike are played under different rules,
   // so "Free Play" alone would leave the player guessing which one they are on.
-  const variantLabel = variant === 'sudoku-x' ? 'Sudoku X' : 'Classic';
-  const headerTitle = gameType === 'daily' ? 'Daily Challenge' : variant === 'sudoku-x' ? 'Sudoku X' : 'Free Play';
+  const variantLabel = variant === 'sudoku-x' ? 'Sudoku X' : variant === 'windoku' ? 'Windoku' : 'Classic';
+  const headerTitle = gameType === 'daily' ? 'Daily Challenge' : variant === 'classic' ? 'Free Play' : variantLabel;
   const headerDate = gameType === 'daily' ? formatDailyHeaderDate(dailyDateKey) : null;
   const headerSubtitle = headerDate ? `${difficultyLabel} · ${headerDate}` : difficultyLabel;
   // Clear ephemeral hint affordances when selection changes or after a short timeout.

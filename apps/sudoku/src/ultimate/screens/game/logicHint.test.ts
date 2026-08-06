@@ -2,8 +2,11 @@ import {
   ANTI_DIAGONAL_CELLS,
   IMPLEMENTED_TECHNIQUE_IDS,
   MAIN_DIAGONAL_CELLS,
+  WINDOKU_BOX_CELLS,
   generateRatedFreePlay,
+  generateWindokuPuzzle,
   generateXPuzzle,
+  rateW,
   rateX,
 } from '@cynnix-studios/sudoku-core';
 
@@ -19,7 +22,7 @@ import {
   placesDigit,
   type ExplainableTechniqueId,
 } from './logicHint';
-import { diagonalAccessibilityPhrase } from './variantRules';
+import { diagonalAccessibilityPhrase, windowAccessibilityPhrase } from './variantRules';
 
 /**
  * Techniques whose step can place a digit: their explanations must never contain one.
@@ -1148,3 +1151,436 @@ function findNonConflictingWrongDigit(
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Windoku
+// ---------------------------------------------------------------------------
+
+/**
+ * The Windoku half of the trainer, held to the same three things as the Sudoku X half:
+ *
+ *  1. it reads the `wbox:0..3` tokens `rateW` writes and points at the right nine squares;
+ *  2. it says WHICH shaded box, in the same "shaded box" vocabulary the board announces to
+ *     screen readers;
+ *  3. the anti-leak rule survives the crossing — a placement explanation on a Windoku board still
+ *     contains no digit characters at all (the window positions are words, never coordinates).
+ *
+ * As with X, the wording tests use hand-written notes to cover malformed cases, and the suites at
+ * the bottom check the same wording against REAL `rateW` output.
+ */
+
+/** Seeds pinned because their real `rateW` logs contain window-driven steps (probed Aug 2026). */
+const W_SEEDS: ReadonlyArray<{
+  label: string;
+  tier: 'novice' | 'advanced' | 'expert';
+  seed: string;
+}> = [
+  // Full houses on all four windows.
+  { label: 'novice (window full houses)', tier: 'novice', seed: 'us3:w-logic-hint:novice:0' },
+  // Hidden single + hidden pair in a window, box -> window pointing, window -> box claiming.
+  { label: 'advanced (window intersections)', tier: 'advanced', seed: 'us3:w-logic-hint:advanced:3' },
+  // Window hidden singles and a naked pair living in a window.
+  { label: 'expert (window subsets)', tier: 'expert', seed: 'us3:w-logic-hint:expert:0' },
+  // Several window -> box claimings.
+  { label: 'expert (window to box)', tier: 'expert', seed: 'us3:w-logic-hint:expert:1' },
+  // Box -> window pointings.
+  { label: 'expert (box to window)', tier: 'expert', seed: 'us3:w-logic-hint:expert:2' },
+];
+
+/** True when a note names a shaded window, on either side of an arrow. */
+function namesWindow(notes: string | undefined): boolean {
+  return /(^|[ >])wbox:[0-3]/.test(notes ?? '');
+}
+
+describe('parseStepNotes: the Windoku unit token', () => {
+  it('parses a hidden single that a window forced', () => {
+    const parsed = parseStepNotes('wbox:2 d:5');
+    expect(parsed.unit).toEqual({ kind: 'wbox', index: 2 });
+    expect(parsed.digits).toEqual([5]);
+  });
+
+  it('parses a subset whose house is a window', () => {
+    const parsed = parseStepNotes('wbox:1 cells:14,34 d:38');
+    expect(parsed.unit).toEqual({ kind: 'wbox', index: 1 });
+    expect(parsed.cells).toEqual([14, 34]);
+    expect(parsed.digits).toEqual([3, 8]);
+  });
+
+  it('parses box -> window pointing', () => {
+    const parsed = parseStepNotes('box:2->wbox:1 d:9');
+    expect(parsed.unit).toEqual({ kind: 'box', index: 2 });
+    expect(parsed.targetUnit).toEqual({ kind: 'wbox', index: 1 });
+    expect(parsed.digits).toEqual([9]);
+  });
+
+  it('parses window -> box claiming', () => {
+    const parsed = parseStepNotes('wbox:0->box:0 d:4');
+    expect(parsed.unit).toEqual({ kind: 'wbox', index: 0 });
+    expect(parsed.targetUnit).toEqual({ kind: 'box', index: 0 });
+    expect(parsed.digits).toEqual([4]);
+  });
+
+  it.each(['wbox:4', 'wbox:8', 'wbox:9', 'window:0', 'wbox', 'wbox:', 'WBOX:0', 'wbox:0:0'])(
+    'drops the malformed window token %p rather than pointing at nine wrong squares',
+    (token) => {
+      // A board has exactly four windows, so any index past 3 names a house that does not exist.
+      // Dropping the token costs the hint its focus square; honouring it would highlight squares
+      // the step is not about, which is worse than highlighting nothing.
+      expect(parseStepNotes(token).unit).toBeNull();
+      expect(parseStepNotes(`${token} d:7`).digits).toEqual([7]);
+    },
+  );
+
+  it('drops only the broken side of a malformed arrow token', () => {
+    const parsed = parseStepNotes('box:2->wbox:7 d:9');
+    expect(parsed.unit).toEqual({ kind: 'box', index: 2 });
+    expect(parsed.targetUnit).toBeNull();
+    expect(parsed.digits).toEqual([9]);
+  });
+});
+
+describe('cellsOfUnit: the four windows', () => {
+  it('agrees with the engine, so the hint and the rules cannot disagree about where a window is', () => {
+    for (const index of [0, 1, 2, 3]) {
+      expect(cellsOfUnit({ kind: 'wbox', index })).toEqual([...WINDOKU_BOX_CELLS[index]!]);
+      expect(cellsOfUnit({ kind: 'wbox', index })).toHaveLength(9);
+    }
+  });
+});
+
+describe('explainTechnique: window wording', () => {
+  it('calls a window a shaded box, never "wbox"', () => {
+    const out = explainTechnique({
+      technique: 'NAKED_PAIR',
+      unit: { kind: 'wbox', index: 2 },
+      digits: [2, 5],
+      variant: 'windoku',
+    });
+    expect(out.body).toContain('this shaded box');
+    expect(out.body).not.toContain('wbox');
+  });
+
+  it('says which shaded box, in words a screen-reader player can line up with the board', () => {
+    // The board's cell announcement is deliberately generic ("in a shaded box"); the hint adds the
+    // position, because an elimination's squares may sit far from the selected square.
+    expect(windowAccessibilityPhrase('windoku', 10)).toBe('in a shaded box');
+
+    const positions = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+    const bodies = positions.map(
+      (_, index) =>
+        explainTechnique({ technique: 'FULL_HOUSE', unit: { kind: 'wbox', index }, digits: [] }).body,
+    );
+    bodies.forEach((body, index) => {
+      expect(body).toContain(`The shaded box involved is the ${positions[index]} one.`);
+    });
+    expect(new Set(bodies).size).toBe(4);
+  });
+
+  it('names the target window when the eliminations land in one, and says "in", not "on"', () => {
+    const out = explainTechnique({
+      technique: 'POINTING_PAIR_TRIPLE',
+      unit: { kind: 'box', index: 2 },
+      targetUnit: { kind: 'wbox', index: 1 },
+      digits: [9],
+      variant: 'windoku',
+    });
+    expect(out.body).toContain('that shaded box');
+    // A box is a region: a digit ends up IN it. "on that shaded box" would read as broken English.
+    expect(out.body).toContain('it is in that shaded box');
+    expect(out.body).toContain('The shaded box involved is the top-right one.');
+    // Still an elimination: the digit it removes, and no other numeral.
+    expect(numeralsIn(out.body)).toEqual(['9']);
+  });
+
+  it('classic pointing still says "on that row/column" - the literal is untouched', () => {
+    const out = explainTechnique({
+      technique: 'POINTING_PAIR_TRIPLE',
+      unit: { kind: 'box', index: 4 },
+      targetUnit: { kind: 'row', index: 3 },
+      digits: [9],
+    });
+    expect(out.body).toContain('it is on that row');
+  });
+
+  it('explains window -> box claiming coherently', () => {
+    const out = explainTechnique({
+      technique: 'CLAIMING_BOX_LINE',
+      unit: { kind: 'wbox', index: 0 },
+      targetUnit: { kind: 'box', index: 0 },
+      digits: [4],
+      variant: 'windoku',
+    });
+    expect(out.body).toContain('in this shaded box');
+    expect(out.body).toContain('The shaded box involved is the top-left one.');
+    expect(numeralsIn(out.body)).toEqual(['4']);
+  });
+
+  it('appends no shaded-box sentence when no window is involved', () => {
+    for (const technique of EXPLAINABLE_TECHNIQUE_IDS) {
+      const out = explainTechnique({
+        technique,
+        unit: { kind: 'row', index: 3 },
+        targetUnit: { kind: 'box', index: 4 },
+        digits: placesDigit(technique) ? [] : [7],
+        variant: 'windoku',
+      });
+      expect(out.body).not.toContain('The shaded box involved');
+    }
+  });
+});
+
+describe('explainTechnique: the houses a Windoku player has to search', () => {
+  it('tells a Windoku player to search four kinds of house, not three', () => {
+    const out = explainTechnique({ technique: 'XY_WING', unit: null, digits: [7], variant: 'windoku' });
+    expect(out.body).toContain('shares a row, column, box or shaded box');
+    expect(out.body).not.toContain('shares a row, column or box ');
+  });
+
+  it('says so for the naked single too, where the phrasing is different', () => {
+    const w = explainTechnique({ technique: 'NAKED_SINGLE', unit: null, digits: [], variant: 'windoku' });
+    expect(w.body).toContain('shaded box');
+    // The anti-leak rule is absolute, Windoku wording included.
+    expect(w.body).not.toMatch(/[0-9]/);
+    // ...and it must not still be telling the player there are only three groups to scan.
+    expect(w.body).not.toContain('all three groups');
+  });
+
+  it.each(EXPLAINABLE_TECHNIQUE_IDS)(
+    '%s is byte-identical on classic whether windoku exists or not',
+    (technique) => {
+      // The same safety argument as X: a classic run cannot tell that Windoku support was added.
+      const base = explainTechnique({
+        technique,
+        unit: { kind: 'row', index: 2 },
+        targetUnit: { kind: 'box', index: 5 },
+        digits: placesDigit(technique) ? [] : [4, 7],
+        rule: null,
+      });
+      expect(base.body).not.toContain('shaded');
+      expect(base.body).not.toContain('window');
+    },
+  );
+});
+
+describe('the anti-leak rule holds on Windoku', () => {
+  const PLACEMENT_ON_W: ExplainableTechniqueId[] = ['FULL_HOUSE', 'NAKED_SINGLE', 'HIDDEN_SINGLE', 'FORCING_CHAIN'];
+
+  it.each(PLACEMENT_ON_W)('%s states no digit on a window step either', (technique) => {
+    for (const index of [0, 1, 2, 3]) {
+      const out = explainTechnique({
+        technique,
+        unit: { kind: 'wbox', index },
+        digits: [],
+        variant: 'windoku',
+      });
+      // Including the sentence that names the window: positions are words, never coordinates.
+      expect(out.body).not.toMatch(/[0-9]/);
+      expect(out.title).not.toMatch(/[0-9]/);
+    }
+  });
+
+  it.each(EXPLAINABLE_TECHNIQUE_IDS.filter((t) => !PLACEMENT_ON_W.includes(t)))(
+    '%s in a window still names its own digits and no others',
+    (technique) => {
+      const out = explainTechnique({
+        technique,
+        unit: { kind: 'wbox', index: 2 },
+        targetUnit: { kind: 'box', index: 4 },
+        digits: [4, 7],
+        variant: 'windoku',
+      });
+      expect(numeralsIn(out.body)).toEqual(['4', '7']);
+    },
+  );
+});
+
+describe('coverage copy is honest about Windoku', () => {
+  it('classic copy is untouched', () => {
+    expect(logicHintUnavailableCopy('beyond_engine')).toEqual(LOGIC_HINT_UNAVAILABLE_COPY.beyond_engine);
+    expect(logicHintUnavailableCopy('beyond_engine', 'classic')).toEqual(LOGIC_HINT_UNAVAILABLE_COPY.beyond_engine);
+  });
+
+  it('names what does NOT read the windows, rather than implying it all does', () => {
+    const body = logicHintUnavailableCopy('beyond_engine', 'windoku').body;
+    expect(body).not.toEqual(LOGIC_HINT_UNAVAILABLE_COPY.beyond_engine.body);
+    expect(body).not.toEqual(logicHintUnavailableCopy('beyond_engine', 'sudoku-x').body);
+    // What the engine's own geometry table says is window-blind: fish lines are rows/columns only,
+    // UR bars every corner inside a window, and the row/column-with-window intersection family is
+    // simply not implemented.
+    for (const blind of ['X-Wings', 'swordfish', 'unique rectangles']) expect(body).toContain(blind);
+    expect(body).toContain('shaded box');
+    expect(body).toContain('pin a row or column against a shaded box');
+    // And it still admits to the patterns that are not implemented at all.
+    for (const missing of ['multi-colouring', 'jellyfish']) expect(body).toContain(missing);
+  });
+
+  it('the broken-board and solved messages are shared, because those facts do not vary', () => {
+    for (const reason of ['board_broken', 'already_solved'] as const) {
+      expect(logicHintUnavailableCopy(reason, 'windoku')).toEqual(LOGIC_HINT_UNAVAILABLE_COPY[reason]);
+    }
+  });
+});
+
+describe('findLogicHint on Windoku boards', () => {
+  it('needs the variant: a Windoku board read as classic is reported broken, not answered wrongly', () => {
+    // A Windoku puzzle usually has many solutions under classic rules (22 clues at expert), so
+    // `rate` rejects it. The failure is loud rather than a confident wrong lesson.
+    const g = generateWindokuPuzzle('expert', { seed: 'us3:w-logic-hint:expert:0' });
+    const asClassic = findLogicHint({ puzzle: [...g.puzzle] });
+    expect(asClassic.kind).toBe('unavailable');
+
+    const asW = findLogicHint({ puzzle: [...g.puzzle], variant: 'windoku' });
+    expect(asW.kind).toBe('step');
+  });
+
+  it('reports a finished Windoku board as solved', () => {
+    const g = generateWindokuPuzzle('novice', { seed: 'us3:w-logic-hint:novice:0' });
+    const out = findLogicHint({ puzzle: [...g.solution], variant: 'windoku' });
+    expect(out.kind).toBe('unavailable');
+    if (out.kind === 'unavailable') expect(out.reason).toBe('already_solved');
+  });
+
+  it('refuses to invent a step when a repeat inside a window has broken the board', () => {
+    // The Windoku-specific breakage: two equal digits that share NO row, column or box — only a
+    // shaded window. Classic rules see nothing wrong with this; Windoku rules do, and so must the
+    // hint.
+    const g = generateWindokuPuzzle('novice', { seed: 'us3:w-logic-hint:novice:1' });
+    const board = [...g.puzzle];
+
+    let planted = false;
+    outer: for (const window of WINDOKU_BOX_CELLS) {
+      for (const filled of window) {
+        if (board[filled] === 0) continue;
+        for (const empty of window) {
+          if (board[empty] !== 0) continue;
+          const sameRow = Math.floor(filled / 9) === Math.floor(empty / 9);
+          const sameCol = filled % 9 === empty % 9;
+          const sameBox =
+            Math.floor(filled / 27) === Math.floor(empty / 27) &&
+            Math.floor((filled % 9) / 3) === Math.floor((empty % 9) / 3);
+          if (sameRow || sameCol || sameBox) continue;
+          board[empty] = board[filled]!;
+          planted = true;
+          break outer;
+        }
+      }
+    }
+    expect(planted).toBe(true);
+
+    const out = findLogicHint({ puzzle: board, variant: 'windoku' });
+    expect(out.kind).toBe('unavailable');
+    if (out.kind === 'unavailable') expect(out.reason).toBe('board_broken');
+  });
+
+  it.each([
+    { label: 'novice', tier: 'novice' as const, seed: 'us3:w-logic-hint:novice:0' },
+    { label: 'advanced', tier: 'advanced' as const, seed: 'us3:w-logic-hint:advanced:3' },
+    { label: 'expert', tier: 'expert' as const, seed: 'us3:w-logic-hint:expert:2' },
+  ])(
+    'walks a real $label board, leaking no placement and naming any shaded box it credits',
+    ({ tier, seed }) => {
+      const g = generateWindokuPuzzle(tier, { seed });
+      const board = [...g.puzzle];
+      const solution = [...g.solution];
+      let steps = 0;
+
+      for (let guard = 0; guard < 14; guard++) {
+        const out = findLogicHint({ puzzle: board, variant: 'windoku' });
+        if (out.kind !== 'step') break;
+        steps++;
+
+        expect(out.body.startsWith(out.title)).toBe(true);
+        expect(out.body.length).toBeGreaterThan(80);
+        expect(out.body).not.toContain('undefined');
+        expect(out.body).not.toContain('null');
+        expect(out.body).not.toContain('wbox');
+
+        if (out.placesDigit) {
+          expect(out.digits).toEqual([]);
+          expect(out.body).not.toMatch(/[0-9]/);
+        } else {
+          expect(numeralsIn(out.body)).toEqual(Array.from(new Set(out.digits.map(String))).sort());
+        }
+
+        // A placement a window forced has to be pointing at a square inside a window.
+        if (out.body.includes('The shaded box involved is') && out.placesDigit && out.focusCell != null) {
+          expect(WINDOKU_BOX_CELLS.some((cells) => cells.includes(out.focusCell!))).toBe(true);
+        }
+
+        const target = out.placesDigit && out.focusCell !== null ? out.focusCell : board.findIndex((v) => v === 0);
+        if (target < 0) break;
+        board[target] = solution[target]!;
+      }
+
+      expect(steps).toBeGreaterThan(5);
+    },
+    120_000,
+  );
+});
+
+describe('every window step of a real rateW solve is explained', () => {
+  // The same shape as the X suite above, and for the same reason: this is the only check that the
+  // wording matches notes the ENGINE actually writes, rather than notes this test file made up.
+  const logs = W_SEEDS.map((s) => ({
+    label: s.label,
+    rating: rateW([...generateWindokuPuzzle(s.tier, { seed: s.seed }).puzzle], { checkUniqueness: false }),
+  }));
+
+  const seenWindowTechniques = new Set<string>();
+
+  it.each(logs)('explains every step the Windoku engine logged at $label', ({ rating }) => {
+    expect(rating.log.length).toBeGreaterThan(0);
+
+    for (const entry of rating.log) {
+      const technique = entry.technique as ExplainableTechniqueId;
+      expect(EXPLAINABLE_TECHNIQUE_IDS as readonly string[]).toContain(entry.technique);
+
+      const parsed = parseStepNotes(entry.notes);
+      const places = placesDigit(technique, entry.placements);
+      const digits = places ? [] : parsed.digits;
+      const out = explainTechnique({
+        technique,
+        unit: parsed.unit,
+        targetUnit: parsed.targetUnit,
+        digits,
+        rule: parsed.rule,
+        fish: parsed.fish,
+        places,
+        variant: 'windoku',
+      });
+
+      expect(out.body.startsWith(out.title)).toBe(true);
+      expect(out.body.length).toBeGreaterThan(80);
+      expect(out.body).not.toContain('undefined');
+      expect(out.body).not.toContain('null');
+
+      if (places) {
+        expect(out.body).not.toMatch(/[0-9]/);
+      } else {
+        expect(numeralsIn(out.body)).toEqual(Array.from(new Set(digits.map(String))).sort());
+      }
+
+      if (namesWindow(entry.notes)) {
+        seenWindowTechniques.add(entry.technique);
+        // The token was understood: a note naming a window must produce copy naming that window.
+        expect(out.body).toMatch(/The shaded box(es)? involved/);
+        expect(out.body).toMatch(/the (top|bottom)-(left|right) one/);
+        expect(out.body).not.toContain('wbox');
+      } else {
+        // ...and a note that names no window must not grow one.
+        expect(out.body).not.toContain('The shaded box involved');
+      }
+    }
+  });
+
+  it('really did exercise the window-driven techniques, not just window-free steps', () => {
+    // Guards the suite above against passing vacuously if the generator is ever retuned. The
+    // pinned seeds between them produce full houses, hidden singles, subsets, box -> window
+    // pointing and window -> box claiming — the per-technique families the engine lane certified.
+    expect(seenWindowTechniques.size).toBeGreaterThanOrEqual(4);
+    expect(seenWindowTechniques.has('FULL_HOUSE')).toBe(true);
+    expect(seenWindowTechniques.has('HIDDEN_SINGLE')).toBe(true);
+    expect(seenWindowTechniques.has('POINTING_PAIR_TRIPLE')).toBe(true);
+    expect(seenWindowTechniques.has('CLAIMING_BOX_LINE')).toBe(true);
+  });
+});

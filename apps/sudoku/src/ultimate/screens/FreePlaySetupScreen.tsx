@@ -120,6 +120,21 @@ const SUDOKU_X_DESCRIPTIONS: Record<UltimateDifficulty, string> = {
   ultimate: 'The fewest clues we generate for Sudoku X.',
 };
 
+/**
+ * Windoku tier descriptions. The same honesty rule as Sudoku X's: clue count and nothing else —
+ * Windoku tiers are generated to an exact clue target with a guaranteed unique solution, they are
+ * not technique-rated, so nothing here may promise which methods a board will need. And it is a
+ * third, even lower ladder: four whole extra boxes constrain much harder than two diagonals.
+ */
+const WINDOKU_DESCRIPTIONS: Record<UltimateDifficulty, string> = {
+  novice: 'The most clues we give. Room to get used to the shaded boxes.',
+  skilled: 'Fewer clues than Novice.',
+  advanced: 'Sparser again. The shaded boxes carry more of the work.',
+  expert: 'Few clues. Expect slower going.',
+  fiendish: 'Very few clues.',
+  ultimate: 'The fewest clues we generate for Windoku.',
+};
+
 export function UltimateFreePlaySetupScreen({
   selectedVariant,
   onBack,
@@ -137,6 +152,7 @@ export function UltimateFreePlaySetupScreen({
   const variantDef = VARIANT_DEFINITIONS[selectedVariant];
   const playVariant = normalizePlayVariant(selectedVariant);
   const isSudokuX = playVariant === 'sudoku-x';
+  const isWindoku = playVariant === 'windoku';
   const settings = useSettingsStore((s) => s.settings);
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
 
@@ -263,14 +279,22 @@ export function UltimateFreePlaySetupScreen({
           <MakeText weight="semibold" style={{ marginBottom: 10, fontSize: 16 }}>
             Select Difficulty
           </MakeText>
-          {/* Sudoku X tiers are clue-count tiers, not technique-rated ones, and they are a
-              different ladder from Classic's. Saying so here is the difference between a label and
-              a claim we cannot back. */}
+          {/* Variant tiers are clue-count tiers, not technique-rated ones, and each variant is its
+              own ladder. Saying so here is the difference between a label and a claim we cannot
+              back. */}
           {isSudokuX ? (
             <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 17, marginBottom: 10 }}>
               Sudoku X tiers are set by how many clues you start with, not by which solving
               techniques a board needs. They are a different scale from Classic — Sudoku X Expert is
               not the same as Classic Expert. Every board has exactly one solution.
+            </MakeText>
+          ) : null}
+          {isWindoku ? (
+            <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 17, marginBottom: 10 }}>
+              Windoku tiers are set by how many clues you start with, not by which solving
+              techniques a board needs. They are a different scale from Classic and from Sudoku X —
+              Windoku Expert is not the same as Classic Expert. Every board has exactly one
+              solution.
             </MakeText>
           ) : null}
           <View style={{ flexDirection: isLg ? 'row' : 'column', flexWrap: isLg ? 'wrap' : 'nowrap', gap: 12 }}>
@@ -282,7 +306,11 @@ export function UltimateFreePlaySetupScreen({
               // diagonals are extra constraint, so a classic clue count makes a far easier board.
               const exactClues = exactCluesForVariantDifficulty(playVariant, d.level);
               const cluesLabel = exactClues == null ? d.clues : String(exactClues);
-              const description = isSudokuX ? SUDOKU_X_DESCRIPTIONS[d.level] : d.description;
+              const description = isSudokuX
+                ? SUDOKU_X_DESCRIPTIONS[d.level]
+                : isWindoku
+                  ? WINDOKU_DESCRIPTIONS[d.level]
+                  : d.description;
               return (
                 <Pressable
                   key={d.level}
@@ -381,6 +409,11 @@ export function UltimateFreePlaySetupScreen({
         {isSudokuX ? (
           <MakeText tone="muted" style={{ fontSize: 12 }}>
             Diagonals: both main diagonals, each holding 1–9
+          </MakeText>
+        ) : null}
+        {isWindoku ? (
+          <MakeText tone="muted" style={{ fontSize: 12 }}>
+            Shaded boxes: four extra 3×3 regions, each holding 1–9
           </MakeText>
         ) : null}
 

@@ -14,6 +14,7 @@ import {
 import {
   CLASSIC_GEOMETRY,
   SUDOKU_X_GEOMETRY,
+  WINDOKU_GEOMETRY,
   geometryOf,
   type RateGeometry,
   type RateVariant,
@@ -1915,6 +1916,21 @@ export function rate(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateRes
  */
 export function rateX(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateResult {
   return rateWith(SUDOKU_X_GEOMETRY, gridIn, opts);
+}
+
+/**
+ * Rates a WINDOKU (hyper Sudoku) puzzle: the same fixed pipeline run over 31
+ * units (rows, columns, boxes and the four extra 3x3 windows) and
+ * window-aware peers, with uniqueness checked under Windoku rules. Which
+ * techniques reason through the windows — and that fish stay row/col, that
+ * row/col<->window intersections are not implemented, and that unique
+ * rectangles bar window corners — is documented on `geometry.ts`; that table
+ * is what "technique-rated" means for the variant. Tiers carry the classic
+ * names, but no claim is made that a Windoku tier is calibrated against the
+ * classic tier of the same name.
+ */
+export function rateW(gridIn: ReadonlyArray<number>, opts?: RateOptions): RateResult {
+  return rateWith(WINDOKU_GEOMETRY, gridIn, opts);
 }
 
 function rateWith(geo: RateGeometry, gridIn: ReadonlyArray<number>, opts?: RateOptions): RateResult {

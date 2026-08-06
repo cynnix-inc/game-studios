@@ -33,6 +33,7 @@ import { flashForMistake, isFlashExpired, type WrongEntryFlash } from '../ultima
 import {
   candidatesForVariantCell,
   generateSudokuXPuzzle,
+  generateWindokuPuzzleForPlay,
   isVariantSolved,
   normalizePlayVariant,
   subVariantIdForVariant,
@@ -507,18 +508,21 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     // swapped a Sudoku X player onto a classic board. A classic run stays classic either way.
     const variant = normalizePlayVariant(meta?.variantId ?? get().variantId);
 
-    // Classic draws from the validated free-play packs (with a generator fallback); Sudoku X has no
-    // packs, so it generates. Measured at 3-25ms per tier, which is why this stays synchronous.
+    // Classic draws from the validated free-play packs (with a generator fallback); the variants
+    // have no packs, so they generate. Measured per tier: Sudoku X 3-25ms, Windoku 2-32ms median
+    // (343ms worst case) — which is why this stays synchronous.
     const pick =
       variant === 'sudoku-x'
         ? generateSudokuXPuzzle(difficulty)
-        : freePlayPacksService.getPuzzleSync(difficulty);
+        : variant === 'windoku'
+          ? generateWindokuPuzzleForPlay(difficulty)
+          : freePlayPacksService.getPuzzleSync(difficulty);
     const givensMask = pick.puzzle.map((v) => v !== 0);
     const nowMs = Date.now();
     const mode = meta?.mode ?? 'free';
     // The sub-variant always describes the rule actually in play. The nav layer passes a classic
     // default for every variant, so normalising here keeps stats buckets honest.
-    const subVariantId = variant === 'sudoku-x' ? subVariantIdForVariant(variant) : meta?.subVariantId ?? 'classic:9x9';
+    const subVariantId = variant !== 'classic' ? subVariantIdForVariant(variant) : meta?.subVariantId ?? 'classic:9x9';
     set({
       mode,
       dailyDateKey: null,
@@ -1322,8 +1326,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       // board whose rules we would not apply. `normalizePlayVariant` is that gate.
       variantId: normalizePlayVariant(meta?.variantId),
       subVariantId:
-        normalizePlayVariant(meta?.variantId) === 'sudoku-x'
-          ? subVariantIdForVariant('sudoku-x')
+        normalizePlayVariant(meta?.variantId) !== 'classic'
+          ? subVariantIdForVariant(normalizePlayVariant(meta?.variantId))
           : meta?.subVariantId ?? 'classic:9x9',
       runId: meta?.runId ?? newRunId(),
       statsStartedCounted: meta?.statsStartedCounted ?? false,

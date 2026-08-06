@@ -17,6 +17,9 @@ import {
   diagonalAccessibilityPhrase,
   diagonalForCell,
   shouldTintDiagonal,
+  shouldTintWindow,
+  windowAccessibilityPhrase,
+  windowBoxForCell,
   type CellDiagonal,
   type PlayVariant,
 } from '../ultimate/screens/game/variantRules';
@@ -27,11 +30,17 @@ import {
   diagonalSegments,
   segmentEndpoints,
 } from '../ultimate/screens/game/diagonalLine';
+import { windowTintOpacities } from '../ultimate/screens/game/windowTint';
 
 /**
  * Sudoku X diagonals are drawn as thin corner-to-corner line segments in the
  * `board.boxSeparator` token — see diagonalLine.ts for the design rationale
  * (owner decision 2026-08-05: lines, not shading; backgrounds belong to the player).
+ *
+ * Windoku's four extra boxes are the opposite case and are SHADED: for regions, cell shading is
+ * the market convention (the same tools that draw diagonals as lines shade their windows), and a
+ * 3x3 area has no single line to draw. The shading strength is calibrated per theme in
+ * windowTint.ts so it stays quieter than every interactive highlight.
  */
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -51,6 +60,9 @@ function Cell({
   given,
   diagonal,
   diagonalPhrase,
+  windowBox,
+  windowPhrase,
+  windowOpacity,
   cellSize,
   numberFontSize,
   noteFontSize,
@@ -75,6 +87,12 @@ function Cell({
   diagonal: CellDiagonal;
   /** Pre-built screen-reader phrase for `diagonal` (empty when there is nothing to announce). */
   diagonalPhrase: string;
+  /** Which Windoku window this cell sits in (0..3), or -1 — always -1 outside Windoku. */
+  windowBox: number;
+  /** Pre-built screen-reader phrase for `windowBox` (empty when there is nothing to announce). */
+  windowPhrase: string;
+  /** Theme-calibrated tint strength for this cell's own checkerboard ground (see windowTint.ts). */
+  windowOpacity: number;
   cellSize: number;
   numberFontSize: number;
   noteFontSize: number;
@@ -119,10 +137,11 @@ function Cell({
       accessibilityRole="button"
       // The accessible name replaces the rendered digit for assistive tech, so it has to carry the
       // full state of the cell (value/emptiness, notes, given vs entered, conflict, selection).
-      // The diagonal phrase is appended rather than baked into buildCellAccessibilityLabel so the
-      // classic label is character-for-character what it always was. For Sudoku X it is essential:
-      // the tint tells a sighted player why a digit was rejected, and this is the only way a
-      // screen-reader player can learn the same thing.
+      // The variant phrases are appended rather than baked into buildCellAccessibilityLabel so the
+      // classic label is character-for-character what it always was. For the variants they are
+      // essential: the diagonal line / window shading tells a sighted player why a digit was
+      // rejected, and this is the only way a screen-reader player can learn the same thing. At
+      // most one of the two phrases is ever non-empty (a board is one variant at a time).
       accessibilityLabel={
         buildCellAccessibilityLabel({
           index: i,
@@ -131,7 +150,9 @@ function Cell({
           selected,
           notes,
           hasConflict,
-        }) + (diagonalPhrase ? `, ${diagonalPhrase}` : '')
+        }) +
+        (diagonalPhrase ? `, ${diagonalPhrase}` : '') +
+        (windowPhrase ? `, ${windowPhrase}` : '')
       }
       style={(state) => {
         const hovered =
@@ -158,6 +179,25 @@ function Cell({
         };
       }}
     >
+      {/* Windoku windows: a theme-calibrated shading UNDER the digit, the notes and the selection
+          ring, painted OVER whatever ground the cell chose — so it composes with the checkerboard
+          (each cell's alpha targets its own ground; see windowTint.ts), with selection, peer and
+          same-digit highlights (all louder than the tint by calibrated construction), and with the
+          wrong-entry flash and mistake-display marks (those route through hasConflict, which
+          suppresses the tint entirely: never dilute the one state that means "this is wrong").
+          Nothing animates, so reduced motion is identical. Screen readers get the window from the
+          label. */}
+      {shouldTintWindow(windowBox, hasConflict) ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundColor: board.boxSeparator,
+            opacity: windowOpacity,
+          }}
+        />
+      ) : null}
       {/* Variant diagonals: thin corner-to-corner segments UNDER the digit and selection ring.
           Adjacent cells share corner coordinates so segments join seamlessly; the 2px block gaps
           are painted in the same token, so the line reads continuous through them. Suppressed on
@@ -377,6 +417,13 @@ export function SudokuGrid({
     return conflictCellsForVariant(variant, puzzle as unknown as number[]);
   }, [puzzle, showConflicts, variant]);
 
+  // Windoku shading strength, once per theme (each of the 81 cells then just picks the alpha for
+  // its own checkerboard ground). Zeroes outside Windoku so the memo is free for classic/X.
+  const windowOpacities = useMemo(() => {
+    if (variant !== 'windoku') return { onCell: 0, onCellAlt: 0 };
+    return windowTintOpacities(makeTheme.board);
+  }, [variant, makeTheme]);
+
   const handleKey = useCallback(
     (event: GridKeyEvent, preventDefault?: () => void) => {
       // Mapping lives in resolveGridKeyAction so modifier combos (Ctrl+R must reload the page, not
@@ -433,13 +480,17 @@ export function SudokuGrid({
   return (
     <Pressable
       focusable
-      accessibilityLabel={variant === 'sudoku-x' ? 'Sudoku X grid' : 'Sudoku grid'}
-      // The extra rule is stated up front for Sudoku X: it changes which moves are legal, so a
+      accessibilityLabel={
+        variant === 'sudoku-x' ? 'Sudoku X grid' : variant === 'windoku' ? 'Windoku grid' : 'Sudoku grid'
+      }
+      // The extra rule is stated up front for the variants: it changes which moves are legal, so a
       // screen-reader player needs it before they start entering digits, not after a rejection.
       accessibilityHint={`${
         variant === 'sudoku-x'
           ? 'Sudoku X: both main diagonals must each contain 1 through 9, in addition to the usual rows, columns and boxes. '
-          : ''
+          : variant === 'windoku'
+            ? 'Windoku: four extra shaded 3 by 3 boxes must each contain 1 through 9, in addition to the usual rows, columns and boxes. '
+            : ''
       }Use arrow keys to move between cells. Use number keys 1 through 9 to enter. Use Backspace or Delete to clear. Notes mode is ${notesMode ? 'on' : 'off'}.`}
       onFocus={() => {
         // RN-web may focus this wrapper on pointer click; emulate focus-visible by only
@@ -546,6 +597,13 @@ export function SudokuGrid({
                             given={!!givensMask[i]}
                             diagonal={diagonalForCell(variant, i)}
                             diagonalPhrase={diagonalAccessibilityPhrase(variant, i)}
+                            windowBox={windowBoxForCell(variant, i)}
+                            windowPhrase={windowAccessibilityPhrase(variant, i)}
+                            // majorRow/majorCol are floor(row/3)/floor(col/3), i.e. the cell's own
+                            // checkerboard parity — the same formula the Cell uses for its ground.
+                            windowOpacity={
+                              (majorRow + majorCol) % 2 === 1 ? windowOpacities.onCellAlt : windowOpacities.onCell
+                            }
                             cellSize={cellSize}
                             numberFontSize={numberFontSize}
                             noteFontSize={noteFontSize}

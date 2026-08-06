@@ -1,9 +1,12 @@
 import {
   ANTI_DIAGONAL_CELLS,
   MAIN_DIAGONAL_CELLS,
+  WINDOKU_BOX_CELLS,
   candidatesForCell,
   rate,
+  rateW,
   rateX,
+  windokuCandidatesForCell,
   xCandidatesForCell,
 } from '@cynnix-studios/sudoku-core';
 
@@ -51,24 +54,39 @@ import {
  *     noticeably sooner on Sudoku X than on classic. That stall is common at the hard tiers and it
  *     is free — nothing learned, nothing charged.
  *
+ * WINDOKU follows the exact same pattern with `rateW` and one extra unit token, `wbox:0..3` — the
+ * four shaded 3x3 windows, called "shaded box" everywhere a player reads or hears about them (the
+ * same phrase the board's cell announcements use). Its honest coverage differs from X's in its own
+ * way: the windows ARE real houses for the singles, the subsets, box<->window intersection moves,
+ * colouring, the wings and the chains — but fish still run on rows/columns only, row/column-with-
+ * window intersection moves are not implemented at all (a real technique family, simply absent —
+ * soundness is unaffected, the trainer just stalls sooner), and unique rectangles bar every corner
+ * inside a window (conservative, exactly as X bars diagonal corners). `beyond_engine` says all of
+ * that.
+ *
  * CLASSIC IS BYTE-IDENTICAL. Every variant-dependent string is chosen so the classic branch is the
- * exact literal this module shipped with, and the diagonal sentence appends nothing when no diagonal
- * is involved. A classic run cannot tell that variant support was added.
+ * exact literal this module shipped with, and the diagonal/window sentences append nothing when no
+ * diagonal or window is involved. A classic run cannot tell that variant support was added.
  */
 
 /** The board rule sets this module can explain. Structurally the play surface's `PlayVariant`. */
-export type LogicHintVariant = 'classic' | 'sudoku-x';
+export type LogicHintVariant = 'classic' | 'sudoku-x' | 'windoku';
 
 /**
  * A house the solver can reason inside. `dmain`/`danti` are the Sudoku X diagonals and are the
- * tokens `rateX` writes; there is exactly one of each, so their index is always 0.
+ * tokens `rateX` writes; there is exactly one of each, so their index is always 0. `wbox` is a
+ * Windoku window, the token `rateW` writes; there are four, indexed 0..3.
  */
-export type UnitKind = 'row' | 'col' | 'box' | 'dmain' | 'danti';
+export type UnitKind = 'row' | 'col' | 'box' | 'dmain' | 'danti' | 'wbox';
 
 export type UnitRef = { kind: UnitKind; index: number };
 
 function isDiagonalKind(kind: UnitKind): kind is 'dmain' | 'danti' {
   return kind === 'dmain' || kind === 'danti';
+}
+
+function isWindowKind(kind: UnitKind): kind is 'wbox' {
+  return kind === 'wbox';
 }
 
 /**
@@ -180,6 +198,8 @@ export function cellsOfUnit(unit: UnitRef): number[] {
   // lists the board paints and the rules enforce, so there is one definition of "the diagonal".
   if (unit.kind === 'dmain') return [...MAIN_DIAGONAL_CELLS];
   if (unit.kind === 'danti') return [...ANTI_DIAGONAL_CELLS];
+  // Same principle for the Windoku windows: the engine's own cell lists, one definition.
+  if (unit.kind === 'wbox') return [...(WINDOKU_BOX_CELLS[unit.index] ?? [])];
   const baseRow = Math.floor(unit.index / 3) * 3;
   const baseCol = (unit.index % 3) * 3;
   for (let r = 0; r < 3; r++) {
@@ -192,6 +212,7 @@ function unitWord(kind: UnitKind): string {
   if (kind === 'row') return 'row';
   if (kind === 'col') return 'column';
   if (isDiagonalKind(kind)) return 'diagonal';
+  if (isWindowKind(kind)) return 'shaded box';
   return 'box';
 }
 
@@ -206,6 +227,15 @@ const DIAGONAL_NAME: Readonly<Record<'dmain' | 'danti', string>> = {
   dmain: 'the top-left to bottom-right diagonal',
   danti: 'the top-right to bottom-left diagonal',
 };
+
+/**
+ * Which shaded box, by position. The cell announcement stays generic ("in a shaded box" — the
+ * player already knows where the cell is), but the hint has to say WHICH of the four windows it
+ * means, because the step's selected square cannot settle it for eliminations that land elsewhere.
+ * The order is the engine's `WINDOKU_BOX_CELLS` order. Words, never coordinates: the anti-leak
+ * rule bans numerals from placement copy, and "top-left" keeps that absolute.
+ */
+const WBOX_POSITION: readonly string[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 
 // ---------------------------------------------------------------------------
 // Parsing the solver's step notes
@@ -236,6 +266,17 @@ const DIAGONAL_NAME: Readonly<Record<'dmain' | 'danti', string>> = {
  *   subset living on a diagonal      "danti:0 cells:24,64 d:38"
  *   POINTING_PAIR_TRIPLE box->diag   "box:4->dmain:0 d:9"
  *   CLAIMING_BOX_LINE diag->box      "danti:0->box:2 d:9"
+ *
+ * Windoku (`rateW`) uses the same grammar with one extra unit token, `wbox:0..3`, naming one of
+ * the four shaded windows:
+ *
+ *   HIDDEN_SINGLE in a window        "wbox:2 d:5"
+ *   subset living in a window        "wbox:1 cells:14,34 d:38"
+ *   POINTING_PAIR_TRIPLE box->window "box:2->wbox:1 d:9"
+ *   CLAIMING_BOX_LINE window->box    "wbox:0->box:0 d:4"
+ *
+ * (`rateW`'s fish notes always say `fish:row` or `fish:col` — a window cannot serve as a fish
+ * line — so the fish token needs no extension.)
  *
  * Parsing is deliberately forgiving: an unrecognised token is ignored, and a step whose detail
  * cannot be recovered still produces a correct explanation, just without a square to point at.
@@ -272,13 +313,15 @@ function emptyParse(): ParsedStepNotes {
 }
 
 function parseUnitToken(token: string): UnitRef | null {
-  const m = /^(row|col|box|dmain|danti):([0-8])$/.exec(token);
+  const m = /^(row|col|box|dmain|danti|wbox):([0-8])$/.exec(token);
   if (!m) return null;
   const kind = m[1] as UnitKind;
   const index = Number(m[2]);
   // A board has exactly one of each diagonal, so `rateX` always writes index 0. Any other index is
   // a house this board does not have: drop the token rather than point at nine wrong squares.
   if (isDiagonalKind(kind) && index !== 0) return null;
+  // Same rule for the windows: there are exactly four, so `rateW` only ever writes 0..3.
+  if (isWindowKind(kind) && index > 3) return null;
   return { kind, index };
 }
 
@@ -404,7 +447,9 @@ export function locateStepCells(args: {
   const candidatesOf =
     args.variant === 'sudoku-x'
       ? (c: number) => xCandidatesForCell(puzzle, c)
-      : (c: number) => candidatesForCell(puzzle, c);
+      : args.variant === 'windoku'
+        ? (c: number) => windokuCandidatesForCell(puzzle, c)
+        : (c: number) => candidatesForCell(puzzle, c);
 
   const holders = unitCells.filter(
     (c) => (puzzle[c] ?? 0) === 0 && candidatesOf(c).some((v) => v === digit),
@@ -445,7 +490,9 @@ function fishWords(fish: 'row' | 'col' | null | undefined): { base: string; cros
  * The classic string is the exact literal this module shipped with, so classic copy is unchanged.
  */
 function houseWords(variant: LogicHintVariant | undefined): string {
-  return variant === 'sudoku-x' ? 'row, column, box or diagonal' : 'row, column or box';
+  if (variant === 'sudoku-x') return 'row, column, box or diagonal';
+  if (variant === 'windoku') return 'row, column, box or shaded box';
+  return 'row, column or box';
 }
 
 /**
@@ -467,6 +514,28 @@ function diagonalSentence(unit: UnitRef | null, targetUnit: UnitRef | null): str
   if (first === undefined) return '';
   if (second === undefined) return ` The diagonal involved is ${DIAGONAL_NAME[first]}.`;
   return ` The diagonals involved are ${DIAGONAL_NAME[first]} and ${DIAGONAL_NAME[second]}.`;
+}
+
+/**
+ * The Windoku counterpart: names WHICH shaded box a step's "this shaded box" means.
+ *
+ * The four windows are disjoint, so a single step can involve at most one — but this mirrors
+ * `diagonalSentence`'s defensive both-sides scan anyway, so a note that somehow named two windows
+ * would produce a truthful sentence rather than dropping one.
+ *
+ * Empty string when no window is involved, which is every classic and Sudoku X step.
+ */
+function windowSentence(unit: UnitRef | null, targetUnit: UnitRef | null): string {
+  const positions: string[] = [];
+  for (const u of [unit, targetUnit]) {
+    if (!u || !isWindowKind(u.kind)) continue;
+    const pos = WBOX_POSITION[u.index];
+    if (pos !== undefined && !positions.includes(pos)) positions.push(pos);
+  }
+  const [first, second] = positions;
+  if (first === undefined) return '';
+  if (second === undefined) return ` The shaded box involved is the ${first} one.`;
+  return ` The shaded boxes involved are the ${first} one and the ${second} one.`;
 }
 
 /**
@@ -505,7 +574,9 @@ export function explainTechnique(args: {
   variant?: LogicHintVariant;
 }): TechniqueExplanation {
   const out = explainTechniqueBody(args);
-  const tail = diagonalSentence(args.unit, args.targetUnit ?? null);
+  // At most one of these is non-empty: a note's units are diagonals or windows, never both.
+  const tail =
+    diagonalSentence(args.unit, args.targetUnit ?? null) + windowSentence(args.unit, args.targetUnit ?? null);
   return tail.length === 0 ? out : { title: out.title, body: `${out.body}${tail}` };
 }
 
@@ -521,6 +592,9 @@ function explainTechniqueBody(args: {
 }): TechniqueExplanation {
   const here = args.unit ? `this ${unitWord(args.unit.kind)}` : 'this group';
   const there = args.targetUnit ? `that ${unitWord(args.targetUnit.kind)}` : 'that line';
+  // "Wherever it ends up ... it is ON that row" but "IN that shaded box". Classic and X targets
+  // are always lines here, so the classic literal ("on") is untouched.
+  const thereOn = args.targetUnit && isWindowKind(args.targetUnit.kind) ? 'in' : 'on';
   const d = joinDigits(args.digits ?? []);
   const values = d.length > 0 ? d : 'those values';
   const one = (args.digits ?? []).length === 1;
@@ -539,11 +613,18 @@ function explainTechniqueBody(args: {
       };
     case 'NAKED_SINGLE':
       // Written out per variant rather than templated: on a Sudoku X board the square may or may
-      // not be on a diagonal, and "all three groups" is simply the wrong instruction when it is.
+      // not be on a diagonal (a Windoku square may or may not sit in a shaded box), and "all three
+      // groups" is simply the wrong instruction when it is.
       if (args.variant === 'sudoku-x') {
         return {
           title: 'Naked single',
           body: 'Naked single — the selected square already sees every value but one in its row, its column, its box and either diagonal it sits on, so only that leftover value can go there. Scan every group the square belongs to, the diagonals included, and find the value missing from all of them.',
+        };
+      }
+      if (args.variant === 'windoku') {
+        return {
+          title: 'Naked single',
+          body: 'Naked single — the selected square already sees every value but one in its row, its column, its box and any shaded box it sits in, so only that leftover value can go there. Scan every group the square belongs to, the shaded boxes included, and find the value missing from all of them.',
         };
       }
       return {
@@ -588,7 +669,7 @@ function explainTechniqueBody(args: {
     case 'POINTING_PAIR_TRIPLE':
       return {
         title: 'Pointing pair',
-        body: `Pointing pair — inside this box, every square that can still take ${values} sits in ${there}, so wherever ${values} ends up in this box it is on ${there}. That lets you cross ${values} off the rest of ${there}, outside the box.`,
+        body: `Pointing pair — inside this box, every square that can still take ${values} sits in ${there}, so wherever ${values} ends up in this box it is ${thereOn} ${there}. That lets you cross ${values} off the rest of ${there}, outside the box.`,
       };
     case 'CLAIMING_BOX_LINE':
       return {
@@ -739,6 +820,36 @@ const UNAVAILABLE_SUDOKU_X: Readonly<Record<LogicHintUnavailableReason, Techniqu
 };
 
 /**
+ * `beyond_engine` for a Windoku board — again a genuinely different claim.
+ *
+ * `rateW` reads the four windows as real houses for the singles, the subsets, the box-with-window
+ * intersection moves, colouring, the wings and the chains — but NOT for X-Wings and swordfish
+ * (fish lines are rows and columns only), not for unique rectangles (every corner inside a window
+ * is barred, conservatively, because the window breaks the deadly-pattern argument), and the
+ * row-or-column-with-window intersection moves are not implemented at all. So the trainer stalls
+ * sooner than on classic: the engine lane measured a stall on 14 of 24 boards at the hardest
+ * (seventeen-clue) tier. Saying so here is the point — the stall is normal, not a fault, and like
+ * every other "nothing taught" outcome it costs the player nothing.
+ */
+const UNAVAILABLE_WINDOKU: Readonly<Record<LogicHintUnavailableReason, TechniqueExplanation>> = {
+  ...UNAVAILABLE,
+  beyond_engine: {
+    title: 'Nothing left to teach here',
+    body:
+      'The next move on this board needs a technique this trainer does not know yet. On a Windoku board it ' +
+      'teaches full houses, singles, pairs, triples and quads, box/line moves, simple colouring, XY-, XYZ- ' +
+      'and W-Wings, alternating chains and forcing chains, all of them reading the four shaded boxes as ' +
+      'real groups. X-Wings and swordfish still only reason about rows and columns, unique rectangles keep ' +
+      'clear of the shaded boxes entirely, and moves that pin a row or column against a shaded box are not ' +
+      'taught at all — everything it does teach is correct, it is just blind to part of the board — and the ' +
+      'rarer patterns past all of those, such as multi-colouring, jellyfish and the BUG family, are not ' +
+      'implemented for any board. That is why the trainer runs out of moves sooner on Windoku than on a ' +
+      'classic board, especially at the harder tiers. Assist can show you the candidates for a square, and ' +
+      'Direct will fill one in.',
+  },
+};
+
+/**
  * The player-facing copy for the three "no step" outcomes, exported so it can be checked against
  * what the engine can actually do. The `beyond_engine` sentence enumerates the techniques this
  * trainer teaches; when the engine grows one, that sentence has to grow with it.
@@ -753,7 +864,9 @@ export function logicHintUnavailableCopy(
   reason: LogicHintUnavailableReason,
   variant: LogicHintVariant = 'classic',
 ): TechniqueExplanation {
-  return variant === 'sudoku-x' ? UNAVAILABLE_SUDOKU_X[reason] : UNAVAILABLE[reason];
+  if (variant === 'sudoku-x') return UNAVAILABLE_SUDOKU_X[reason];
+  if (variant === 'windoku') return UNAVAILABLE_WINDOKU[reason];
+  return UNAVAILABLE[reason];
 }
 
 function unavailable(reason: LogicHintUnavailableReason, variant: LogicHintVariant): LogicHintUnavailable {
@@ -787,12 +900,13 @@ export function findLogicHint(args: {
   variant?: LogicHintVariant;
 }): LogicHintOutcome {
   const puzzle = args.puzzle;
-  const variant: LogicHintVariant = args.variant === 'sudoku-x' ? 'sudoku-x' : 'classic';
+  const variant: LogicHintVariant =
+    args.variant === 'sudoku-x' || args.variant === 'windoku' ? args.variant : 'classic';
 
   let result: ReturnType<typeof rate>;
   try {
     // Uniqueness stays ON: it is what tells us the player's own entries have not broken the board.
-    result = variant === 'sudoku-x' ? rateX(puzzle) : rate(puzzle);
+    result = variant === 'sudoku-x' ? rateX(puzzle) : variant === 'windoku' ? rateW(puzzle) : rate(puzzle);
   } catch {
     return unavailable('board_broken', variant);
   }

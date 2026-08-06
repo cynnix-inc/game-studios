@@ -29,6 +29,13 @@ export * from './engine/variants/xSolve';
 export * from './engine/variants/xSingles';
 export * from './engine/variants/xGenerator';
 
+// Windoku (hyper Sudoku: four extra 3x3 windows). Same shape as Sudoku X: its
+// own constraint set, solver, singles probe and generator, rated by `rateW`.
+export * from './engine/variants/windokuConstraints';
+export * from './engine/variants/windokuSolve';
+export * from './engine/variants/windokuSingles';
+export * from './engine/variants/windokuGenerator';
+
 
 
 
