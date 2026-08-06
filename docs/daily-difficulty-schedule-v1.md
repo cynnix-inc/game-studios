@@ -1,6 +1,18 @@
 # Daily Difficulty Schedule v1 (Monthly Mix + Guardrails)
 
-Last updated: 2026-01-06
+Last updated: 2026-01-06 (v2 status banner added 2026-08-06)
+
+> **STATUS: v2 is the shipping policy (since 2026-08-05); v1 is RETIRED.**
+> `scripts/generate-daily-static.ts` defaults to `policyVersion "v2"` and every
+> web export passes `--policyVersion v2`. v2 reuses the exact monthly targets
+> and guardrails documented below (same policy object, different seed —
+> `packages/sudoku-core/src/engine/dailyDifficultySchedule.ts`), and adds what
+> v1 never had: **every date is certified at its label** by the rating solver
+> (an independent uncapped re-certification per date). All dailies, past dates
+> included, were regenerated under v2 by owner decision — the pinning test
+> (`packages/sudoku-core/tests/dailyPipelinePinning.test.ts`) records it and
+> guards the published bytes. Read the rest of this doc as the design of the
+> targets/guardrails, not as the current pipeline description.
 
 ## Goals
 

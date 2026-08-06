@@ -2,6 +2,11 @@
 
 Last updated: 2025-12-21
 
+> **Note (2026-08-06):** the traceability matrix and gap list this report
+> points at now carry dated status banners — the matrix's evidence links are
+> partly stale (routes moved to the Ultimate UI shell) and every remaining
+> gap-list item has shipped. Read those banners before trusting either doc.
+
 ## Purpose
 Epic 0 delivers:
 - a validated “meets/doesn’t meet” checklist against Sudoku v1.1 MVP requirements, and

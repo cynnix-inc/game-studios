@@ -15,5 +15,7 @@ Not carried forward (and why):
 - Gen 1 code and its process machinery (15 CI workflows, release automation,
   epic-runner scripts) — the process overhead is what stalled that build.
 - Gen 2 (cynnix-inc/us3) code — superseded, except its engine guarantees
-  (unconditional uniqueness, string-seeded dailies, property tests), which are
-  to be ported into `packages/sudoku-core` as a refinement task.
+  (unconditional uniqueness, string-seeded dailies, property tests), which
+  **have been ported and shipped** (Aug 2026): uniqueness is enforced on every
+  generation path, dailies are string-seeded and deterministic, and fast-check
+  property tests live in `packages/sudoku-core`.

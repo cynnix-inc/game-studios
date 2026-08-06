@@ -1,5 +1,10 @@
 # Sudoku v1.1 MVP One-Page Brief (Cynnix Studios)
-Last updated: 2025-12-20
+Last updated: 2025-12-20 (status notes added 2026-08-06)
+
+> **Status note (2026-08-06):** the v1.1 baseline, with two updates to match
+> shipped code: Daily is now **offline-first** once cached (Offline section
+> below), and Sudoku X shipped as an owner-approved variant despite the
+> out-of-scope list. Current scope lives in `docs/next-steps-plan.md`.
 
 ## What we are shipping
 A fast, clean Sudoku experience built once (Expo) and released in this order:
@@ -54,15 +59,22 @@ Mistake definition:
   - downloadable packs updated via manifest
   - never block play on downloads, fall back to cached packs
 
-Offline:
+Offline (updated 2026-08-06 to match code — offline-first):
 - Free Play works offline via cached or built-in packs.
-- Daily requires an internet connection (no offline play).
+- Daily plays offline once cached: the loader is cache-first, the last 30 days
+  are warm-cached, and the service worker serves puzzles cache-first.
+- Only ranked submission needs connectivity (queued and flushed when back online).
 
 ## Leaderboards (MVP)
 - Daily leaderboards only (today and archived days).
 - Primary ranking by score_ms (ascending).
 - Secondary tab by raw_time_ms (ascending).
 - Show Top 100 plus an "Around You" slice for signed-in players.
+
+> **Status (owner ruling 2026-08-06):** Score tab with top 25 + your pinned
+> rank is what ships today. The Raw Time tab (non-negotiable, reaffirmed) and
+> past-day viewing are in build; the "Around You" slice is shelved — see
+> `docs/sudoku-future-work.md`.
 
 ## Saves and sync (MVP)
 - Autosave locally with debounce and on background/tab hidden.

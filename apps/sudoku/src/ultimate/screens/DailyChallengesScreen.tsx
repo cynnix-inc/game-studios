@@ -10,7 +10,7 @@ import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { readCachedDaily } from '../../services/daily';
-import { addMonths, buildDailyCalendarMonth, monthFromUtcDateKey, type CalendarMonth } from '../../services/dailyCalendarModel';
+import { addMonths, buildDailyCalendarMonth, getArchiveDateKeys, monthFromUtcDateKey, type CalendarMonth } from '../../services/dailyCalendarModel';
 import { loadDailyByDateKey } from '../../services/daily';
 import { readDailyCompletionIndex } from '../../services/dailyCompletion';
 import { getSettingsToggles } from '../../services/settingsModel';
@@ -46,22 +46,9 @@ export function UltimateDailyChallengesScreen({
   const todayKey = nowUtcDateKey(Date.now());
   const todayDate = React.useMemo(() => new Date(`${todayKey}T00:00:00.000Z`), [todayKey]);
 
-  const availableDateKeys = React.useMemo(() => {
-    // Make parity: month navigation is bounded by "30 days ago, rounded down to month start".
-    // (This can include a few extra days beyond exactly 30.)
-    const today = new Date(`${todayKey}T00:00:00.000Z`);
-    const thirtyDaysAgo = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
-    const start = new Date(Date.UTC(thirtyDaysAgo.getUTCFullYear(), thirtyDaysAgo.getUTCMonth(), 1, 0, 0, 0, 0));
-    const keys: string[] = [];
-    const cursor = new Date(start);
-    while (cursor.getTime() <= today.getTime()) {
-      keys.push(cursor.toISOString().slice(0, 10));
-      cursor.setUTCDate(cursor.getUTCDate() + 1);
-    }
-    // Most-recent-first (expected by `buildDailyCalendarMonth` bounds logic).
-    keys.reverse();
-    return keys;
-  }, [todayKey]);
+  // The whole archive is playable, back to the first daily ever published (owner ruling
+  // 2026-08-05). Archive days play unranked and never affect the streak — enforced elsewhere.
+  const availableDateKeys = React.useMemo(() => getArchiveDateKeys(todayKey), [todayKey]);
   const availableKeySet = React.useMemo(() => new Set(availableDateKeys), [availableDateKeys]);
   const [selectedMonth, setSelectedMonth] = React.useState<CalendarMonth>(() => monthFromUtcDateKey(todayKey));
 
@@ -97,7 +84,10 @@ export function UltimateDailyChallengesScreen({
     let cancelled = false;
     void (async () => {
       const map: Record<string, Difficulty | undefined> = {};
-      for (const k of availableDateKeys) {
+      // Cache-only reads, capped: the archive reaches back to the first daily ever published,
+      // so "read everything" would grow without bound as days pass. Older months get their
+      // difficulty dots from the visible-cells prefetch effect when the player navigates there.
+      for (const k of availableDateKeys.slice(0, 62)) {
         const cached = await readCachedDaily(k);
         if (!cached) continue;
         map[k] = cached.difficulty;

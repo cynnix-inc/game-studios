@@ -8,7 +8,13 @@ export const VIEWPORTS = {
 
 export type VisualViewportName = keyof typeof VIEWPORTS;
 
-const FIXED_NOW_MS = Date.UTC(2025, 0, 1, 12, 0, 0);
+// Frozen clock for deterministic snapshots. Must be a date INSIDE the published daily
+// range (2026-07-06 onward): the archive and calendar now bound themselves by the first
+// daily ever published, so a fictional "today" before that date renders an app with no
+// archive at all (the old 2025-01-01 value disabled the Previous-month button and broke
+// the fullCalendar snapshots). 2026-08-01 keeps the same 1st-of-month phase and gives
+// the previous month (July 2026) real in-window days from the 6th.
+const FIXED_NOW_MS = Date.UTC(2026, 7, 1, 12, 0, 0);
 
 async function freezeTime(page: Page, nowMs: number, ultimateState?: unknown) {
   // Must run before app code executes (before page.goto).

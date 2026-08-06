@@ -1,5 +1,14 @@
 # Standards compliance review (2025-12-22)
 
+> **ALL GAPS REMEDIATED (2026-08-06).** The four "main remaining gaps" below
+> were fixed after this snapshot: edge functions have CORS/OPTIONS/requestId
+> envelopes (`supabase/functions/_shared/http.ts` + contract tests), client
+> fetches have timeouts and bounded retries (`fetchWithTimeout` +
+> external-calls-policy test), the web grid has keyboard + focus support
+> (`gridKeyAction.ts`, gated by the a11y-keyboard test), and root scripts are
+> cross-platform (`scripts/turbo.mjs`, gated by its own test). Dated snapshot;
+> nothing here is a current blocker.
+
 Branch: `feature/standards-compliance-20251222` (based on `dev`)
 
 Rules source: `.cursor/rules/*.mdc` (`00`–`11`)

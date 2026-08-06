@@ -66,6 +66,15 @@ Per section 10's versioning rule, a change to the solver priority order bumps th
 - **Free Play packs must be regenerated.** Their labels were produced under v1.0.
 - **Daily puzzles are unaffected.** The daily pipeline uses `generator.ts` / `techniqueSolver/subset.ts` and never calls the rating solver, so no published daily changes. `generatorRated.ts` is the only file in the engine that imports the rating solver, and nothing on the daily path imports it.
 
+> **Correction (2026-08-06):** the "dailies unaffected" paragraph above
+> described the pre-v2 state and was **superseded later the same day it was
+> written**. Dailies moved to `policyVersion v2`, whose pipeline is built ON
+> the rating solver (`generateRatedFreePlay` plus an independent uncapped
+> `rate()` re-certification per date — `scripts/generate-daily-static.ts`),
+> and ALL dailies, past dates included, were regenerated under v2 by owner
+> decision (`packages/sudoku-core/tests/dailyPipelinePinning.test.ts` records
+> it).
+
 ### Generation cost after the change
 
 Measured over 24 fixed seeds per tier. Generation time is median / p90 / max; "certified" means the tier gate was met.
@@ -193,6 +202,13 @@ These are defaults that each difficulty tightens or loosens.
 ---
 
 ## 5) Clarity and fairness metrics
+
+> **Status (owner ruling 2026-08-06): enforcement deferred.** The engine
+> computes `avg_candidates_per_empty_cell`, `stall_runs` and
+> `backtracking_used`, but `forced_step_ratio` is not computed and no gate
+> enforces the per-tier clarity thresholds (checks D1–D3). This section stays
+> as the design; what building it needs is recorded in
+> `docs/sudoku-future-work.md`.
 
 These do not define difficulty, but they prevent "rated correct, feels awful" puzzles.
 
@@ -387,9 +403,18 @@ For a candidate tier `T`:
 ### Separate leaderboards by ruleset
 - If you allow assists, you must record them and segment boards (Standard, No-Hint, Proof).
 
+> **Status (owner ruling 2026-08-06): segmentation deferred.** Assists ARE
+> recorded and displayed per row (`hints_used_count` in the ranked views), but
+> there is one board only — no No-Hint or Proof segmentation exists. Tracked
+> in `docs/sudoku-future-work.md`.
+
 ### Proof mode (optional but recommended for credibility)
 - Require each placement to be justified by an allowed technique at the selected tier.
 - Store a compact proof trace using the same `TechniqueId` enum.
+
+> **Status (owner ruling 2026-08-06): deferred.** No proof-mode or
+> player-facing proof-trace code exists (the rating solver's log is
+> generation-time only). Tracked in `docs/sudoku-future-work.md`.
 
 ### Versioning
 - This contract is at v1.1 (see the amendment at the top of this document; the original text below said v1.0). Any change to:

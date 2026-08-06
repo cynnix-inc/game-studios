@@ -1,5 +1,14 @@
 # Home Hub (Figma Make) — Bi-directional Gap Analysis
 
+> **SUPERSEDED by the Ultimate UI (2026-08, banner added 2026-08-06).** Every
+> "Missing / keep disabled" decision below has been overtaken: Profile, Stats
+> and DailyChallenges screens all exist and are routed
+> (`apps/sudoku/src/ultimate/screens/`, `UltimateNavState.ts`), the daily
+> streak ships on the home card, and the whole home-hub surface was replaced
+> by the UltimateRoot shell. The Achievements-empty-Profile framing now feeds
+> the achievements work in `docs/next-steps-plan.md` §2. Kept for history;
+> do not act on the decisions below.
+
 Source design: [Ultimate Sudoku (Figma Make)](https://www.figma.com/make/CWUV24rOWs5OY24YK5JVoK/Ultimate-Sudoku?t=RGsaDn8PHIYcsu9K-1)
 
 This document is a **bi-directional** gap analysis between:

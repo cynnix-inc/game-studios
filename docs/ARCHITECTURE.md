@@ -38,22 +38,41 @@ Some environments (including certain CI/sandboxes) may not have `pnpm` on PATH. 
   - debounced on puzzle changes
   - on background / app state change
 
-Cloud sync is intentionally a placeholder: the interfaces are present but wired later through Supabase.
+Cloud sync is **built and shipped** (updated 2026-08-06; this section used to
+call it a placeholder):
+- `apps/sudoku/src/services/cloudSaveSync.ts` reads saves via Supabase REST and
+  posts `{ game_key, slot, data }` to the `upsert-save` edge function.
+- `apps/sudoku/src/services/sync.ts` orchestrates it; `supabase/functions/upsert-save/index.ts`
+  does auth, per-slot validation, and move-log union merge by `(device_id, rev)`.
+- Caveat: the `cloud.pull/push` stubs in game-foundation's save service are
+  **bypassed**, not finished — the app syncs through its own service. Do not
+  "complete" that TODO; it is dead by design.
 
 ### Auth
-- Supabase auth is wired with placeholders for keys.
-- Native:
-  - Apple helper: `expo-apple-authentication`
-  - Google helper: `@react-native-google-signin/google-signin`
-- Web:
-  - OAuth redirect flow via Supabase (requires provider config on the Supabase project)
+(Updated 2026-08-06 to match code.)
+- Supabase auth with real env-driven config (`packages/supabase/src/env.ts`) —
+  not placeholders.
+- Shipped sign-in methods: **email magic link** (primary,
+  `signInWithOtp` via `apps/sudoku/src/services/auth.ts`) and **Google**.
+- Apple is deferred with the native track: the helper
+  (`expo-apple-authentication` in game-foundation) and `signInApple` service
+  remain, but no screen ships an Apple button.
+- Web OAuth uses the Supabase redirect flow (requires provider config on the
+  Supabase project).
 
 ### Leaderboards
-- Two modes:
-  - `time_ms` (lower is better)
-  - `mistakes` (lower is better)
-- Client **must not** write `leaderboard_scores` directly (RLS blocks writes).
-- Intended flow: client calls edge function (`submit-score`) which uses service-role to upsert best score.
+(Rewritten 2026-08-06 to the shipped model.)
+- The shipped leaderboard is **`daily_runs` rows** with server-side ranked
+  views for Score (`score_ms`) and Raw Time (`raw_time_ms`) — migrations
+  `0002_daily_runs.sql` and `0004_daily_runs_display_name_and_leaderboard_views.sql`.
+- `submit-score` **inserts a run row** with race-safe first-attempt-ranked
+  enforcement; it does not upsert a best score. Ranks are read client-side from
+  the public views (`apps/sudoku/src/services/leaderboard.ts`).
+- Client must not write `daily_runs` directly (RLS blocks writes; the edge
+  function uses service-role).
+- The `leaderboard_scores` table from `0001_init.sql` is **dead** — no app code
+  reads or writes it. Whether to drop it in a future migration is an open
+  cleanup decision.
 
 ## Adding a new game (workflow)
 1. Copy `apps/sudoku` → `apps/<new-game>`.

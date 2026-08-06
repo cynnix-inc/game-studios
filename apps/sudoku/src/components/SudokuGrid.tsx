@@ -253,6 +253,7 @@ export function SudokuGrid({
   autoCandidatesEnabled,
   hintCandidates,
   showConflicts,
+  flashCell,
   highlightContrast,
   highlightAssistance,
   onSelectCell,
@@ -291,6 +292,15 @@ export function SudokuGrid({
    * When enabled, show Make-style red conflict highlights for duplicate values.
    */
   showConflicts?: boolean;
+  /**
+   * One transient cell to paint with the wrong-entry error treatment: the cell whose counted
+   * mistake just happened (see wrongEntryFlash.ts). Rendered through the SAME path as a computed
+   * conflict so the look is identical (board.errorCell ground + board.errorDigit) — and it is a
+   * UNION with the computed conflicts, so real conflict highlighting is never suppressed. Timing
+   * (the ~1.5s window, identical under reduced motion because nothing animates) belongs to the
+   * caller; this component just paints the current frame.
+   */
+  flashCell?: number | null;
   /**
    * Make GridCustomizer: 0=Off, 100=Normal, 150=High, 200=Max
    */
@@ -521,7 +531,7 @@ export function SudokuGrid({
                             highlightRowCol={effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
                             highlightBox={effectiveHighlightAssistance && selectedIndex != null && highlights.box.has(i)}
                             highlightSameValue={effectiveHighlightAssistance && selectedIndex != null && highlights.sameValue.has(i)}
-                            hasConflict={!!conflicts?.has(i)}
+                            hasConflict={!!conflicts?.has(i) || flashCell === i}
                             isRightEdge={isRightEdge}
                             isBottomEdge={isBottomEdge}
                             given={!!givensMask[i]}

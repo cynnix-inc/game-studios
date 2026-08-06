@@ -1,4 +1,11 @@
-import { buildDailyCalendarMonth, type CalendarMonth } from '../dailyCalendarModel';
+import {
+  EARLIEST_DAILY_UTC_DATE,
+  buildDailyCalendarMonth,
+  buildDailyDateNav,
+  getArchiveDateKeys,
+  shiftUtcDateKey,
+  type CalendarMonth,
+} from '../dailyCalendarModel';
 
 describe('dailyCalendarModel', () => {
   const dec2025: CalendarMonth = { year: 2025, month: 12 };
@@ -85,6 +92,134 @@ describe('dailyCalendarModel', () => {
     });
     expect(nov.canGoPrev).toBe(false);
     expect(nov.canGoNext).toBe(true);
+  });
+});
+
+describe('shiftUtcDateKey', () => {
+  test('shifts within a month', () => {
+    expect(shiftUtcDateKey('2026-07-06', 1)).toBe('2026-07-07');
+    expect(shiftUtcDateKey('2026-07-06', -1)).toBe('2026-07-05');
+  });
+
+  test('crosses month and year boundaries', () => {
+    expect(shiftUtcDateKey('2026-08-01', -1)).toBe('2026-07-31');
+    expect(shiftUtcDateKey('2026-07-31', 1)).toBe('2026-08-01');
+    expect(shiftUtcDateKey('2026-01-01', -1)).toBe('2025-12-31');
+    expect(shiftUtcDateKey('2025-12-31', 1)).toBe('2026-01-01');
+  });
+});
+
+describe('getArchiveDateKeys (archive open back to the first daily ever published)', () => {
+  test('spans from today back to the earliest daily, most-recent-first', () => {
+    const keys = getArchiveDateKeys('2026-08-06');
+    expect(keys[0]).toBe('2026-08-06');
+    expect(keys[keys.length - 1]).toBe(EARLIEST_DAILY_UTC_DATE);
+    // 2026-07-06..2026-07-31 (26 days) + 2026-08-01..2026-08-06 (6 days)
+    expect(keys).toHaveLength(32);
+  });
+
+  test('contains no future days and no days before the earliest daily', () => {
+    const todayKey = '2026-08-06';
+    const keys = getArchiveDateKeys(todayKey);
+    for (const k of keys) {
+      expect(k <= todayKey).toBe(true);
+      expect(k >= EARLIEST_DAILY_UTC_DATE).toBe(true);
+    }
+  });
+
+  test('is strictly descending day by day (no gaps, no duplicates)', () => {
+    const keys = getArchiveDateKeys('2026-08-06');
+    for (let i = 1; i < keys.length; i++) {
+      expect(keys[i]).toBe(shiftUtcDateKey(keys[i - 1]!, -1));
+    }
+  });
+
+  test('on the very first daily the archive is just that day', () => {
+    expect(getArchiveDateKeys(EARLIEST_DAILY_UTC_DATE)).toEqual([EARLIEST_DAILY_UTC_DATE]);
+  });
+
+  test('degenerate clock before the first daily still returns exactly today', () => {
+    expect(getArchiveDateKeys('2026-07-01')).toEqual(['2026-07-01']);
+  });
+
+  test('month navigation over the full archive is bounded by July 2026 and today', () => {
+    const todayKey = '2026-08-06';
+    const keys = getArchiveDateKeys(todayKey);
+    const jul: CalendarMonth = { year: 2026, month: 7 };
+    const aug: CalendarMonth = { year: 2026, month: 8 };
+
+    const julGrid = buildDailyCalendarMonth({
+      month: jul,
+      todayKey,
+      availableDateKeys: keys,
+      completedDateKeys: new Set<string>(),
+      difficultyByDateKey: {},
+    });
+    expect(julGrid.canGoPrev).toBe(false);
+    expect(julGrid.canGoNext).toBe(true);
+
+    const augGrid = buildDailyCalendarMonth({
+      month: aug,
+      todayKey,
+      availableDateKeys: keys,
+      completedDateKeys: new Set<string>(),
+      difficultyByDateKey: {},
+    });
+    expect(augGrid.canGoPrev).toBe(true);
+    expect(augGrid.canGoNext).toBe(false);
+
+    // A day before the first daily stays out of the playable window.
+    const cellJul5 = julGrid.cells.find((c) => c.kind === 'day' && c.dateKey === '2026-07-05');
+    expect(cellJul5 && cellJul5.kind === 'day' ? cellJul5.status : null).toBe('out_of_window');
+    // The first daily itself is playable.
+    const cellJul6 = julGrid.cells.find((c) => c.kind === 'day' && c.dateKey === '2026-07-06');
+    expect(cellJul6 && cellJul6.kind === 'day' ? cellJul6.selectable : null).toBe(true);
+  });
+});
+
+describe('buildDailyDateNav (leaderboard past-day viewer bounds)', () => {
+  const todayKey = '2026-08-06';
+
+  test('today: cannot go forward, can go back', () => {
+    const nav = buildDailyDateNav({ dateKey: todayKey, todayKey });
+    expect(nav.isToday).toBe(true);
+    expect(nav.canGoNext).toBe(false);
+    expect(nav.nextDateKey).toBeNull();
+    expect(nav.canGoPrev).toBe(true);
+    expect(nav.prevDateKey).toBe('2026-08-05');
+  });
+
+  test('earliest daily: cannot go back, can go forward', () => {
+    const nav = buildDailyDateNav({ dateKey: EARLIEST_DAILY_UTC_DATE, todayKey });
+    expect(nav.isToday).toBe(false);
+    expect(nav.canGoPrev).toBe(false);
+    expect(nav.prevDateKey).toBeNull();
+    expect(nav.canGoNext).toBe(true);
+    expect(nav.nextDateKey).toBe('2026-07-07');
+  });
+
+  test('mid-archive day can go both ways, crossing the month boundary', () => {
+    const nav = buildDailyDateNav({ dateKey: '2026-08-01', todayKey });
+    expect(nav.canGoPrev).toBe(true);
+    expect(nav.prevDateKey).toBe('2026-07-31');
+    expect(nav.canGoNext).toBe(true);
+    expect(nav.nextDateKey).toBe('2026-08-02');
+  });
+
+  test('dates outside the range are clamped', () => {
+    const past = buildDailyDateNav({ dateKey: '2020-01-01', todayKey });
+    expect(past.dateKey).toBe(EARLIEST_DAILY_UTC_DATE);
+    const future = buildDailyDateNav({ dateKey: '2030-01-01', todayKey });
+    expect(future.dateKey).toBe(todayKey);
+    expect(future.isToday).toBe(true);
+  });
+
+  test('degenerate clock before the first daily collapses the range to today', () => {
+    const nav = buildDailyDateNav({ dateKey: '2026-07-01', todayKey: '2026-07-01' });
+    expect(nav.dateKey).toBe('2026-07-01');
+    expect(nav.canGoPrev).toBe(false);
+    expect(nav.canGoNext).toBe(false);
+    expect(nav.isToday).toBe(true);
   });
 });
 

@@ -29,6 +29,14 @@ pnpm deploy:web         # production  → ultimate-sudoku
 pnpm deploy:web:stage   # staging     → ultimate-sudoku-stage (branch "stage")
 ```
 
+> **Production trap — run `pnpm deploy:web` from the `main` branch.** The
+> script passes no `--branch` flag, so wrangler infers the branch from git,
+> and Cloudflare files any non-main branch as a **preview** deployment:
+> the command "succeeds" but `sudoku.cynnix.com` does not update. The stage
+> script pins `--branch=stage` explicitly; the production script relies on
+> your checkout. Until `--branch=main` is added to `deploy:web` (and asserted
+> by the epic11 gate test), check your branch before deploying production.
+
 Each script runs the full web export (`export:web:sudoku`, which regenerates
 daily puzzles, verifies `EXPO_PUBLIC_*` env, and runs `expo export -p web`)
 and then uploads `apps/sudoku/dist` with `npx wrangler pages deploy`.
@@ -56,9 +64,12 @@ which Expo copies from `apps/sudoku/public/`:
 - `_redirects` — `/* /index.html 200` is the SPA fallback. Real files in the
   build (JS bundles, puzzles, icons) are always served directly; only missing
   paths fall through to `index.html`.
-- `_headers` — `/_expo/static/*` gets
+- `_headers` — four rules: `/_expo/static/*` gets
   `Cache-Control: public, max-age=31536000, immutable` (content-hashed
-  bundles), and `/*` gets `X-Content-Type-Options: nosniff`.
+  bundles); `/sw.js` and `/manifest.webmanifest` get `Cache-Control: no-cache`
+  (added with the PWA work — a stale service worker would pin installed
+  clients to the previous deploy's caching rules/icons); and `/*` gets
+  `X-Content-Type-Options: nosniff`.
 
 These replace the old `apps/sudoku/netlify.toml`, which is gone. The gate
 tests in `packages/sudoku-mvp-gate` assert all of the above.

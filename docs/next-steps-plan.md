@@ -129,3 +129,34 @@ correctness) and the unreachable in-app generator fallback staying non-certified
 ## Suggested order
 
 **Onboarding → achievements → archive cap** back-to-back (~5 days of work) forms a coherent "new players stay" release. Then technique rating for X as the next engine push. Native audio and push notifications stay parked until their prerequisites (store ambition / backend appetite) are real.
+
+---
+
+## Owner rulings (2026-08-06)
+
+From a direct interview with Neil, settling the open decisions surfaced by the
+docs-vs-code audit:
+
+- **Raw Time leaderboard tab: BUILD.** The brief's non-negotiable stands; the
+  Score-only screen was never an approved demotion. (The server view already
+  exists — this is UI work.)
+- **Past-day leaderboard viewing: BUILD.** Date navigation on the leaderboard
+  screen; the service already takes any UTC date.
+- **Archive opens back to 2026-07-06.** This answers §3's open question — a
+  fixed opening date, not a rolling window.
+- **"Around You" slice: SHELVED.** Deferred, not struck — recorded with what
+  it needs in `docs/sudoku-future-work.md`.
+- **Daily replay personal best: DEFERRED** — recorded in
+  `docs/sudoku-future-work.md`.
+- **Hints grow to the full six-type set.** The three missing (highlight next
+  move, check selected cell, check whole board) get built today; penalties as
+  per the PRD table.
+- **Wrong-entry feedback: BUILD (today).** A wrong-but-plausible entry gets a
+  brief flash when it costs a life — this settles the parked review finding in
+  Housekeeping above.
+- **Difficulty contract §5 (clarity metrics) and §10 (No-Hint segmentation,
+  proof mode): DEFERRED** — each recorded in `docs/sudoku-future-work.md`
+  with what building it needs.
+- **App store / native: UNDECIDED.** Native items (audio/haptics via Expo
+  modules, Apple sign-in, store packaging) stay parked; this answers §5's
+  open question with "not yet decided", not "no".

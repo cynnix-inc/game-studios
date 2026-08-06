@@ -1,5 +1,16 @@
 # Epic 11 — Web release checklist (Netlify + Expo export)
 
+> **OBSOLETE AS WRITTEN (2026-08-06).** Hosting moved from Netlify to
+> **Cloudflare Pages** — the current release path is `docs/deploy-cloudflare.md`
+> (`pnpm deploy:web` / `pnpm deploy:web:stage`, live at `sudoku.cynnix.com`).
+> The gate tests this checklist cites now enforce the OPPOSITE of its Netlify
+> sections: `web-release-readiness-epic11.test.ts` asserts `netlify.toml` does
+> NOT exist and that the deploy scripts use wrangler with the
+> `ultimate-sudoku` / `ultimate-sudoku-stage` projects. **Following the
+> Netlify config steps below would recreate files the gates reject.** The env
+> and local-verification sections remain valid. Kept for history; not the
+> Definition of Done any more.
+
 This checklist is the Definition of Done for **Epic 11 (Web-only)** release readiness.
 
 ## Requirements and references

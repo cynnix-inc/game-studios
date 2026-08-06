@@ -258,7 +258,8 @@ async function loadDailyByDateKeyOnce(dateKey: string): Promise<DailyLoadResult>
       const payload = await fetchDailyPayload(resolveUrl(base, entry.url));
       await writeCachedDaily(payload);
 
-      // Opportunistic background warm-cache of today + last 30 days (PRD: still requires internet to play Daily).
+      // Opportunistic background warm-cache of today + last 30 days so cached dailies keep
+      // playing fully offline (offline-first: only ranked submission needs connectivity).
       // Never blocks returning today's requested payload, and runs at most once per UTC day.
       startDailyCacheWarm(base, manifest);
 

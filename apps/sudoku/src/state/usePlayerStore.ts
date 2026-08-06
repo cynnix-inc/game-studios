@@ -21,7 +21,15 @@ import {
   type SudokuMove,
 } from '@cynnix-studios/sudoku-core';
 
-import { findLogicHint, type LogicHintOutcome } from '../ultimate/screens/game/logicHint';
+import { findLogicHint, type LogicHintOutcome, type LogicHintUnavailable } from '../ultimate/screens/game/logicHint';
+import {
+  canCheckSelectedCell,
+  checkSelectedCellOutcome,
+  checkWholeBoardOutcome,
+  type CheckBoardResult,
+  type CheckCellResult,
+} from '../ultimate/screens/game/checkHints';
+import { flashForMistake, isFlashExpired, type WrongEntryFlash } from '../ultimate/screens/game/wrongEntryFlash';
 import {
   candidatesForVariantCell,
   generateSudokuXPuzzle,
@@ -41,6 +49,13 @@ import { trackEvent } from '../services/telemetry';
 import { isDevToolsAllowed } from '../services/runtimeEnv';
 
 export type AutoAdvanceDirection = 'forward' | 'backward';
+
+/**
+ * What hintHighlightNextMove returns: either the square it selected (and charged for), or the same
+ * honest "no step" outcomes the Logic hint uses — which are never charged, because the player
+ * received no puzzle information.
+ */
+export type HighlightNextMoveOutcome = { kind: 'highlighted'; cell: number } | LogicHintUnavailable;
 
 type SudokuState = {
   profile: PlayerProfile | null;
@@ -85,6 +100,18 @@ type SudokuState = {
   completedAtMs: number | null;
   completionClientSubmissionId: string | null;
 
+  /**
+   * Transient wrong-entry flash: the cell whose counted mistake just happened, shown with the
+   * error treatment for WRONG_ENTRY_FLASH_MS and then retired (see wrongEntryFlash.ts). Stamped
+   * only on the live mistake path — never by restore-from-save — and reset by every board install.
+   */
+  wrongEntryFlash: WrongEntryFlash | null;
+  /**
+   * Retires the flash once its time is up. Guarded by the flash's own untilMs, so a stale timer
+   * from an earlier flash (passing its earlier expiry as nowMs) cannot cut a newer flash short.
+   */
+  clearWrongEntryFlash: (nowMs?: number) => void;
+
   setDeviceId: (deviceId: string) => void;
   setProfile: (p: PlayerProfile | null) => void;
   continueAsGuest: () => void;
@@ -119,6 +146,40 @@ type SudokuState = {
    * Returns null only when the run is not accepting input.
    */
   hintExplainTechnique: () => LogicHintOutcome | null;
+  /**
+   * Hint type: check_selected_cell (one-time check)
+   *
+   * Says whether the player's OWN entry in the selected square matches the solution — correct or
+   * incorrect, nothing more. It never reveals a value (the returned copy contains no numerals at
+   * all; checkHints.ts makes that a testable rule). Requires a filled, non-given selected square;
+   * otherwise returns null and charges nothing.
+   *
+   * Charged flat per use whichever way the answer goes, exactly as the locked scoring table prices
+   * it: "this is right" and "this is wrong" are both the information the player asked to buy.
+   */
+  hintCheckSelectedCell: () => CheckCellResult | null;
+  /**
+   * Hint type: check_whole_board (one-time check)
+   *
+   * Reports HOW MANY of the player's entries are wrong — never which ones; that the locations cost
+   * extra is the price difference against the per-square check. Charged flat per use, including
+   * when the count is zero ("everything you entered is right" is real information, and the engine
+   * prices this hint with no conditional on the answer). The one uncharged outcome is
+   * `nothing_to_check`: no entries on the board means nothing learned, so nothing charged — the
+   * same rule the Logic hint follows when there is no step.
+   */
+  hintCheckWholeBoard: () => CheckBoardResult | null;
+  /**
+   * Hint type: highlight_next_move (one-time)
+   *
+   * Runs the same technique solver the Logic hint uses, then SELECTS the square the next step is
+   * about — and says nothing else. No technique name, no explanation: that silence is the entire
+   * difference from explain_technique and why the scoring table prices the two differently.
+   * When no step exists (broken board, beyond the engine, already solved, or an unsupported
+   * variant), it degrades exactly like the Logic hint: the honest outcome is returned and nothing
+   * is charged.
+   */
+  hintHighlightNextMove: () => HighlightNextMoveOutcome | null;
   pauseRun: (nowMs?: number) => void;
   resumeRun: (nowMs?: number) => void;
   markCompleted: (args: { clientSubmissionId: string; completedAtMs?: number; nowMs?: number }) => void;
@@ -364,6 +425,20 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       hintsUsedCount: s.hintsUsedCount,
       hintBreakdown: s.hintBreakdown,
     });
+    // Telemetry (owner ruling 2026-08-05): a started-but-unfinished run walked away from. Only
+    // runs that were actually started count (the statsStartedCounted guard above), so opening and
+    // closing an untouched board emits nothing. Flat props only — see trackEventValidation.ts.
+    void trackEvent({
+      name: 'abandon_puzzle',
+      props: {
+        mode: meta.mode,
+        difficulty: meta.difficulty,
+        variant_id: meta.variantId,
+        play_time_ms: elapsedMs,
+        mistakes_count: s.mistakes,
+        hints_used_count: s.hintsUsedCount,
+      },
+    });
   }
 
   return {
@@ -406,6 +481,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   runStatus: 'running',
   completedAtMs: null,
   completionClientSubmissionId: null,
+  wrongEntryFlash: null,
 
   setDeviceId: (deviceId) => set({ deviceId }),
   setProfile: (p) => set({ profile: p, guestEnabled: p?.mode === 'guest' }),
@@ -435,15 +511,17 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
         : freePlayPacksService.getPuzzleSync(difficulty);
     const givensMask = pick.puzzle.map((v) => v !== 0);
     const nowMs = Date.now();
+    const mode = meta?.mode ?? 'free';
+    // The sub-variant always describes the rule actually in play. The nav layer passes a classic
+    // default for every variant, so normalising here keeps stats buckets honest.
+    const subVariantId = variant === 'sudoku-x' ? subVariantIdForVariant(variant) : meta?.subVariantId ?? 'classic:9x9';
     set({
-      mode: meta?.mode ?? 'free',
+      mode,
       dailyDateKey: null,
       dailyLoad: { status: 'idle' },
       dailySource: null,
       variantId: variant,
-      // The sub-variant always describes the rule actually in play. The nav layer passes a classic
-      // default for every variant, so normalising here keeps stats buckets honest.
-      subVariantId: variant === 'sudoku-x' ? subVariantIdForVariant(variant) : meta?.subVariantId ?? 'classic:9x9',
+      subVariantId,
       runId: newRunId(),
       statsStartedCounted: false,
       zenModeAtStart: null,
@@ -465,7 +543,18 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       runStatus: 'running',
       completedAtMs: null,
       completionClientSubmissionId: null,
+      wrongEntryFlash: null,
     });
+
+    // Telemetry (owner ruling 2026-08-05): a Free Play run started. Mirrors start_daily below.
+    // Journey mode (should anything ever route it through here) is not Free Play and stays silent.
+    // Props are flat string values, which is all trackEventValidation.ts accepts.
+    if (mode === 'free') {
+      void trackEvent({
+        name: 'start_freeplay',
+        props: { difficulty, variant_id: variant, sub_variant_id: subVariantId },
+      });
+    }
   },
 
   loadTodayDaily: async () => {
@@ -522,6 +611,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       runStatus: 'running',
       completedAtMs: null,
       completionClientSubmissionId: null,
+      wrongEntryFlash: null,
     });
 
     void trackEvent({ name: 'start_daily', props: { utc_date: res.payload.date_key } });
@@ -622,6 +712,11 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       undoStack: [...undoStack, { kind: 'cell', cell, prev, next: digit }],
       redoStack: [],
       ...(nextSelected != null ? { selectedIndex: nextSelected } : {}),
+      // Wrong-entry flash: stamp the cell whose mistake was just counted so the board can show
+      // WHICH entry cost the life (or, in Zen / unlimited lives, which entry the mistake sound was
+      // about — Zen keeps the sound and the conflict reds, so it keeps this too). Only the live
+      // mistake path stamps it; saves restore mistakes without ever re-firing the flash.
+      ...(countsMistake ? { wrongEntryFlash: flashForMistake(cell, ts) } : {}),
     });
 
     // Lives: if enabled and we just spent the last life, end the run.
@@ -959,6 +1054,135 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     return outcome;
   },
 
+  hintCheckSelectedCell: () => {
+    const { selectedIndex, puzzle, givensMask, solution, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
+    if (runStatus !== 'running') return null;
+    // Needs one of the player's OWN entries: no selection, a given, or an empty square has nothing
+    // to judge — the UI disables the option for these, and this guard holds the same line.
+    if (!canCheckSelectedCell({ selectedIndex, puzzle: puzzle as unknown as number[], givensMask })) return null;
+    if (selectedIndex == null) return null; // canCheckSelectedCell guarantees this; TS cannot see it.
+    ensureStatsStartedCounted();
+
+    const outcome = checkSelectedCellOutcome({
+      cell: selectedIndex,
+      puzzle: puzzle as unknown as number[],
+      solution: solution as unknown as number[],
+    });
+
+    // Charged whichever way the answer goes: the scoring table prices this flat per use, and both
+    // answers are the information the player asked for. The board itself is never mutated.
+    const nextBreakdown: Partial<Record<HintType, number>> = { ...hintBreakdown };
+    nextBreakdown.check_selected_cell = (nextBreakdown.check_selected_cell ?? 0) + 1;
+
+    const ts = Date.now();
+    const nextMoves: SudokuMove[] = deviceId
+      ? [...moves, { schemaVersion: 1, device_id: deviceId, rev: revision + 1, ts, kind: 'hint', hintType: 'check_selected_cell' }]
+      : moves;
+
+    set({
+      hintsUsedCount: hintsUsedCount + 1,
+      hintBreakdown: nextBreakdown,
+      revision: deviceId ? revision + 1 : revision,
+      moves: nextMoves,
+    });
+
+    void trackEvent({ name: 'hint_used', props: { type: 'check_selected_cell' } });
+    return outcome;
+  },
+
+  hintCheckWholeBoard: () => {
+    const { puzzle, givensMask, solution, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus } = get();
+    if (runStatus !== 'running') return null;
+    ensureStatsStartedCounted();
+
+    const outcome = checkWholeBoardOutcome({
+      puzzle: puzzle as unknown as number[],
+      solution: solution as unknown as number[],
+      givensMask,
+    });
+
+    // No entries on the board: the check has nothing to say, the player learns nothing, nothing is
+    // charged and no move-log hint entry is written — the same rule the Logic hint follows.
+    if (outcome.kind !== 'counted') return outcome;
+
+    // A zero count still charges: "every entry you have made is right" is exactly the information
+    // this hint sells, and the engine prices it flat per use with no conditional on the answer.
+    const nextBreakdown: Partial<Record<HintType, number>> = { ...hintBreakdown };
+    nextBreakdown.check_whole_board = (nextBreakdown.check_whole_board ?? 0) + 1;
+
+    const ts = Date.now();
+    const nextMoves: SudokuMove[] = deviceId
+      ? [...moves, { schemaVersion: 1, device_id: deviceId, rev: revision + 1, ts, kind: 'hint', hintType: 'check_whole_board' }]
+      : moves;
+
+    set({
+      hintsUsedCount: hintsUsedCount + 1,
+      hintBreakdown: nextBreakdown,
+      revision: deviceId ? revision + 1 : revision,
+      moves: nextMoves,
+    });
+
+    void trackEvent({ name: 'hint_used', props: { type: 'check_whole_board' } });
+    return outcome;
+  },
+
+  hintHighlightNextMove: () => {
+    const { puzzle, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus, variantId } = get();
+    if (runStatus !== 'running') return null;
+    ensureStatsStartedCounted();
+
+    // Same solver, same variant rule as the Logic hint: the technique engine cannot see diagonals,
+    // so on Sudoku X it would point at a square for a different puzzle. Refuse, charge nothing.
+    if (!supportsLogicHint(normalizePlayVariant(variantId))) return logicHintUnsupportedForVariant();
+
+    const outcome = findLogicHint({ puzzle: puzzle as unknown as number[] });
+
+    // No step (broken board / beyond the engine / already solved): the honest outcome is returned
+    // and nothing is charged — no square was pointed at, so the player received no information.
+    if (outcome.kind !== 'step') return outcome;
+
+    // A step exists but its square could not be located from the solver's notes: highlighting is
+    // the ONLY thing this hint sells, so with nothing to highlight, nothing is charged.
+    if (outcome.focusCell == null) {
+      return {
+        kind: 'unavailable',
+        reason: 'beyond_engine',
+        title: 'No square to point at',
+        body: 'A next step exists, but the exact square could not be pinned down, so nothing was highlighted and nothing was charged. The Logic hint can explain the step instead.',
+      };
+    }
+
+    const nextBreakdown: Partial<Record<HintType, number>> = { ...hintBreakdown };
+    nextBreakdown.highlight_next_move = (nextBreakdown.highlight_next_move ?? 0) + 1;
+
+    const ts = Date.now();
+    const nextMoves: SudokuMove[] = deviceId
+      ? [...moves, { schemaVersion: 1, device_id: deviceId, rev: revision + 1, ts, kind: 'hint', hintType: 'highlight_next_move' }]
+      : moves;
+
+    // Deliberately no technique name and no explanation anywhere in the return value: the silence
+    // is the product difference from explain_technique, and it is what the price difference buys.
+    set({
+      selectedIndex: outcome.focusCell,
+      hintsUsedCount: hintsUsedCount + 1,
+      hintBreakdown: nextBreakdown,
+      revision: deviceId ? revision + 1 : revision,
+      moves: nextMoves,
+    });
+
+    void trackEvent({ name: 'hint_used', props: { type: 'highlight_next_move' } });
+    return { kind: 'highlighted', cell: outcome.focusCell };
+  },
+
+  clearWrongEntryFlash: (nowMs) => {
+    const flash = get().wrongEntryFlash;
+    if (!flash) return;
+    // Expiry-guarded: a timer scheduled for an earlier flash passes that flash's own expiry time,
+    // which fails this check against a newer flash — so it can never cut the newer one short.
+    if (!isFlashExpired(flash, nowMs ?? Date.now())) return;
+    set({ wrongEntryFlash: null });
+  },
+
   pauseRun: (nowMs) => {
     const { runTimer, runStatus, deviceId, revision, moves } = get();
     if (isTerminalStatus(runStatus)) return;
@@ -1121,6 +1345,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       completedAtMs: null,
       completionClientSubmissionId: null,
       selectedIndex: null,
+      // A save records that mistakes happened, not that one is happening now: never re-fire the flash.
+      wrongEntryFlash: null,
     });
   },
 
@@ -1188,6 +1414,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       completedAtMs: null,
       completionClientSubmissionId: null,
       selectedIndex: null,
+      // A save records that mistakes happened, not that one is happening now: never re-fire the flash.
+      wrongEntryFlash: null,
     });
   },
 

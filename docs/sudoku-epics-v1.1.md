@@ -75,7 +75,9 @@ Primary references:
 - Load today’s Daily (UTC-keyed; globally identical).
 - Show next UTC rollover countdown (or equivalent UX).
 - Access last 30 days (archive) and load the correct puzzle per date.
-- Offline behavior for Daily: **blocked when offline** (Daily requires an internet connection).
+- Offline behavior for Daily: **offline-first** — a cached daily plays fully
+  offline; only ranked submission needs connectivity. (Updated 2026-08-06 to
+  match code and PRD 6.3; the original text blocked Daily offline.)
 
 **Primary references:**
 - PRD: 4.1B (Daily), 6.1 (server-published Daily), 6.3 (Offline behavior)
@@ -117,9 +119,14 @@ Primary references:
 - Row transparency fields: score_ms, raw_time_ms, mistakes_count, hints_used_count (and optionally types).
 - Top 100 plus “Around You” slice for signed-in players.
 
+> **Status (owner ruling 2026-08-06):** Raw Time tab and past-day viewing are
+> in build; the "Around You" slice is shelved (see `docs/sudoku-future-work.md`).
+> Rank and slices are fetched client-side from ranked views — `submit-score`
+> returns only the inserted row (tech spec §6.1).
+
 **Primary references:**
 - PRD: 8.3 (Tabs + row fields), 8.4 (Leaderboard scope)
-- Tech spec: 3.3 (Tabs), 6.1 (`submit-score` returns rank and nearby slice)
+- Tech spec: 3.3 (Tabs), 6.1 (`submit-score`)
 - One-page brief: Leaderboards (MVP)
 - Dev backlog: Epic 3 (US-8)
 
@@ -188,7 +195,8 @@ Primary references:
 - Daily distribution:
   - manifest/payload download strategy (ETag/cache)
   - local caching and 30-day retention/eviction
-  - checksum/version mismatch handling
+  - integrity via schema/contract validation + byte-identical pinning tests
+    (no checksum fields shipped — see tech spec 2.1, updated 2026-08-06)
 - Free Play packs:
   - built-in starter packs ship in app bundle (instant play)
   - downloadable packs updated via manifest/versioning
@@ -247,14 +255,17 @@ Primary references:
 **Delivers:** Packaging/export and rollout readiness aligned to the PRD platform order.
 
 **Scope (high-level):**
-- Web export + Netlify SPA behavior for release (publish dist; redirects).
+- Web export + Cloudflare Pages release (direct wrangler upload of
+  `apps/sudoku/dist`; SPA fallback via `public/_redirects`) — live at
+  `sudoku.cynnix.com`. See `docs/deploy-cloudflare.md`. (Netlify is gone; the
+  account is terminated and the gate tests reject a `netlify.toml`.)
 - Android packaging and store readiness checks.
 - iOS TestFlight readiness checks.
 - Platform-specific validation: input latency, touch behavior, performance targets.
 
 **Primary references:**
 - PRD: 3 (Platforms), 11 (Performance targets), 13 (Rollout plan)
-- Tech spec: 7 (Web build + Netlify), 8 (Platform rollout notes)
+- Tech spec: 7 (Web build + hosting → `docs/deploy-cloudflare.md`), 8 (Platform rollout notes)
 - Dev backlog: Milestones (M1/M2/M3)
 
 ---
@@ -320,7 +331,7 @@ This section maps requirements sections to the epic(s) responsible for deliverin
   - Epic 0 (schema/RLS validation), Epic 3/4/6 (data needs)
 - **6 Edge Functions**
   - Epic 3 (`submit-score`), Epic 6 (`upsert-save`)
-- **7 Web build and Netlify**
+- **7 Web build and hosting (Cloudflare Pages)**
   - Epic 11
 - **8 Platform rollout notes**
   - Epic 11 (validation focus: keyboard + latency)
@@ -338,6 +349,9 @@ This section maps requirements sections to the epic(s) responsible for deliverin
 
 ## Notes / WBD flags (to clarify later)
 - **Hint UX scope**: PRD/brief defines penalty types (PRD 8.2) but does not fully specify hint UX/availability. WBD should explicitly define which hint types ship in MVP and how they are triggered.
+  - **Resolved (owner ruling 2026-08-06):** the full six-hint set ships. Three
+    are live (explain technique, show candidates, reveal value); the other
+    three (highlight next move, check cell, check board) are in build.
 - **Daily offline completion**: PRD requires storing a pending ranked submission when offline and prompting to submit once online (PRD 6.3). Ensure WBD covers exact UX + retry rules.
 
 

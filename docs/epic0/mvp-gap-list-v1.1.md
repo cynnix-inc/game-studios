@@ -2,6 +2,16 @@
 
 Last updated: 2025-12-23
 
+> **ALL REMAINING ITEMS SHIPPED (2026-08-06).** Everything this list still
+> advertised as outstanding is done: Playwright web E2E exists (functional +
+> visual + PWA specs under `apps/sudoku/e2e/`), `app_open` is emitted
+> (`app/_layout.tsx`), `convert_guest_to_account` is emitted
+> (`src/bootstrap/AuthBootstrap.tsx`), and hints went far past
+> `reveal_cell_value` to 20-technique teaching hints
+> (`src/ultimate/screens/game/logicHint.ts`). Kept as the Epic 0 record; the
+> one exception is corrected inline below (the P2 sync indicator, still
+> unbuilt).
+
 ## Purpose
 This is the actionable output of Epic 0: a prioritized gap list with ownership and sequencing (Web first). It is derived from:
 - PRD: `docs/sudoku-prd-v1.1-mvp.md`
@@ -53,8 +63,8 @@ Recommended order:
 
 ## P2 gaps (later / polish)
 ### P2 (optional / future work)
-- Additional hint types beyond `reveal_cell_value` (if/when product wants them).
-- Conflict UX polish (sync indicator surfaces last sync times in Settings already; consider in-game surfacing).
+- Additional hint types beyond `reveal_cell_value` (if/when product wants them). *(Shipped far beyond this — see banner.)*
+- Conflict UX polish — sync indicator. *(Correction 2026-08-06: the sync state is fully tracked in the stores but NO screen surfaces it — the PRD 10.3 indicator remains unbuilt.)*
 
 
 

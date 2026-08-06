@@ -130,8 +130,59 @@ drifting):
    therefore a narrower band than the spec's prose implies.
 Resolving either means bumping the contract to v1.1.
 
+**RESOLVED (2026-08-05):** both contradictions were fixed by the contract's
+v1.1 amendment (cheapest-tier-first solver order) and packs were re-certified.
+See the amendment at the top of `ultimate_sudoku_difficulty_contract_v1_0.md`.
+
 **Dailies are the constrained one.** Published dates must stay byte-identical
 forever or production leaderboards break (there is a pinning test enforcing this).
 Honest dailies therefore require a `policyVersion v2` that applies only from a
 chosen cutoff date forward, leaving every existing date on v1. **The cutoff date
 is an owner decision.**
+
+**DECIDED (2026-08-05):** the owner approved regenerating **all** dailies —
+past dates included — under `policyVersion v2`, rather than a forward-only
+cutoff. The pinning test now guards the v2 bytes
+(`packages/sudoku-core/tests/dailyPipelinePinning.test.ts`).
+
+---
+
+## Deferred by owner ruling (2026-08-06)
+
+From a direct owner interview. Each item is deferred — not struck — with what
+restoring it needs.
+
+### Leaderboard "Around You" slice — SHELVED
+The PRD 8.4 slice (your neighbors around your rank when signed in). The shipped
+screen pins only your own row. **Needs**: a real window fetch (the neighbor-
+slice capability already exists in `apps/sudoku/src/services/leaderboard.ts`
+but is called with `window: 0`) plus a UI design for the slice below the top
+rows.
+
+### Daily replay personal best — DEFERRED
+PRD 8.1 promised replays could improve a personal best shown separately from
+the ranked result. Today the completion pipeline returns early on replay and
+records nothing. **Needs**: local-only storage of best replay time per date
+(the completion index stores only first completions) and a display slot next
+to the ranked result on the Daily screen.
+
+### Difficulty contract §5 — clarity metric enforcement — DEFERRED
+The contract's clarity thresholds (D1–D3) are enforced nowhere, and
+`forced_step_ratio` is not computed. **Needs**: compute `forced_step_ratio` in
+the rating solver's metrics, then wire the per-tier clarity thresholds into
+the pack/daily certification gates (or formally amend the contract to mark
+section 5 informative-only). Until then nothing prevents a "rated correct,
+feels awful" puzzle.
+
+### Difficulty contract §10 — No-Hint leaderboard segmentation — DEFERRED
+Hints are recorded and displayed per row but affect only the score penalty; a
+hint-heavy run sits on the same board as a purist run. **Needs**: a filtered
+view over `daily_runs` (`hints_used_count = 0` — the data is already in the
+ranked views) and a board filter in the leaderboard UI.
+
+### Difficulty contract §10 — Proof mode — DEFERRED
+Per-placement technique justification with a compact proof trace. Nothing
+player-facing exists; the rating solver's log is generation-time only.
+**Needs**: a play mode that checks each placement against the allowed
+techniques at the selected tier and stores a `TechniqueId` trace. Biggest
+single item in this list; only worth it as a credibility feature.

@@ -60,10 +60,15 @@ import {
   createClientSubmissionId,
   enqueuePendingDailySubmission,
   flushPendingDailySubmissions,
+  getDailyAroundYou,
   isSupabaseConfigured,
 } from '../../services/leaderboard';
+import { trackEvent } from '../../services/telemetry';
 import { MakeDigitPad } from '../components/MakeDigitPad';
 import { runDailyCompletion } from './game/dailyCompletionPipeline';
+import { resolveDailyRankAfterCompletion } from './game/dailyRankResolution';
+import { canCheckSelectedCell } from './game/checkHints';
+import { wrongEntryFlashCell } from './game/wrongEntryFlash';
 import { announceForScreenReaders, trapFocusWithin } from './game/overlayAccessibility';
 import { browserClipboardEnv, copyTextToClipboard } from './game/clipboard';
 import { buildDailyShareText } from './game/dailyShareText';
@@ -487,6 +492,11 @@ export function UltimateGameScreen({
   const hintRevealCellValue = usePlayerStore((s) => s.hintRevealCellValue);
   const hintShowCandidates = usePlayerStore((s) => s.hintShowCandidates);
   const hintExplainTechnique = usePlayerStore((s) => s.hintExplainTechnique);
+  const hintCheckSelectedCell = usePlayerStore((s) => s.hintCheckSelectedCell);
+  const hintCheckWholeBoard = usePlayerStore((s) => s.hintCheckWholeBoard);
+  const hintHighlightNextMove = usePlayerStore((s) => s.hintHighlightNextMove);
+  const wrongEntryFlash = usePlayerStore((s) => s.wrongEntryFlash);
+  const clearWrongEntryFlash = usePlayerStore((s) => s.clearWrongEntryFlash);
   const newPuzzle = usePlayerStore((s) => s.newPuzzle);
   const pauseRun = usePlayerStore((s) => s.pauseRun);
   const resumeRun = usePlayerStore((s) => s.resumeRun);
@@ -647,6 +657,10 @@ export function UltimateGameScreen({
     });
 
     void (async () => {
+      // The same id complete_puzzle carried as correlation_id, so daily_rank_resolved below can be
+      // joined to the completion it belongs to.
+      const clientSubmissionId = completionClientSubmissionId ?? createClientSubmissionId();
+
       // Ordering, replay handling and error containment live in runDailyCompletion (unit tested):
       // the ranked submission is queued before the date is marked complete and before any network
       // call, replays never overwrite the first run's stats, and nothing here can throw.
@@ -666,7 +680,7 @@ export function UltimateGameScreen({
           scoreMs,
           mistakesCount: mistakes,
           hintsUsedCount,
-          clientSubmissionId: completionClientSubmissionId ?? createClientSubmissionId(),
+          clientSubmissionId,
           hintBreakdown,
         },
       );
@@ -679,6 +693,18 @@ export function UltimateGameScreen({
         if (completionAttemptsRef.current < 3) wroteCompletionRef.current = false;
         return;
       }
+
+      // daily_rank_resolved (owner ruling 2026-08-05): complete_puzzle said ranked=null because the
+      // rank does not exist until the server accepts the score. Once the submission actually went
+      // through, ask the leaderboard for our own row and report the resolved rank. Entirely
+      // fail-soft (unit tested in dailyRankResolution.ts): a miss just means no event this session.
+      void resolveDailyRankAfterCompletion(
+        {
+          fetchOwnRow: () => getDailyAroundYou({ utcDate: dailyDateKey, tab: 'score', window: 0 }),
+          track: trackEvent,
+        },
+        { status: outcome.status, dateKey: dailyDateKey, clientSubmissionId },
+      );
 
       // Streak for the win card, read back from the stored completion index AFTER this run was
       // written to it — so the number on screen is the same one the Daily screen will show.
@@ -745,8 +771,22 @@ export function UltimateGameScreen({
   const [hintCandidates, setHintCandidates] = React.useState<{ cell: number; candidates: ReadonlySet<number>; untilMs: number } | null>(null);
   // `taught` separates a real technique lesson (title is the technique's name) from the honest
   // "there is no step here" message, which is deliberately not charged as a hint.
-  const [hintLogic, setHintLogic] = React.useState<{ title: string; body: string; taught: boolean; footer: string | null } | null>(null);
+  // `tag` overrides the overlay's small header line: the same card also serves the one-time check
+  // hints, whose results are not logic lessons and must not be labelled as one.
+  const [hintLogic, setHintLogic] = React.useState<{ title: string; body: string; taught: boolean; footer: string | null; tag?: string } | null>(null);
   const [escalateStep, setEscalateStep] = React.useState<0 | 1 | 2>(0);
+
+  // Wrong-entry flash retirement. The store stamps the flash when a mistake is counted; this
+  // effect only retires it when its time is up, passing the flash's own expiry as "now" so a stale
+  // timer can never clear a newer flash (see clearWrongEntryFlash). Identical under reduced motion
+  // on purpose: the treatment is a steady timed highlight — nothing animates, so there is nothing
+  // to reduce.
+  React.useEffect(() => {
+    if (!wrongEntryFlash) return;
+    const delayMs = Math.max(0, wrongEntryFlash.untilMs - Date.now());
+    const t = setTimeout(() => clearWrongEntryFlash(wrongEntryFlash.untilMs), delayMs);
+    return () => clearTimeout(t);
+  }, [clearWrongEntryFlash, wrongEntryFlash]);
 
   // Web: allow Esc to close the in-game menu (even when the grid isn't focused).
   React.useEffect(() => {
@@ -962,6 +1002,60 @@ export function UltimateGameScreen({
     }
     doDirect();
   }, [escalateStep, gameplay, hintExplainTechnique, hintRevealCellValue, hintShowCandidates, selectedIndex]);
+
+  /**
+   * One-time hints from the picker (owner ruling 2026-08-05: check_selected_cell,
+   * check_whole_board, highlight_next_move). Unlike the rows above them, these are not modes for
+   * the Hint button — pressing one performs the hint once, right now.
+   *
+   * They act on the live run, and the picker sits over the pause menu, so the menu is closed
+   * (resuming the run) first — the store rightly refuses hint actions while the timer is frozen.
+   * Escalate's chain is untouched: these never advance or reset it.
+   */
+  const runOneShotHint = React.useCallback(
+    (kind: 'check_selected_cell' | 'check_whole_board' | 'highlight_next_move') => {
+      setHintPickerOpen(false);
+      if (menuOpen) closeMenu();
+
+      if (kind === 'check_selected_cell') {
+        const res = hintCheckSelectedCell();
+        if (!res) return;
+        setHintCandidates(null);
+        setHintLogic({ title: res.title, body: res.body, taught: true, footer: null, tag: 'Check hint' });
+        return;
+      }
+
+      if (kind === 'check_whole_board') {
+        const res = hintCheckWholeBoard();
+        if (!res) return;
+        setHintCandidates(null);
+        setHintLogic({ title: res.title, body: res.body, taught: res.kind === 'counted', footer: null, tag: 'Check hint' });
+        return;
+      }
+
+      const res = hintHighlightNextMove();
+      if (!res) return;
+      if (res.kind === 'highlighted') {
+        // The whole difference from the Logic hint: the square is selected, nothing is explained.
+        // No overlay — but a screen-reader player must still learn that the selection moved.
+        setHintCandidates(null);
+        setHintLogic(null);
+        announceForScreenReaders('Selected the square where the next move is.');
+        return;
+      }
+      // Honest degradation (nothing was charged): say why there is nothing to point at.
+      setHintLogic({ title: res.title, body: res.body, taught: false, footer: null, tag: 'Hint' });
+    },
+    [closeMenu, hintCheckSelectedCell, hintCheckWholeBoard, hintHighlightNextMove, menuOpen],
+  );
+
+  // The per-square check needs one of the player's own entries selected; the picker row is
+  // disabled (not hidden) otherwise, so the requirement is discoverable.
+  const checkCellAvailable = canCheckSelectedCell({
+    selectedIndex,
+    puzzle: puzzle as unknown as number[],
+    givensMask,
+  });
 
   // Direct and Assist act on the selected square, so they need one. Logic reads the whole board and
   // selects the square it is talking about itself — requiring a selection first would make the
@@ -1478,6 +1572,63 @@ export function UltimateGameScreen({
                     </Pressable>
                   ))}
                 </View>
+
+                {/* One-time hints (owner ruling 2026-08-05). Not modes: each performs its hint once,
+                    immediately, resuming the game first. Same card look as the mode rows above. */}
+                <Divider color={makeTheme.card.border} />
+                <MakeText tone="muted" style={{ fontSize: 12 }}>
+                  One-time hints — used right away, each adds a score penalty like any hint.
+                </MakeText>
+                <View style={{ gap: 8 }}>
+                  {(
+                    [
+                      {
+                        kind: 'check_selected_cell' as const,
+                        label: 'Check Square',
+                        description:
+                          'Says whether the selected square is right or wrong — never the value. Needs one of your own entries selected.',
+                        disabled: !checkCellAvailable,
+                      },
+                      {
+                        kind: 'check_whole_board' as const,
+                        label: 'Check Board',
+                        description: 'Counts how many of your entries are wrong — never which ones.',
+                        disabled: false,
+                      },
+                      {
+                        kind: 'highlight_next_move' as const,
+                        label: 'Show Next Move',
+                        description: 'Selects the square where the next move is. No explanation — that is the Logic hint.',
+                        disabled: false,
+                      },
+                    ]
+                  ).map((opt) => (
+                    <Pressable
+                      key={opt.kind}
+                      accessibilityRole="button"
+                      accessibilityLabel={opt.label}
+                      accessibilityState={{ disabled: opt.disabled }}
+                      disabled={opt.disabled}
+                      onPress={() => runOneShotHint(opt.kind)}
+                      style={({ pressed }) => ({
+                        paddingHorizontal: 12,
+                        paddingVertical: 12,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: makeTheme.card.border,
+                        backgroundColor: makeTheme.card.background,
+                        opacity: opt.disabled ? 0.55 : pressed ? 0.92 : 1,
+                      })}
+                    >
+                      <MakeText weight="semibold" style={{ color: makeTheme.text.primary }}>
+                        {opt.label}
+                      </MakeText>
+                      <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16, marginTop: 2 }}>
+                        {opt.description}
+                      </MakeText>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
             </MakeCard>
           </Pressable>
@@ -1509,7 +1660,7 @@ export function UltimateGameScreen({
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <Lightbulb width={16} height={16} color={makeTheme.accent} />
                   <MakeText tone="muted" style={{ fontSize: 12 }}>
-                    {hintLogic.taught ? 'Logic hint · technique' : 'Logic hint'}
+                    {hintLogic.tag ?? (hintLogic.taught ? 'Logic hint · technique' : 'Logic hint')}
                   </MakeText>
                 </View>
                 <MakeText weight="bold" style={{ fontSize: 18 }}>
@@ -2010,6 +2161,16 @@ export function UltimateGameScreen({
                     hintCandidates && selectedIndex != null && hintCandidates.cell === selectedIndex ? { cell: hintCandidates.cell, candidates: hintCandidates.candidates } : null
                   }
                   showConflicts
+                  // Wrong-entry flash: paints the cell whose counted mistake just happened via the
+                  // grid's own error treatment, until the store retires it (~1.5s) or the entry is
+                  // undone/corrected — whichever comes first. Steady highlight, no animation, so it
+                  // is identical under reduced motion.
+                  flashCell={wrongEntryFlashCell({
+                    flash: wrongEntryFlash,
+                    puzzle: puzzle as unknown as number[],
+                    solution: solution as unknown as number[],
+                    givensMask,
+                  })}
                   highlightContrast={gridHighlights?.highlightContrast}
                   highlightAssistance={gridHighlights?.highlightAssistance}
                   onSelectCell={(i) => {

@@ -47,10 +47,10 @@ avoid dev jargon in anything he reads.
 
 ## Planned refinements (agreed direction)
 
-- Port Gen 2's engine guarantees into `packages/sudoku-core`: unconditional
-  uniqueness on every generation path, string-seeded deterministic dailies,
-  fast-check property tests. Reference implementation:
-  `C:\Utils\cursor\cynnix-inc\us3\apps\sudoku\src\lib\sudoku\`.
+- ~~Port Gen 2's engine guarantees into `packages/sudoku-core`~~ DONE Aug 2026:
+  uniqueness on every generation path, string-seeded deterministic dailies
+  (policyVersion v2, technique-certified), fast-check property tests, and a
+  20-technique rating solver.
 - Fresh Supabase project (all old ones are dead — Neil confirms in his
   dashboard), then reconnect auth/sync/leaderboard vertically.
 - ~~Cloudflare Pages deploy~~ DONE 2026-08-04: LIVE at `sudoku.cynnix.com`

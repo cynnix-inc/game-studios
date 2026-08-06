@@ -29,7 +29,9 @@ This doc tracks **bi-directional gaps** during the UI replacement work:
 ### [GAP-001] Icons from `lucide-react` in Make reference code
 - **type**: figma_to_code
 - **screen**: global
-- **status**: logged
+- **status**: implemented — `lucide-react-native` is bundled
+  (`apps/sudoku/package.json`) and imported across the ultimate screens, so the
+  exact lucide glyphs ship (2026-08-06)
 - **source**:
   - **figma**: Make reference code uses `lucide-react` icons throughout (e.g., `Play`, `Grid3x3`, `Trophy`)
   - **code**: Expo/RN app does not include `lucide-react`
@@ -55,7 +57,12 @@ This doc tracks **bi-directional gaps** during the UI replacement work:
 ### [GAP-003] Make `AuthModal` implies email auth UX but backend contract is Supabase OAuth + sessions
 - **type**: figma_to_code
 - **screen**: auth
-- **status**: logged
+- **status**: implemented for email + Google; Apple deferred. Email sign-in
+  shipped as a **magic link** (no password) — live in `UltimateAuthModal.tsx`
+  with validation, player-facing error mapping, and tests. Google is wired.
+  Apple: `signInApple()` exists in the auth service but no screen offers it —
+  deferred with the native/app-store track, which is itself undecided (owner
+  ruling 2026-08-06).
 - **source**:
   - **figma**: `AuthModal` includes email username/password fields and platform buttons
   - **code**: app uses Supabase auth flows (Google/Apple) and stores profile in `usePlayerStore`
@@ -68,7 +75,11 @@ This doc tracks **bi-directional gaps** during the UI replacement work:
 ### [GAP-004] Difficulty “Ultimate” exists in engine but is not in the Figma Make UI
 - **type**: code_to_figma
 - **screen**: difficulty
-- **status**: logged
+- **status**: implemented (decision reversed) — the locked Novice…Ultimate
+  naming superseded the omission: `DifficultyScreen.tsx` renders all six tiers
+  including Ultimate, and the engine's canonical IDs are
+  novice/skilled/advanced/expert/fiendish/ultimate ("extreme" is gone)
+  (2026-08-06)
 - **source**:
   - **figma**: Difficulty selection shows `easy | medium | hard | expert`
   - **code**: `packages/sudoku-core/src/engine/difficulty.ts` includes `extreme`
@@ -93,7 +104,9 @@ This doc tracks **bi-directional gaps** during the UI replacement work:
 ### [GAP-005] “Lock” control exists in Make game UI but is not supported by current app gameplay UI/engine wiring
 - **type**: figma_to_code
 - **screen**: game
-- **status**: logged
+- **status**: implemented — full lock-mode input behavior lives in
+  `GameScreen.tsx`, with the preference persisted on web and native
+  (`services/lockModePreference.ts`) (2026-08-06)
 - **source**:
   - **figma**: Make Sudoku UI includes a Lock mode and “locked number” behavior
   - **code**: Current gameplay flow uses `SudokuGrid` + `NumberPad` + `usePlayerStore` without lock-mode semantics
@@ -119,7 +132,9 @@ This doc tracks **bi-directional gaps** during the UI replacement work:
 ### [GAP-007] DailyChallenges “Stats” tab is not fully defined by current app data contracts
 - **type**: figma_to_code
 - **screen**: dailyChallenges
-- **status**: logged
+- **status**: implemented — `DailyChallengesScreen.tsx` shows four real stats
+  (Streak, Month completed/days, Best time, Total), all computed from the
+  local completion index (2026-08-06)
 - **source**:
   - **figma**: DailyChallenges shows current streak, longest streak, total completed, average score, personal best
   - **code**: We can compute streak + completion count from local completion index; other metrics lack a defined source/contract
@@ -131,7 +146,9 @@ This doc tracks **bi-directional gaps** during the UI replacement work:
 ### [GAP-008] Theme persistence is web-only in the current port
 - **type**: figma_to_code
 - **screen**: settings
-- **status**: logged
+- **status**: implemented on both platforms — `MakeThemeProvider.tsx` persists
+  via the save service on native (hydrated at startup) and reads synchronously
+  at first paint on web (2026-08-06)
 - **source**:
   - **figma**: Theme selection implies persistence across sessions
   - **code**: Theme is persisted to `localStorage` on web; native persistence is not yet implemented
@@ -143,7 +160,11 @@ This doc tracks **bi-directional gaps** during the UI replacement work:
 ### [GAP-009] Daily leaderboard has two-tab UX in current app requirements, but redesign shows a single leaderboard surface
 - **type**: code_to_figma
 - **screen**: leaderboard
-- **status**: logged
+- **status**: logged — **decision reversed by owner 2026-08-06: the Raw Time
+  tab WILL be built** (the brief's non-negotiable stands). Note for the build:
+  the MVP gate test (`leaderboard-epic4.test.ts`) is currently satisfied by an
+  unused `__repoGateTabs` marker in the route shell, not by real UI — building
+  the tab should make that gate real again.
 - **source**:
   - **figma**: Leaderboard design is a single list surface (no score/raw-time tabs)
   - **code**: Existing leaderboard feature supports `score` and `raw_time` tabs
@@ -155,7 +176,11 @@ This doc tracks **bi-directional gaps** during the UI replacement work:
 ### [GAP-010] Stats/Profile data (achievements, badges, history) not currently backed by stable app data
 - **type**: figma_to_code
 - **screen**: stats
-- **status**: logged
+- **status**: implemented for stats; achievements/badges tracked elsewhere —
+  `StatsScreen.tsx` loads real local stats (started/completed/abandoned, play
+  time, mistakes, hints, per-difficulty), and `ProfileScreen.tsx` ships with no
+  placeholder sections. Achievements/badges work is planned in
+  `docs/next-steps-plan.md` §2 (2026-08-06)
 - **source**:
   - **figma**: Stats and Profile screens include achievements/badges/recent activity and aggregate metrics
   - **code**: Current persisted stats focus on daily submissions and basic counters; many fields shown in design have no defined source

@@ -69,7 +69,7 @@ Then choose iOS/Android from the Expo dev server.
 corepack pnpm web:sudoku
 ```
 
-## Export Sudoku web for Netlify
+## Export Sudoku web
 
 ```bash
 corepack pnpm export:web:sudoku
@@ -81,10 +81,11 @@ Output is in `apps/sudoku/dist`.
 
 All shared packages are in `packages/*` and are imported as `@cynnix-studios/*`:
 
-- **`@cynnix-studios/sudoku-core`**: pure TS Sudoku engine (generator/solver/serialization) + Jest tests
+- **`@cynnix-studios/sudoku-core`**: pure TS Sudoku engine (generator/solver/rating/serialization) + Jest tests
+- **`@cynnix-studios/sudoku-mvp-gate`**: repo gate tests enforcing MVP invariants (scoring, secret safety, release config)
 - **`@cynnix-studios/ui`**: lightweight React Native UI primitives and theme tokens
-- **`@cynnix-studios/supabase`**: typed Supabase client factory + env helpers + DB types placeholder
-- **`@cynnix-studios/game-foundation`**: auth/session helpers, save service (local + cloud placeholders), telemetry hooks, feature flags, env helpers
+- **`@cynnix-studios/supabase`**: typed Supabase client factory + env helpers + generated DB types
+- **`@cynnix-studios/game-foundation`**: auth/session helpers, save service, telemetry hooks, feature flags, env helpers
 - **`@cynnix-studios/platform-services`**: platform service interfaces + web/no-op and native stubs (for future Game Center/PGS)
 
 See `docs/PACKAGES.md` for details and usage notes.
@@ -102,16 +103,20 @@ supabase start
 supabase db reset
 ```
 
-## Deploy Sudoku web to Netlify
+## Deploy Sudoku web (Cloudflare Pages)
 
-- Netlify config lives in `apps/sudoku/netlify.toml`.
-- Build command: `pnpm -w export:web:sudoku`
-- Publish directory: `apps/sudoku/dist`
-- SPA redirects live in `apps/sudoku/public/_redirects`
+The web app is **live at `sudoku.cynnix.com`** (staging:
+`stage.sudoku.cynnix.com`), hosted on Cloudflare Pages via direct wrangler
+upload — there is no `netlify.toml` and the old Netlify account is terminated.
 
-## CI/CD (GitHub Actions + Supabase + Netlify)
+- `pnpm deploy:web` — production (project `ultimate-sudoku`)
+- `pnpm deploy:web:stage` — staging (project `ultimate-sudoku-stage`)
+- Full instructions, including the production branch trap: `docs/deploy-cloudflare.md`
+- SPA fallback and caching headers live in `apps/sudoku/public/_redirects` and `_headers`
 
-This repo uses **GitHub Actions** for CI (quality gates) and **Supabase CLI** for backend deploys. **Netlify** builds and hosts the exported web app.
+## CI/CD (GitHub Actions + Supabase + Cloudflare Pages)
+
+This repo uses **GitHub Actions** for CI (quality gates) and **Supabase CLI** for backend deploys. **Cloudflare Pages** hosts the exported web app (see `docs/deploy-cloudflare.md`).
 
 ### CI (required checks)
 
@@ -123,7 +128,7 @@ Runs on PRs and on pushes to `dev`/`main`:
 - `pnpm test`
 - `pnpm -w export:web:sudoku` (web export smoke)
 
-Note: the CI web export uses **safe dummy** `EXPO_PUBLIC_SUPABASE_*` values for the smoke step. Real values are set in Netlify environments.
+Note: the CI web export uses **safe dummy** `EXPO_PUBLIC_SUPABASE_*` values for the smoke step. Real values are set in your shell at deploy time — they are baked into the bundle during export (see `docs/deploy-cloudflare.md`).
 
 ### CD: Supabase deploy (staging/prod)
 
@@ -153,19 +158,14 @@ In GitHub repo settings, enable branch protection for **both** `dev` and `main`:
 - Require linear history (optional but recommended)
 - Disallow force pushes
 
-### Netlify deploy settings (staging/prod)
+### Web deploy settings (staging/prod)
 
-Netlify config is in `apps/sudoku/netlify.toml`:
-- Build command: `pnpm -w export:web:sudoku`
-- Publish directory: `apps/sudoku/dist`
-
-In Netlify UI:
-- Set **Production branch** to `main`
-- Enable **Branch deploys** for `dev` (this is your staging URL)
-- Set environment variables (recommended: set per-context/branch):
-  - `EXPO_PUBLIC_SUPABASE_URL`
-  - `EXPO_PUBLIC_SUPABASE_ANON_KEY`
-  - `EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL`
+Web deploys are manual wrangler uploads (no Git integration):
+- `pnpm deploy:web` → `ultimate-sudoku` → `sudoku.cynnix.com`
+- `pnpm deploy:web:stage` → `ultimate-sudoku-stage` → `stage.sudoku.cynnix.com`
+- Set `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY` and
+  `EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL` in your shell before deploying — they
+  are baked in at export time. Details: `docs/deploy-cloudflare.md`.
 
 ## Add the next game
 

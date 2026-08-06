@@ -9,7 +9,7 @@ import { buildSupabaseRestUrl } from './leaderboardRestUrl';
 // Re-export so existing callers keep importing from the leaderboard service.
 export { isSupabaseConfigured } from './backendConfig';
 
-type LeaderboardTab = 'score' | 'raw_time';
+export type LeaderboardTab = 'score' | 'raw_time';
 
 export type DailyLeaderboardRow = {
   utc_date: string;
@@ -25,7 +25,8 @@ export type DailyLeaderboardRow = {
 
 type DailyLeaderboardViewName = 'daily_leaderboard_score_v1' | 'daily_leaderboard_raw_time_v1';
 
-function viewNameForTab(tab: LeaderboardTab): DailyLeaderboardViewName {
+/** Exported so the tab -> server-view mapping can be covered by a pure test. */
+export function viewNameForTab(tab: LeaderboardTab): DailyLeaderboardViewName {
   return tab === 'score' ? 'daily_leaderboard_score_v1' : 'daily_leaderboard_raw_time_v1';
 }
 

@@ -29,6 +29,69 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+/**
+ * The first daily ever published under this project (US3). The playable archive — and the
+ * leaderboard's past-day viewer — open all the way back to this date (owner ruling 2026-08-05).
+ * Days before it have no puzzle to load, so they stay out-of-window forever.
+ */
+export const EARLIEST_DAILY_UTC_DATE = '2026-07-06';
+
+/** Shift a YYYY-MM-DD UTC date key by whole days (handles month/year boundaries). */
+export function shiftUtcDateKey(dateKey: string, deltaDays: number): string {
+  const d = new Date(`${dateKey}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + deltaDays);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Every playable daily date key, most-recent-first (the order `buildDailyCalendarMonth`
+ * expects): today back through EARLIEST_DAILY_UTC_DATE. Archive rules are unchanged —
+ * archive days play unranked and never affect the streak; that is enforced (and tested)
+ * in the submission/streak modules, not here.
+ */
+export function getArchiveDateKeys(todayKey: string): string[] {
+  // Defensive: if the clock says "today" is before the first daily, the archive is just today.
+  const earliest = EARLIEST_DAILY_UTC_DATE <= todayKey ? EARLIEST_DAILY_UTC_DATE : todayKey;
+  const keys: string[] = [];
+  let cursor = todayKey;
+  while (cursor >= earliest) {
+    keys.push(cursor);
+    cursor = shiftUtcDateKey(cursor, -1);
+  }
+  return keys;
+}
+
+export type DailyDateNav = {
+  /** The date being viewed, clamped into [EARLIEST_DAILY_UTC_DATE .. todayKey]. */
+  dateKey: string;
+  isToday: boolean;
+  canGoPrev: boolean;
+  canGoNext: boolean;
+  prevDateKey: string | null;
+  nextDateKey: string | null;
+};
+
+/**
+ * Day-by-day navigation over published dailies (the leaderboard's past-day viewer).
+ * Viewing a past board is read-only; ranked-submission rules live in the leaderboard
+ * service and only ever accept today/yesterday.
+ */
+export function buildDailyDateNav(args: { dateKey: string; todayKey: string }): DailyDateNav {
+  const min = EARLIEST_DAILY_UTC_DATE <= args.todayKey ? EARLIEST_DAILY_UTC_DATE : args.todayKey;
+  const max = args.todayKey;
+  const dateKey = args.dateKey < min ? min : args.dateKey > max ? max : args.dateKey;
+  const canGoPrev = dateKey > min;
+  const canGoNext = dateKey < max;
+  return {
+    dateKey,
+    isToday: dateKey === max,
+    canGoPrev,
+    canGoNext,
+    prevDateKey: canGoPrev ? shiftUtcDateKey(dateKey, -1) : null,
+    nextDateKey: canGoNext ? shiftUtcDateKey(dateKey, +1) : null,
+  };
+}
+
 export function monthFromUtcDateKey(dateKey: string): CalendarMonth {
   const [y, m] = dateKey.split('-');
   return { year: Number(y), month: Number(m) };
@@ -69,7 +132,7 @@ function boundsFromAvailableKeys(args: { availableDateKeys: readonly string[]; t
 export function buildDailyCalendarMonth(args: {
   month: CalendarMonth;
   todayKey: string;
-  availableDateKeys: readonly string[]; // last-30-days window (UTC keys)
+  availableDateKeys: readonly string[]; // playable archive (UTC keys, most-recent-first — see getArchiveDateKeys)
   completedDateKeys: ReadonlySet<string>;
   difficultyByDateKey: Readonly<Record<string, Difficulty | undefined>>;
 }): {

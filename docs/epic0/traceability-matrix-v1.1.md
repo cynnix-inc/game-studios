@@ -2,6 +2,24 @@
 
 Last updated: 2025-12-23
 
+> **POINT-IN-TIME ARTIFACT — do not treat evidence links as current
+> (2026-08-06).** This matrix proved the Epic 0 state of December 2025; the
+> app has moved since:
+> - **Offline Daily row is now the opposite of shipped behavior.** The
+>   "Daily blocked offline" verdict and the "we follow PRD as the source of
+>   truth" note were superseded: the shipped loader is cache-first and cached
+>   dailies play fully offline (PRD 6.3 has been updated to match).
+> - **Several evidence routes no longer exist.** `app/auth/` and
+>   `app/settings/` were deleted; the surviving route files are 3-line shells
+>   mounting UltimateRoot. Real behavior lives in
+>   `apps/sudoku/src/ultimate/screens/` (GameScreen, LeaderboardScreen, …).
+> - **The Epic 4/5 gate tests cited here pass vacuously.** The route shells
+>   contain literal `__repoGate` keyword arrays inserted to satisfy the gate
+>   greps — the gates moved from proving behavior to proving markers, which
+>   deserves owner attention under the "never weaken a failing check" rule.
+> - Epic 0's own six gate checks (scoring, UTC, keys, edge contract, secret
+>   safety, schema) still point at real files and remain meaningful.
+
 ## How to read this
 - **Status**:
   - **Meets**: implemented and aligned with PRD/spec.

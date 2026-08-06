@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
+  Cloud,
   Gamepad2,
   Grid3x3,
   Info,
@@ -36,6 +37,7 @@ import {
   setSettingsToggles,
 } from '../../services/settingsModel';
 import { updateLocalSettings } from '../../services/settings';
+import { cloudSyncRowValue } from './cloudSyncModel';
 
 function MakeSwitch({
   value,
@@ -322,6 +324,20 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
 
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
   const settings = useSettingsStore((s) => s.settings);
+
+  // Cloud sync row: read-only view of the live settings-sync state (see cloudSyncModel.ts
+  // for why this pipeline and not the never-invoked puzzle-save sync).
+  const syncStatus = useSettingsStore((s) => s.syncStatus);
+  const lastSyncAtMs = useSettingsStore((s) => s.lastSyncAtMs);
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    // Keep "Synced · Xm ago" from going stale while the screen sits open. A slow text
+    // refresh, not an animation — nothing here moves, so reduced-motion is unaffected.
+    if (syncStatus !== 'ok' || lastSyncAtMs == null) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [syncStatus, lastSyncAtMs]);
 
   if (!settings) {
     return (
@@ -707,6 +723,26 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
                   UI only: localization is not yet wired.
                 </MakeText>
               </View>
+            </View>
+
+            {/* Cloud sync status (read-only, quiet). Value comes from the live settings-sync
+                state; the four labels are the owner-ruled set. No spinner — "Syncing…" is
+                static text, so there is nothing to suppress under reduced motion. */}
+            <View style={{ height: 1, backgroundColor: makeTheme.card.border, opacity: 0.8 }} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Cloud width={16} height={16} color={syncStatus === 'ok' ? makeTheme.accent : makeTheme.text.muted} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, flexShrink: 1 }}>
+                <MakeText tone="secondary" style={{ fontSize: 14 }}>
+                  Cloud sync
+                </MakeText>
+                <InfoHelp
+                  label="Cloud sync help"
+                  text="When you're signed in, your settings and stats are backed up to your account. Everything is always saved on this device first, so you can play fully offline. Puzzles in progress stay on this device."
+                />
+              </View>
+              <MakeText tone="muted" style={{ fontSize: 14 }}>
+                {cloudSyncRowValue({ status: syncStatus, lastSyncAtMs, nowMs })}
+              </MakeText>
             </View>
 
             {/* Push Notifications toggle removed for the same reason as the audio controls:
