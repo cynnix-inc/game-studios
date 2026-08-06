@@ -289,7 +289,7 @@ function beginBoardInstall(): number {
 }
 
 const initial = (() => {
-  // Important: the legacy `generate()` does not enforce uniqueness. Keep our initial state unique.
+  // Every generation path enforces a unique solution (the legacy non-unique generate() was removed).
   // Use a deterministic seed so tests and snapshots remain stable.
   try {
     return generateContractGated('skilled', { seed: 1337, maxAttempts: 10 });

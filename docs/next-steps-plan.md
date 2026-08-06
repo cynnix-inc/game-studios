@@ -65,6 +65,67 @@ Fully specced in `five-star-gap-analysis.md` §4 (VAPID keys, subscription table
 - The one unfixed review finding (wrong-but-plausible entry costs a life with no indication) — ⚖ a design decision, still parked.
 - Dependabot triage on the upstream repo (from CLAUDE.md's standing list).
 
+## 7. The variant roster (the modes previously planned)
+
+`variants.ts` planned eleven modes. Two ship today (Classic, Sudoku X); nine sit
+hidden behind `comingSoon` — correctly, per the no-vaporware rule. They are NOT
+equal-sized jobs. Grouped by what the engine work actually is:
+
+**Group A — extra-units variants (cheapest, the X work already paved the road).**
+Windoku (four extra shaded boxes) and Even/Odd (parity-marked cells) reuse the
+exact pattern Sudoku X proved: add units/constraints to the solver + counter,
+dig with per-removal uniqueness, render the marking, keep scores off the
+classic leaderboard. **~3–5 days each.** Even/Odd's shading is a REGION marking,
+so cell-tinting is actually the correct convention for it (unlike diagonals).
+
+**Group B — Killer Sudoku (the big prize, ~2–3 weeks).** Cage partitioning with
+unique-sum solvability, cage-sum rendering, its own notes UX, difficulty
+handling. Also the variant with the most market pull by far — it is Sudoku.com's
+second pillar. Worth doing as its own dedicated release with the same
+certification rigor classic got.
+
+**Group C — line/dot constraint variants (Thermo, Arrow, Kropki, Renban,
+Palindrome; ~1.5–2.5 weeks each).** These need constraint-aware GENERATION
+(dig-and-check-uniqueness alone does not produce good boards — the constraints
+must shape puzzle construction) plus overlay geometry rendering (the diagonal-
+line work is the seed of that layer). Recommend building at most one as a
+pattern-prover, then batching the rest.
+
+**Group D — Jigsaw (~2 weeks).** Irregular regions replace the 3×3 boxes: the
+region model generalizes, box-line/fish techniques break, and the rating solver
+needs auditing per technique. Deceptively deep.
+
+**Grid sizes (4×4/6×6/12×12/16×16):** the engine is 81-cell to its bones
+(bitboards, indices, the digit pad). 4×4/6×6 are feasible as a beginner/kids
+mode via a small standalone engine (~1 week, pairs naturally with onboarding's
+"I'm new" path). 12×16 sizes mean >9 symbols and a full input redesign — leave
+out of the roadmap until something demands them.
+
+**Recommended variant order:** X technique rater → Windoku → Even/Odd → Killer
+→ one of Group C → reassess. Each must hit the Sudoku X bar: real generation
+with uniqueness, rule enforcement, conflict highlighting, honest difficulty
+copy, tests, no chooser options that do not exist.
+
+## 8. Generator hardening — status: done
+
+Asked and answered with evidence (all shipped over the last two days):
+- Unique solution enforced on EVERY generation path; the last legacy entry
+  point that skipped uniqueness had zero callers and is now deleted, so a
+  multi-solution puzzle is unconstructible.
+- Uniqueness re-checked after every clue removal (classic and X), with the fast
+  bitmask counter property-tested against the original exact counter.
+- String-seeded deterministic RNG; same seed → same puzzle, pinned by tests.
+- Dailies: deterministic per-date, certified at their label, double-run
+  byte-identical, pinning test guards against accidental rewrites.
+- Packs: build fails rather than shipping a short or mislabelled pack;
+  determinism verified by byte-comparing double builds.
+- fast-check property tests over seeds: uniqueness, givens⊂solution, rating
+  determinism, no technique may eliminate a true candidate.
+
+Remaining nits, deliberately parked: symmetric clue patterns (aesthetics, not
+correctness) and the unreachable in-app generator fallback staying non-certified
+(documented; it cannot freeze the UI, which was the constraint that mattered).
+
 ## Suggested order
 
 **Onboarding → achievements → archive cap** back-to-back (~5 days of work) forms a coherent "new players stay" release. Then technique rating for X as the next engine push. Native audio and push notifications stay parked until their prerequisites (store ambition / backend appetite) are real.
