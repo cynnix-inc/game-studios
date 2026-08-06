@@ -15,10 +15,8 @@ import {
   exactCluesForVariantDifficulty,
   generateSudokuXPuzzle,
   isVariantSolved,
-  logicHintUnsupportedForVariant,
   normalizePlayVariant,
   subVariantIdForVariant,
-  supportsLogicHint,
 } from './variantRules';
 
 /**
@@ -313,16 +311,9 @@ describe('diagonal geometry and its screen-reader announcements', () => {
   });
 });
 
-describe('logic hint availability', () => {
-  it('is offered for classic and refused for sudoku-x', () => {
-    expect(supportsLogicHint('classic')).toBe(true);
-    expect(supportsLogicHint('sudoku-x')).toBe(false);
-  });
-
-  it('the refusal is an honest "unavailable", so nothing is charged for it', () => {
-    const outcome = logicHintUnsupportedForVariant();
-    expect(outcome.kind).toBe('unavailable');
-    expect(outcome.reason).toBe('beyond_engine');
-    expect(outcome.body).toContain('Nothing was charged');
-  });
-});
+// The Logic hint used to be refused on Sudoku X by `supportsLogicHint` /
+// `logicHintUnsupportedForVariant`, both of which lived here. The engine's `rateX` made the refusal
+// wrong, so the helpers were deleted rather than left permanently answering "yes", and the tests
+// that pinned the refusal went with them. What replaced them is real behaviour, covered where it
+// now lives: `logicHint.test.ts` walks generated Sudoku X boards, and the store tests check that an
+// X logic hint charges exactly what a classic one charges.

@@ -119,11 +119,14 @@ highlighting that distinguishes a diagonal clash, diagonal-aware win detection,
 save round-trip, and its own clue ladder (34/30/27/24/22/20). The card is
 unhidden. Sudoku X scores are deliberately excluded from the leaderboard.
 
-**Still open for the variant**: a technique rater. X tiers are clue-count based,
-not technique-certified, and the Logic hint is disabled on X boards because the
-technique coach only reasons over rows, columns and boxes. The sub-variant
-chooser was removed rather than shipped, since only the standard both-diagonals
-rule exists.
+**Update 2026-08-06 — the technique rater shipped (plan item #4).** rateX rates
+X boards over 29 houses, and the Logic hint now teaches on X boards with
+diagonal-aware wording (charging identical to classic, proven by test). Still
+open: X FREE PLAY GENERATION remains clue-count based — generateRatedX exists
+but has a multi-second tail at hard tiers, so wiring certified X difficulty
+into live starts should go through pre-generated packs (the classic pattern),
+not on-device generation. X tier names are also uncalibrated against classic
+tiers of the same name. The sub-variant chooser stays removed.
 
 **Also still `comingSoon`**: Killer Sudoku and the other variant entries in the
 same file. Same rule applies — no card until the engine genuinely supports it.

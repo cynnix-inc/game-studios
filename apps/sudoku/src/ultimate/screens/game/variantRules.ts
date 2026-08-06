@@ -32,7 +32,6 @@ import {
 } from '@cynnix-studios/sudoku-core';
 
 import { computeGridConflicts } from '../../../components/gridConflicts';
-import type { LogicHintUnavailable } from './logicHint';
 
 /**
  * The variants that are genuinely playable end to end today.
@@ -131,29 +130,17 @@ export function candidatesForVariantCell(
 // ---------------------------------------------------------------------------
 // Logic hint availability
 // ---------------------------------------------------------------------------
-
-/**
- * Whether the "explain the next technique" hint can be offered.
- *
- * The technique solver in the engine reasons over rows, columns and boxes only. Pointed at a
- * Sudoku X board it would still produce confident-sounding steps, but they would be steps for a
- * DIFFERENT puzzle: it cannot see the diagonals, so it can neither use them nor avoid contradicting
- * them. Rather than teach reasoning that does not hold, Sudoku X declines the hint and says why.
- */
-export function supportsLogicHint(variant: PlayVariant): boolean {
-  return variant === 'classic';
-}
-
-/** The honest refusal shown when Logic is pressed on a board the technique engine cannot read. */
-export function logicHintUnsupportedForVariant(): LogicHintUnavailable {
-  return {
-    kind: 'unavailable',
-    reason: 'beyond_engine',
-    title: 'Not available for Sudoku X',
-    body:
-      'The technique coach only reasons about rows, columns and boxes, so it cannot explain a step on a board where the diagonals matter too. Nothing was charged for this. Direct and Assist hints still work.',
-  };
-}
+//
+// There is no longer anything to decide here. This module used to carry `supportsLogicHint` and a
+// `logicHintUnsupportedForVariant` refusal, because the engine's technique solver reasoned over
+// rows, columns and boxes only and would have taught Sudoku X players steps for a different puzzle.
+// The engine now has `rateX`, which rates over all 29 houses, so `logicHint.ts` takes the variant
+// as an argument and every board goes down the same path. Both helpers were deleted rather than
+// left returning "yes": a permanently-true capability check is a claim nothing verifies.
+//
+// What DID survive the change is honesty about coverage, and it moved to where the copy lives —
+// `logicHint.ts`'s `beyond_engine` text differs per variant, because fish and unique rectangles do
+// not read the diagonals and the trainer therefore stalls sooner on Sudoku X.
 
 // ---------------------------------------------------------------------------
 // Diagonals (geometry the player has to be able to perceive)

@@ -34,10 +34,8 @@ import {
   candidatesForVariantCell,
   generateSudokuXPuzzle,
   isVariantSolved,
-  logicHintUnsupportedForVariant,
   normalizePlayVariant,
   subVariantIdForVariant,
-  supportsLogicHint,
 } from '../ultimate/screens/game/variantRules';
 import { loadDailyByDateKey, type DailyLoadUnavailable } from '../services/daily';
 import { freePlayPacksService } from '../services/freeplayPacks';
@@ -143,6 +141,11 @@ type SudokuState = {
    * a technique the engine does not implement — the outcome says so and NOTHING is charged: the
    * player gets no puzzle information, so they must not pay a hint penalty for it.
    *
+   * Works on every variant this build can play. A Sudoku X step is found by the diagonal-aware
+   * solver and charged identically — same `explain_technique` key, same penalty. The uncharged "no
+   * step" outcome is simply reached more often on Sudoku X, because fewer techniques read the
+   * diagonals; that is stated in the copy rather than priced.
+   *
    * Returns null only when the run is not accepting input.
    */
   hintExplainTechnique: () => LogicHintOutcome | null;
@@ -175,9 +178,10 @@ type SudokuState = {
    * Runs the same technique solver the Logic hint uses, then SELECTS the square the next step is
    * about — and says nothing else. No technique name, no explanation: that silence is the entire
    * difference from explain_technique and why the scoring table prices the two differently.
-   * When no step exists (broken board, beyond the engine, already solved, or an unsupported
-   * variant), it degrades exactly like the Logic hint: the honest outcome is returned and nothing
-   * is charged.
+   * When no step exists (broken board, beyond the engine, already solved) or the step's square
+   * cannot be pinned down, it degrades exactly like the Logic hint: the honest outcome is returned
+   * and nothing is charged. Variant-aware in the same way — on Sudoku X it points at the square the
+   * diagonal-aware solver's next step is about.
    */
   hintHighlightNextMove: () => HighlightNextMoveOutcome | null;
   pauseRun: (nowMs?: number) => void;
@@ -1015,16 +1019,19 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     if (runStatus !== 'running') return null;
     ensureStatsStartedCounted();
 
-    // The technique solver reasons over rows, columns and boxes only. On a Sudoku X board it would
-    // still produce confident steps, but they would be steps for a different puzzle — it cannot see
-    // the diagonals, so it can neither use them nor avoid contradicting them. Refuse and say why;
-    // nothing is charged, exactly like the classic "no step available" path below.
-    if (!supportsLogicHint(normalizePlayVariant(variantId))) return logicHintUnsupportedForVariant();
-
     // The technique solver decides what the next step is, from the board as it stands. It refuses
     // to answer once the player's own entries have made the board unsolvable, which is exactly the
     // case we must report honestly instead of inventing a step.
-    const outcome = findLogicHint({ puzzle: puzzle as unknown as number[] });
+    //
+    // The variant chooses which solver reads the board. Sudoku X used to be refused outright here
+    // because the solver could not see the diagonals; it now rates over all 29 houses, so an X run
+    // gets the real hint on exactly the terms a classic run does — same charge, same key, same
+    // move-log entry. What is still different is how OFTEN the honest "beyond what this trainer
+    // knows" answer comes back on X, and that answer costs nothing (see below).
+    const outcome = findLogicHint({
+      puzzle: puzzle as unknown as number[],
+      variant: normalizePlayVariant(variantId),
+    });
 
     // Nothing was taught, so nothing is charged and no move-log hint entry is written.
     if (outcome.kind !== 'step') return outcome;
@@ -1131,11 +1138,12 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     if (runStatus !== 'running') return null;
     ensureStatsStartedCounted();
 
-    // Same solver, same variant rule as the Logic hint: the technique engine cannot see diagonals,
-    // so on Sudoku X it would point at a square for a different puzzle. Refuse, charge nothing.
-    if (!supportsLogicHint(normalizePlayVariant(variantId))) return logicHintUnsupportedForVariant();
-
-    const outcome = findLogicHint({ puzzle: puzzle as unknown as number[] });
+    // Same solver as the Logic hint, and the same variant rule: whichever board the player is on,
+    // the square pointed at is the one the step for THAT rule set is about.
+    const outcome = findLogicHint({
+      puzzle: puzzle as unknown as number[],
+      variant: normalizePlayVariant(variantId),
+    });
 
     // No step (broken board / beyond the engine / already solved): the honest outcome is returned
     // and nothing is charged — no square was pointed at, so the player received no information.

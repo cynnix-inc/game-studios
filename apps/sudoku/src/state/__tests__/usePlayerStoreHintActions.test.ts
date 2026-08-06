@@ -238,13 +238,21 @@ describe('hintHighlightNextMove', () => {
     expect(trackEvent).toHaveBeenCalledWith({ name: 'hint_used', props: { type: 'highlight_next_move' } });
   });
 
-  it('declines on Sudoku X and charges nothing (same rule as the Logic hint)', () => {
+  it('works on Sudoku X too, charged identically (it used to decline)', () => {
+    // This test used to pin the refusal: the technique solver could not see the diagonals, so it
+    // would have pointed at the next-move square of a DIFFERENT puzzle. `rateX` reads all 29
+    // houses, so the square is now the right one — and it must cost exactly what it costs on a
+    // classic board, through the same breakdown key. Charging a variant differently for the same
+    // hint would be a scoring bug.
     usePlayerStore.getState().newPuzzle('skilled', { variantId: 'sudoku-x' });
 
     const res = usePlayerStore.getState().hintHighlightNextMove();
-    expect(res!.kind).toBe('unavailable');
-    expect(usePlayerStore.getState().hintsUsedCount).toBe(0);
-    expect(usePlayerStore.getState().hintBreakdown.highlight_next_move).toBeUndefined();
+    expect(res!.kind).toBe('highlighted');
+    if (!res || res.kind !== 'highlighted') return;
+    expect(usePlayerStore.getState().selectedIndex).toBe(res.cell);
+    expect(Object.keys(res).sort()).toEqual(['cell', 'kind']);
+    expect(usePlayerStore.getState().hintBreakdown.highlight_next_move).toBe(1);
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(1);
   });
 
   it('degrades honestly on a broken board: unavailable outcome, nothing charged', () => {

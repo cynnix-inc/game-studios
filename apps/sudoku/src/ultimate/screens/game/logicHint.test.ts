@@ -1,4 +1,11 @@
-import { IMPLEMENTED_TECHNIQUE_IDS, generateRatedFreePlay } from '@cynnix-studios/sudoku-core';
+import {
+  ANTI_DIAGONAL_CELLS,
+  IMPLEMENTED_TECHNIQUE_IDS,
+  MAIN_DIAGONAL_CELLS,
+  generateRatedFreePlay,
+  generateXPuzzle,
+  rateX,
+} from '@cynnix-studios/sudoku-core';
 
 import {
   EXPLAINABLE_TECHNIQUE_IDS,
@@ -7,10 +14,12 @@ import {
   explainTechnique,
   findLogicHint,
   locateStepCells,
+  logicHintUnavailableCopy,
   parseStepNotes,
   placesDigit,
   type ExplainableTechniqueId,
 } from './logicHint';
+import { diagonalAccessibilityPhrase } from './variantRules';
 
 /**
  * Techniques whose step can place a digit: their explanations must never contain one.
@@ -665,6 +674,450 @@ describe('every step of a real hard solve is explained', () => {
     // rather than a fixed list so that retuning the generator cannot turn this into a false alarm.
     const hits = newlyExplained.filter((t) => seen.has(t));
     expect(hits.length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sudoku X
+// ---------------------------------------------------------------------------
+
+/**
+ * The Sudoku X half of the trainer.
+ *
+ * The engine rates X boards over 29 houses and writes two extra unit tokens, `dmain:0` and
+ * `danti:0`. Everything below holds this module to three things:
+ *
+ *  1. it reads those tokens and points at the right nine squares;
+ *  2. it says WHICH diagonal, in the same words the board announces to screen readers;
+ *  3. the anti-leak rule survives the crossing — a placement explanation on an X board still
+ *     contains no digit characters at all.
+ *
+ * The wording tests use hand-written notes because they need to cover cases (both diagonals at
+ * once, malformed indices) the engine does not currently produce. The tests at the bottom then
+ * check the same wording against REAL `rateX` output, which is what stops this file from agreeing
+ * with itself about a note format the engine never writes.
+ */
+
+/** Seeds pinned because their real `rateX` logs contain diagonal-driven steps. */
+const X_SEEDS: ReadonlyArray<{
+  label: string;
+  tier: 'novice' | 'advanced' | 'expert' | 'fiendish' | 'ultimate';
+  seed: string;
+}> = [
+  // Hidden singles on both diagonals, plus a full house on one.
+  { label: 'expert (diagonal hidden singles)', tier: 'expert', seed: 'us3:x-logic-hint:expert:5' },
+  // Box -> diagonal pointing, on both diagonals, plus a diagonal full house.
+  { label: 'ultimate (box to diagonal)', tier: 'ultimate', seed: 'us3:x-logic-hint:ultimate:7' },
+  // Diagonal -> box claiming.
+  { label: 'fiendish (diagonal to box)', tier: 'fiendish', seed: 'us3:x-logic-hint:fiendish:0' },
+  { label: 'expert (diagonal to box)', tier: 'expert', seed: 'us3:x-logic-hint:expert:11' },
+  // Subsets whose house is a diagonal.
+  { label: 'fiendish (diagonal subsets)', tier: 'fiendish', seed: 'us3:x-logic-hint:fiendish:12' },
+];
+
+/** True when a note names a diagonal, on either side of an arrow. */
+function namesDiagonal(notes: string | undefined): boolean {
+  return /(^|[ >])(dmain|danti):0/.test(notes ?? '');
+}
+
+describe('parseStepNotes: the Sudoku X unit tokens', () => {
+  it('parses a hidden single that a diagonal forced', () => {
+    const parsed = parseStepNotes('dmain:0 d:7');
+    expect(parsed.unit).toEqual({ kind: 'dmain', index: 0 });
+    expect(parsed.digits).toEqual([7]);
+  });
+
+  it('parses a subset whose house is the anti diagonal', () => {
+    const parsed = parseStepNotes('danti:0 cells:24,64 d:38');
+    expect(parsed.unit).toEqual({ kind: 'danti', index: 0 });
+    expect(parsed.cells).toEqual([24, 64]);
+    expect(parsed.digits).toEqual([3, 8]);
+  });
+
+  it('parses box -> diagonal pointing', () => {
+    const parsed = parseStepNotes('box:4->dmain:0 d:9');
+    expect(parsed.unit).toEqual({ kind: 'box', index: 4 });
+    expect(parsed.targetUnit).toEqual({ kind: 'dmain', index: 0 });
+    expect(parsed.digits).toEqual([9]);
+  });
+
+  it('parses diagonal -> box claiming', () => {
+    const parsed = parseStepNotes('danti:0->box:2 d:9');
+    expect(parsed.unit).toEqual({ kind: 'danti', index: 0 });
+    expect(parsed.targetUnit).toEqual({ kind: 'box', index: 2 });
+  });
+
+  it.each(['dmain:1', 'danti:8', 'dmain:9', 'diag:0', 'dmain', 'dmain:', 'DMAIN:0', 'dmain:0:0'])(
+    'drops the malformed diagonal token %p rather than pointing at nine wrong squares',
+    (token) => {
+      // A board has one of each diagonal, so any index but 0 names a house that does not exist.
+      // Dropping the token costs the hint its focus square; honouring it would highlight a line the
+      // step is not about, which is worse than highlighting nothing.
+      expect(parseStepNotes(token).unit).toBeNull();
+      expect(parseStepNotes(`${token} d:7`).digits).toEqual([7]);
+    },
+  );
+
+  it('drops only the broken side of a malformed arrow token', () => {
+    const parsed = parseStepNotes('box:4->dmain:5 d:9');
+    expect(parsed.unit).toEqual({ kind: 'box', index: 4 });
+    expect(parsed.targetUnit).toBeNull();
+    expect(parsed.digits).toEqual([9]);
+  });
+});
+
+describe('cellsOfUnit: the two diagonals', () => {
+  it('lists the main diagonal top-left to bottom-right', () => {
+    expect(cellsOfUnit({ kind: 'dmain', index: 0 })).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80]);
+  });
+
+  it('lists the anti diagonal top-right to bottom-left', () => {
+    expect(cellsOfUnit({ kind: 'danti', index: 0 })).toEqual([8, 16, 24, 32, 40, 48, 56, 64, 72]);
+  });
+
+  it('agrees with the engine, so the hint and the rules cannot disagree about where a diagonal is', () => {
+    expect(cellsOfUnit({ kind: 'dmain', index: 0 })).toEqual([...MAIN_DIAGONAL_CELLS]);
+    expect(cellsOfUnit({ kind: 'danti', index: 0 })).toEqual([...ANTI_DIAGONAL_CELLS]);
+  });
+});
+
+describe('explainTechnique: diagonal wording', () => {
+  it('calls a diagonal a diagonal, never "dmain"', () => {
+    for (const kind of ['dmain', 'danti'] as const) {
+      const out = explainTechnique({
+        technique: 'NAKED_PAIR',
+        unit: { kind, index: 0 },
+        digits: [2, 5],
+        variant: 'sudoku-x',
+      });
+      expect(out.body).toContain('this diagonal');
+      expect(out.body).not.toContain('dmain');
+      expect(out.body).not.toContain('danti');
+    }
+  });
+
+  it('says which diagonal, because the selected square cannot always settle it', () => {
+    const main = explainTechnique({ technique: 'FULL_HOUSE', unit: { kind: 'dmain', index: 0 }, digits: [] });
+    const anti = explainTechnique({ technique: 'FULL_HOUSE', unit: { kind: 'danti', index: 0 }, digits: [] });
+
+    expect(main.body).toContain('the top-left to bottom-right diagonal');
+    expect(anti.body).toContain('the top-right to bottom-left diagonal');
+    expect(main.body).not.toEqual(anti.body);
+  });
+
+  it('uses the board\'s own words for a diagonal, so a screen-reader player hears one vocabulary', () => {
+    // The centre square is on the main diagonal; cell 8 is on the anti diagonal. The announcement
+    // is "on the top-left to bottom-right diagonal"; the hint must not invent a second name.
+    const mainPhrase = diagonalAccessibilityPhrase('sudoku-x', 0);
+    const antiPhrase = diagonalAccessibilityPhrase('sudoku-x', 8);
+    expect(mainPhrase).toBe('on the top-left to bottom-right diagonal');
+    expect(antiPhrase).toBe('on the top-right to bottom-left diagonal');
+
+    const main = explainTechnique({ technique: 'HIDDEN_SINGLE', unit: { kind: 'dmain', index: 0 }, digits: [] });
+    const anti = explainTechnique({ technique: 'HIDDEN_SINGLE', unit: { kind: 'danti', index: 0 }, digits: [] });
+    expect(main.body).toContain(mainPhrase.replace(/^on /, ''));
+    expect(anti.body).toContain(antiPhrase.replace(/^on /, ''));
+  });
+
+  it('names the target diagonal when the eliminations land on one', () => {
+    const out = explainTechnique({
+      technique: 'POINTING_PAIR_TRIPLE',
+      unit: { kind: 'box', index: 4 },
+      targetUnit: { kind: 'danti', index: 0 },
+      digits: [6],
+      variant: 'sudoku-x',
+    });
+    expect(out.body).toContain('that diagonal');
+    expect(out.body).toContain('the top-right to bottom-left diagonal');
+    // Still an elimination: the digit it removes, and no other numeral.
+    expect(numeralsIn(out.body)).toEqual(['6']);
+  });
+
+  it('names both when a step somehow spans both diagonals', () => {
+    const out = explainTechnique({
+      technique: 'CLAIMING_BOX_LINE',
+      unit: { kind: 'dmain', index: 0 },
+      targetUnit: { kind: 'danti', index: 0 },
+      digits: [4],
+      variant: 'sudoku-x',
+    });
+    expect(out.body).toContain('The diagonals involved are');
+    expect(out.body).toContain('the top-left to bottom-right diagonal');
+    expect(out.body).toContain('the top-right to bottom-left diagonal');
+    expect(numeralsIn(out.body)).toEqual(['4']);
+  });
+
+  it('appends nothing at all when no diagonal is involved', () => {
+    for (const technique of EXPLAINABLE_TECHNIQUE_IDS) {
+      const out = explainTechnique({
+        technique,
+        unit: { kind: 'row', index: 3 },
+        targetUnit: { kind: 'box', index: 4 },
+        digits: placesDigit(technique) ? [] : [7],
+      });
+      expect(out.body).not.toContain('diagonal');
+    }
+  });
+});
+
+describe('explainTechnique: the houses a Sudoku X player has to search', () => {
+  it('tells an X player to search four houses, not three', () => {
+    // "Sees" on a Sudoku X board includes the diagonals. A player told to check three houses when
+    // the step used a fourth is being sent to look for a deduction that is not in any of the three.
+    const out = explainTechnique({ technique: 'XY_WING', unit: null, digits: [7], variant: 'sudoku-x' });
+    expect(out.body).toContain('shares a row, column, box or diagonal');
+    expect(out.body).not.toContain('shares a row, column or box');
+  });
+
+  it('says so for the naked single too, where the phrasing is different', () => {
+    const x = explainTechnique({ technique: 'NAKED_SINGLE', unit: null, digits: [], variant: 'sudoku-x' });
+    expect(x.body).toContain('diagonal');
+    // The anti-leak rule is absolute, X wording included.
+    expect(x.body).not.toMatch(/[0-9]/);
+    // ...and it must not still be telling the player there are only three groups to scan.
+    expect(x.body).not.toContain('all three groups');
+  });
+
+  it.each(EXPLAINABLE_TECHNIQUE_IDS)(
+    '%s is byte-identical on classic whether or not a variant is passed',
+    (technique) => {
+      // The whole safety argument for this change: a classic run cannot tell that X support exists.
+      for (const digits of [[], [7], [4, 7]]) {
+        for (const rule of [null, 'trap', 'ur2', 'wrap']) {
+          const base = explainTechnique({
+            technique,
+            unit: { kind: 'row', index: 2 },
+            targetUnit: { kind: 'box', index: 5 },
+            digits,
+            rule,
+          });
+          const explicit = explainTechnique({
+            technique,
+            unit: { kind: 'row', index: 2 },
+            targetUnit: { kind: 'box', index: 5 },
+            digits,
+            rule,
+            variant: 'classic',
+          });
+          expect(explicit).toEqual(base);
+        }
+      }
+    },
+  );
+});
+
+describe('the anti-leak rule holds on Sudoku X', () => {
+  const PLACEMENT_ON_X: ExplainableTechniqueId[] = ['FULL_HOUSE', 'NAKED_SINGLE', 'HIDDEN_SINGLE', 'FORCING_CHAIN'];
+
+  it.each(PLACEMENT_ON_X)('%s states no digit on a diagonal step either', (technique) => {
+    for (const kind of ['dmain', 'danti'] as const) {
+      const out = explainTechnique({
+        technique,
+        unit: { kind, index: 0 },
+        digits: [],
+        variant: 'sudoku-x',
+      });
+      // Including the sentence that names the diagonal: it must be words, never coordinates.
+      expect(out.body).not.toMatch(/[0-9]/);
+      expect(out.title).not.toMatch(/[0-9]/);
+    }
+  });
+
+  it.each(EXPLAINABLE_TECHNIQUE_IDS.filter((t) => !PLACEMENT_ON_X.includes(t)))(
+    '%s on a diagonal still names its own digits and no others',
+    (technique) => {
+      const out = explainTechnique({
+        technique,
+        unit: { kind: 'dmain', index: 0 },
+        targetUnit: { kind: 'box', index: 4 },
+        digits: [4, 7],
+        variant: 'sudoku-x',
+      });
+      expect(numeralsIn(out.body)).toEqual(['4', '7']);
+    },
+  );
+});
+
+describe('coverage copy is honest about Sudoku X', () => {
+  it('classic copy is untouched', () => {
+    expect(logicHintUnavailableCopy('beyond_engine')).toEqual(LOGIC_HINT_UNAVAILABLE_COPY.beyond_engine);
+    expect(logicHintUnavailableCopy('beyond_engine', 'classic')).toEqual(LOGIC_HINT_UNAVAILABLE_COPY.beyond_engine);
+  });
+
+  it('names the techniques that do NOT read the diagonals, rather than implying they all do', () => {
+    const body = logicHintUnavailableCopy('beyond_engine', 'sudoku-x').body;
+    expect(body).not.toEqual(LOGIC_HINT_UNAVAILABLE_COPY.beyond_engine.body);
+    // What the engine's own geometry table says is diagonal-blind (fish cannot use a diagonal as a
+    // line; a unique rectangle corner on a diagonal breaks the argument, so those corners are barred).
+    for (const blind of ['X-Wings', 'swordfish', 'unique rectangles']) expect(body).toContain(blind);
+    expect(body).toContain('diagonals');
+    // And it still admits to the patterns that are not implemented at all.
+    for (const missing of ['multi-colouring', 'jellyfish']) expect(body).toContain(missing);
+  });
+
+  it('the broken-board and solved messages are shared, because those facts do not vary', () => {
+    for (const reason of ['board_broken', 'already_solved'] as const) {
+      expect(logicHintUnavailableCopy(reason, 'sudoku-x')).toEqual(LOGIC_HINT_UNAVAILABLE_COPY[reason]);
+    }
+  });
+});
+
+describe('findLogicHint on Sudoku X boards', () => {
+  it('needs the variant: an X board read as classic is reported broken, not answered wrongly', () => {
+    // A Sudoku X puzzle usually has many solutions under classic rules, so `rate` rejects it. The
+    // failure is loud (an honest "this board is broken") rather than a confident wrong lesson,
+    // which is the right way round for a mistake nobody can see from the outside.
+    const g = generateXPuzzle('expert', { seed: 'us3:x-logic-hint:expert:5' });
+    const asClassic = findLogicHint({ puzzle: [...g.puzzle] });
+    expect(asClassic.kind).toBe('unavailable');
+
+    const asX = findLogicHint({ puzzle: [...g.puzzle], variant: 'sudoku-x' });
+    expect(asX.kind).toBe('step');
+  });
+
+  it('reports a finished X board as solved', () => {
+    const g = generateXPuzzle('novice', { seed: 'us3:x-logic-hint:novice:4' });
+    const out = findLogicHint({ puzzle: [...g.solution], variant: 'sudoku-x' });
+    expect(out.kind).toBe('unavailable');
+    if (out.kind === 'unavailable') expect(out.reason).toBe('already_solved');
+  });
+
+  it('refuses to invent a step when a repeat on a diagonal has broken the board', () => {
+    // The X-specific breakage: two equal digits that share NO row, column or box, only a diagonal.
+    // Classic rules see nothing wrong with this; Sudoku X rules do, and so must the hint.
+    const g = generateXPuzzle('novice', { seed: 'us3:x-logic-hint:novice:4' });
+    const board = [...g.puzzle] as unknown as number[];
+    const onMain = MAIN_DIAGONAL_CELLS.filter((c) => board[c] !== 0);
+    const known = onMain[0] as number;
+    const empty = MAIN_DIAGONAL_CELLS.find((c) => board[c] === 0) as number;
+    board[empty] = board[known] as number;
+
+    const out = findLogicHint({ puzzle: board, variant: 'sudoku-x' });
+    expect(out.kind).toBe('unavailable');
+    if (out.kind === 'unavailable') expect(out.reason).toBe('board_broken');
+  });
+
+  it.each([
+    { label: 'expert', tier: 'expert' as const, seed: 'us3:x-logic-hint:expert:5' },
+    { label: 'ultimate', tier: 'ultimate' as const, seed: 'us3:x-logic-hint:ultimate:6' },
+    { label: 'novice', tier: 'novice' as const, seed: 'us3:x-logic-hint:novice:4' },
+  ])(
+    'walks a real $label board, naming the diagonal where one drives the step and leaking no placement',
+    ({ tier, seed }) => {
+      const g = generateXPuzzle(tier, { seed });
+      const board = [...g.puzzle] as unknown as number[];
+      const solution = g.solution as unknown as number[];
+      let diagonalSteps = 0;
+      let steps = 0;
+
+      for (let guard = 0; guard < 14; guard++) {
+        const out = findLogicHint({ puzzle: board, variant: 'sudoku-x' });
+        if (out.kind !== 'step') break;
+        steps++;
+
+        expect(out.body.startsWith(out.title)).toBe(true);
+        expect(out.body.length).toBeGreaterThan(80);
+        expect(out.body).not.toContain('undefined');
+        expect(out.body).not.toContain('null');
+
+        if (out.placesDigit) {
+          expect(out.digits).toEqual([]);
+          // The rule this module exists for, held on a variant it used to refuse outright.
+          expect(out.body).not.toMatch(/[0-9]/);
+        } else {
+          expect(numeralsIn(out.body)).toEqual(Array.from(new Set(out.digits.map(String))).sort());
+        }
+
+        // "A diagonal is the house this step happened in" is not the same claim as "the copy says
+        // the word diagonal": a naked single on an X board mentions the diagonals because a square
+        // belongs to them, without any one diagonal driving the step. The naming sentence is the
+        // signal, and it is only written when a diagonal really is the step's house.
+        if (out.body.includes('The diagonal involved is')) {
+          diagonalSteps++;
+          expect(out.body).toMatch(/the top-(left to bottom-right|right to bottom-left) diagonal/);
+          // A placement a diagonal forced has to be pointing at a square on that diagonal.
+          if (out.placesDigit && out.focusCell != null) {
+            expect(
+              MAIN_DIAGONAL_CELLS.includes(out.focusCell) || ANTI_DIAGONAL_CELLS.includes(out.focusCell),
+            ).toBe(true);
+          }
+        }
+
+        const target = out.placesDigit && out.focusCell !== null ? out.focusCell : board.findIndex((v) => v === 0);
+        if (target < 0) break;
+        board[target] = solution[target] as number;
+      }
+
+      expect(steps).toBeGreaterThan(5);
+      // The point of the whole exercise: a diagonal really does drive a step on these boards.
+      expect(diagonalSteps).toBeGreaterThan(0);
+    },
+    120_000,
+  );
+});
+
+describe('every diagonal step of a real rateX solve is explained', () => {
+  // The same shape as the classic "real solve log" suite above, and for the same reason: this is
+  // the only check that the wording matches notes the ENGINE actually writes, rather than notes
+  // this test file made up.
+  const logs = X_SEEDS.map((s) => ({
+    label: s.label,
+    rating: rateX([...generateXPuzzle(s.tier, { seed: s.seed }).puzzle], { checkUniqueness: false }),
+  }));
+
+  const seenDiagonalTechniques = new Set<string>();
+
+  it.each(logs)('explains every step the X engine logged at $label', ({ rating }) => {
+    expect(rating.log.length).toBeGreaterThan(0);
+
+    for (const entry of rating.log) {
+      const technique = entry.technique as ExplainableTechniqueId;
+      expect(EXPLAINABLE_TECHNIQUE_IDS as readonly string[]).toContain(entry.technique);
+
+      const parsed = parseStepNotes(entry.notes);
+      const places = placesDigit(technique, entry.placements);
+      const digits = places ? [] : parsed.digits;
+      const out = explainTechnique({
+        technique,
+        unit: parsed.unit,
+        targetUnit: parsed.targetUnit,
+        digits,
+        rule: parsed.rule,
+        fish: parsed.fish,
+        places,
+        variant: 'sudoku-x',
+      });
+
+      expect(out.body.startsWith(out.title)).toBe(true);
+      expect(out.body.length).toBeGreaterThan(80);
+      expect(out.body).not.toContain('undefined');
+      expect(out.body).not.toContain('null');
+
+      if (places) {
+        expect(out.body).not.toMatch(/[0-9]/);
+      } else {
+        expect(numeralsIn(out.body)).toEqual(Array.from(new Set(digits.map(String))).sort());
+      }
+
+      if (namesDiagonal(entry.notes)) {
+        seenDiagonalTechniques.add(entry.technique);
+        // The token was understood: a note naming a diagonal must produce copy naming that diagonal.
+        expect(out.body).toMatch(/the top-(left to bottom-right|right to bottom-left) diagonal/);
+        expect(out.body).not.toContain('dmain');
+        expect(out.body).not.toContain('danti');
+      } else {
+        // ...and a note that names no diagonal must not grow one.
+        expect(out.body).not.toContain('The diagonal involved');
+      }
+    }
+  });
+
+  it('really did exercise the diagonal-driven techniques, not just diagonal-free steps', () => {
+    // Guards the suite above against passing vacuously if the generator is ever retuned. Kept as a
+    // count, not a fixed list, for the same reason the classic suite is.
+    expect(seenDiagonalTechniques.size).toBeGreaterThanOrEqual(3);
+    // The two the diagonals make possible that no classic board can produce.
+    expect(seenDiagonalTechniques.has('HIDDEN_SINGLE')).toBe(true);
   });
 });
 

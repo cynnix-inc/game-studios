@@ -42,11 +42,14 @@ Thirteen months of dailies already ship with the site; the cap is one constant i
 
 ⚖ **Needs Neil:** how far back to open — everything we ship (back to 2026-07-06), or a rolling window (e.g. 90 days)?
 
-## 4. Technique rating for Sudoku X (~3–5 days)
+## 4. ~~Technique rating for Sudoku X~~ — DONE 2026-08-06
 
-Classic difficulty is now certified; X tiers are still clue-count-based, and the X board's Logic hint is disabled (the coach doesn't understand diagonals). One project fixes both: generalize the rating solver's house model (rows/cols/boxes → +2 diagonals). Singles/pairs/triples generalize nearly for free; fish and wings need care.
-
-**Payoff:** X tiers become honest *and* the teaching hints light up on X boards.
+Both halves shipped: rateX rates X boards over 29 houses (classic rating proven
+byte-stable), and the Logic hint teaches on X boards with diagonal-aware
+wording at identical charging. Remaining follow-up recorded in future-work:
+certified X difficulty for live Free Play starts needs pre-generated X packs
+(generateRatedX's hard-tier tail is too slow for on-device), and X tier names
+are uncalibrated against classic.
 
 ## 5. Native audio + haptics (~1 day, unblocks app-store thinking)
 

@@ -1,4 +1,11 @@
-import { candidatesForCell, rate } from '@cynnix-studios/sudoku-core';
+import {
+  ANTI_DIAGONAL_CELLS,
+  MAIN_DIAGONAL_CELLS,
+  candidatesForCell,
+  rate,
+  rateX,
+  xCandidatesForCell,
+} from '@cynnix-studios/sudoku-core';
 
 /**
  * Logic hint: find the NEXT logical step available on the CURRENT board and explain it in plain
@@ -27,11 +34,42 @@ import { candidatesForCell, rate } from '@cynnix-studios/sudoku-core';
  * What this module covers is exactly what the engine implements — no more. When the engine gains a
  * technique, `logicHint.test.ts` fails against the engine's own `IMPLEMENTED_TECHNIQUE_IDS` until
  * an explanation for it is written here.
+ *
+ * SUDOKU X. The Logic hint used to refuse outright on a Sudoku X board, because the rating solver
+ * only understood rows, columns and boxes and would therefore have taught reasoning for a DIFFERENT
+ * puzzle. The engine now has `rateX`, which runs the same pipeline over 29 houses (the two diagonals
+ * included), so the refusal is gone and the variant is routed through this module like any other
+ * board. Three things follow, and all three are what `variant` is threaded around for:
+ *
+ *   - the solver's notes gain two unit tokens, `dmain:0` and `danti:0`, which name a diagonal the
+ *     way `row:3` names a row;
+ *   - copy that lists the houses a square belongs to has to list four of them, not three. A player
+ *     told to "scan its row, its column and its box" on an X board is being sent to look for
+ *     something that is not there, which is precisely the failure the old refusal existed to avoid;
+ *   - `beyond_engine` has to say something different, because the honest coverage is different:
+ *     X-Wings, swordfish and unique rectangles do not read the diagonals, so the trainer stalls
+ *     noticeably sooner on Sudoku X than on classic. That stall is common at the hard tiers and it
+ *     is free — nothing learned, nothing charged.
+ *
+ * CLASSIC IS BYTE-IDENTICAL. Every variant-dependent string is chosen so the classic branch is the
+ * exact literal this module shipped with, and the diagonal sentence appends nothing when no diagonal
+ * is involved. A classic run cannot tell that variant support was added.
  */
 
-export type UnitKind = 'row' | 'col' | 'box';
+/** The board rule sets this module can explain. Structurally the play surface's `PlayVariant`. */
+export type LogicHintVariant = 'classic' | 'sudoku-x';
+
+/**
+ * A house the solver can reason inside. `dmain`/`danti` are the Sudoku X diagonals and are the
+ * tokens `rateX` writes; there is exactly one of each, so their index is always 0.
+ */
+export type UnitKind = 'row' | 'col' | 'box' | 'dmain' | 'danti';
 
 export type UnitRef = { kind: UnitKind; index: number };
+
+function isDiagonalKind(kind: UnitKind): kind is 'dmain' | 'danti' {
+  return kind === 'dmain' || kind === 'danti';
+}
 
 /**
  * The techniques the rating solver implements, i.e. everything this module can be asked to explain.
@@ -138,6 +176,10 @@ export function cellsOfUnit(unit: UnitRef): number[] {
     for (let r = 0; r < 9; r++) out.push(r * 9 + unit.index);
     return out;
   }
+  // The diagonals come from the engine rather than being recomputed here: they are the same two
+  // lists the board paints and the rules enforce, so there is one definition of "the diagonal".
+  if (unit.kind === 'dmain') return [...MAIN_DIAGONAL_CELLS];
+  if (unit.kind === 'danti') return [...ANTI_DIAGONAL_CELLS];
   const baseRow = Math.floor(unit.index / 3) * 3;
   const baseCol = (unit.index % 3) * 3;
   for (let r = 0; r < 3; r++) {
@@ -149,8 +191,21 @@ export function cellsOfUnit(unit: UnitRef): number[] {
 function unitWord(kind: UnitKind): string {
   if (kind === 'row') return 'row';
   if (kind === 'col') return 'column';
+  if (isDiagonalKind(kind)) return 'diagonal';
   return 'box';
 }
+
+/**
+ * Which diagonal, in the words the board already uses.
+ *
+ * These are `variantRules.diagonalAccessibilityPhrase`'s phrases minus the leading "on", so a
+ * screen-reader player hears the same name for the same line in the cell announcement and in the
+ * hint. Two vocabularies for one diagonal would be worse than none.
+ */
+const DIAGONAL_NAME: Readonly<Record<'dmain' | 'danti', string>> = {
+  dmain: 'the top-left to bottom-right diagonal',
+  danti: 'the top-right to bottom-left diagonal',
+};
 
 // ---------------------------------------------------------------------------
 // Parsing the solver's step notes
@@ -173,6 +228,14 @@ function unitWord(kind: UnitKind): string {
  *   FORCING_CHAIN (placement)     "cells:40,12 d:7 rule:forcing links:9 depth:1 nodes:11"
  *   FORCING_CHAIN (elimination)   "cells:12 d:47 elims:.. rule:forcing links:9 depth:1 nodes:11"
  *   UNIQUE_RECTANGLE              "cells:.. d:47 elims:.. rule:ur1"               (or ur2 / ur4)
+ *
+ * Sudoku X (`rateX`) uses the same grammar with two extra unit tokens, `dmain:0` and `danti:0`,
+ * wherever a row/column/box token can appear:
+ *
+ *   HIDDEN_SINGLE on a diagonal      "dmain:0 d:7"
+ *   subset living on a diagonal      "danti:0 cells:24,64 d:38"
+ *   POINTING_PAIR_TRIPLE box->diag   "box:4->dmain:0 d:9"
+ *   CLAIMING_BOX_LINE diag->box      "danti:0->box:2 d:9"
  *
  * Parsing is deliberately forgiving: an unrecognised token is ignored, and a step whose detail
  * cannot be recovered still produces a correct explanation, just without a square to point at.
@@ -209,9 +272,14 @@ function emptyParse(): ParsedStepNotes {
 }
 
 function parseUnitToken(token: string): UnitRef | null {
-  const m = /^(row|col|box):([0-8])$/.exec(token);
+  const m = /^(row|col|box|dmain|danti):([0-8])$/.exec(token);
   if (!m) return null;
-  return { kind: m[1] as UnitKind, index: Number(m[2]) };
+  const kind = m[1] as UnitKind;
+  const index = Number(m[2]);
+  // A board has exactly one of each diagonal, so `rateX` always writes index 0. Any other index is
+  // a house this board does not have: drop the token rather than point at nine wrong squares.
+  if (isDiagonalKind(kind) && index !== 0) return null;
+  return { kind, index };
 }
 
 function parseCellList(raw: string): number[] {
@@ -307,11 +375,17 @@ export function parseStepNotes(notes: string | undefined): ParsedStepNotes {
  * not surface), so the square is recomputed here; box/line moves record no squares at all, so the
  * candidates holding the digit inside the source unit are used. Every technique above triples names
  * its squares outright, so this falls straight through for them.
+ *
+ * `variant` picks the candidate rules used for that recomputation. It matters: a hidden single that
+ * a diagonal forces has exactly one home on that diagonal under X candidates and often two or more
+ * under classic ones, so reading an X board with the classic function would find no single square
+ * and the hint would silently lose the square it is pointing at.
  */
 export function locateStepCells(args: {
   technique: ExplainableTechniqueId;
   parsed: ParsedStepNotes;
   puzzle: readonly number[];
+  variant?: LogicHintVariant;
 }): number[] {
   const { technique, parsed, puzzle } = args;
   if (parsed.cells.length > 0) return parsed.cells;
@@ -327,8 +401,13 @@ export function locateStepCells(args: {
   const digit = parsed.digits[0];
   if (digit == null) return [];
 
+  const candidatesOf =
+    args.variant === 'sudoku-x'
+      ? (c: number) => xCandidatesForCell(puzzle, c)
+      : (c: number) => candidatesForCell(puzzle, c);
+
   const holders = unitCells.filter(
-    (c) => (puzzle[c] ?? 0) === 0 && candidatesForCell(puzzle, c).some((v) => v === digit),
+    (c) => (puzzle[c] ?? 0) === 0 && candidatesOf(c).some((v) => v === digit),
   );
 
   if (technique === 'HIDDEN_SINGLE') return holders.length === 1 ? holders : [];
@@ -356,6 +435,41 @@ function fishWords(fish: 'row' | 'col' | null | undefined): { base: string; cros
 }
 
 /**
+ * The houses a square belongs to, named the way the player has to search them.
+ *
+ * On Sudoku X this list is four long, and that is not decoration: the techniques that talk about
+ * squares "seeing" each other — colouring, the wings, the chains — reason through the diagonals on
+ * an X board. Telling a player to check three houses when the step used a fourth would send them
+ * hunting for a deduction that is not in any of the three.
+ *
+ * The classic string is the exact literal this module shipped with, so classic copy is unchanged.
+ */
+function houseWords(variant: LogicHintVariant | undefined): string {
+  return variant === 'sudoku-x' ? 'row, column, box or diagonal' : 'row, column or box';
+}
+
+/**
+ * The sentence appended when a step happens on (or eliminates along) a diagonal.
+ *
+ * The bodies say "this diagonal", which reads well but does not say WHICH — and unlike "this row",
+ * the selected square cannot always settle it, because the centre square sits on both. One trailing
+ * sentence names it, in the board's own vocabulary, rather than making every mention of the
+ * diagonal inside the body four words longer.
+ *
+ * Empty string when no diagonal is involved, which is every classic step.
+ */
+function diagonalSentence(unit: UnitRef | null, targetUnit: UnitRef | null): string {
+  const kinds: Array<'dmain' | 'danti'> = [];
+  for (const u of [unit, targetUnit]) {
+    if (u && isDiagonalKind(u.kind) && !kinds.includes(u.kind)) kinds.push(u.kind);
+  }
+  const [first, second] = kinds;
+  if (first === undefined) return '';
+  if (second === undefined) return ` The diagonal involved is ${DIAGONAL_NAME[first]}.`;
+  return ` The diagonals involved are ${DIAGONAL_NAME[first]} and ${DIAGONAL_NAME[second]}.`;
+}
+
+/**
  * The technique -> plain-English mapping. One sentence naming the technique, then what it means for
  * this board, for someone who has never heard the term.
  *
@@ -366,11 +480,17 @@ function fishWords(fish: 'row' | 'col' | null | undefined): { base: string; cros
  *  - An ELIMINATION body contains the digits it removes and no other numerals, so a reader can tell
  *    at a glance what is being crossed off. Counts are therefore spelled out in words ("two rows").
  *  - Terms of art are explained where they are used. "Sees" becomes "shares a row, column or box
- *    with"; a conjugate pair becomes "only two squares left that could take it".
+ *    with" (four houses on Sudoku X — see `houseWords`, and never write that list as a literal); a
+ *    conjugate pair becomes "only two squares left that could take it".
+ *  - A diagonal is "this diagonal" in the body, and `explainTechnique` names which one in a
+ *    trailing sentence. Nothing in a case needs to know about diagonals beyond that.
  *
  * `unit` is where the step happens; `targetUnit` is the unit the eliminations land in for the two
  * box/line techniques. `rule` and `fish` come from the note's own tokens and pick the variant of a
  * technique that has more than one. Placement techniques ignore `digits` on purpose.
+ *
+ * `variant` changes only which houses the copy tells the player to search (see `houseWords`), and
+ * defaults to classic — so every classic explanation is the byte-identical string it always was.
  */
 export function explainTechnique(args: {
   technique: ExplainableTechniqueId;
@@ -381,6 +501,23 @@ export function explainTechnique(args: {
   fish?: 'row' | 'col' | null;
   /** Whether THIS step places a digit; defaults to the technique's own answer. */
   places?: boolean;
+  /** Board rule set, which decides how many houses a square is said to belong to. */
+  variant?: LogicHintVariant;
+}): TechniqueExplanation {
+  const out = explainTechniqueBody(args);
+  const tail = diagonalSentence(args.unit, args.targetUnit ?? null);
+  return tail.length === 0 ? out : { title: out.title, body: `${out.body}${tail}` };
+}
+
+function explainTechniqueBody(args: {
+  technique: ExplainableTechniqueId;
+  unit: UnitRef | null;
+  targetUnit?: UnitRef | null;
+  digits?: readonly number[];
+  rule?: string | null;
+  fish?: 'row' | 'col' | null;
+  places?: boolean;
+  variant?: LogicHintVariant;
 }): TechniqueExplanation {
   const here = args.unit ? `this ${unitWord(args.unit.kind)}` : 'this group';
   const there = args.targetUnit ? `that ${unitWord(args.targetUnit.kind)}` : 'that line';
@@ -390,6 +527,9 @@ export function explainTechnique(args: {
   const has = one ? 'has' : 'have';
   const is = one ? 'is' : 'are';
   const rule = args.rule ?? null;
+  // The houses a square belongs to, and the plain-English replacement for the term of art "sees".
+  const houses = houseWords(args.variant);
+  const shares = `shares a ${houses}`;
 
   switch (args.technique) {
     case 'FULL_HOUSE':
@@ -398,6 +538,14 @@ export function explainTechnique(args: {
         body: `Full house — ${here} has only one empty square left, so the single value ${here} is still missing has to go in the selected square. Read off the values ${here} already has and see which one is absent.`,
       };
     case 'NAKED_SINGLE':
+      // Written out per variant rather than templated: on a Sudoku X board the square may or may
+      // not be on a diagonal, and "all three groups" is simply the wrong instruction when it is.
+      if (args.variant === 'sudoku-x') {
+        return {
+          title: 'Naked single',
+          body: 'Naked single — the selected square already sees every value but one in its row, its column, its box and either diagonal it sits on, so only that leftover value can go there. Scan every group the square belongs to, the diagonals included, and find the value missing from all of them.',
+        };
+      }
       return {
         title: 'Naked single',
         body: 'Naked single — the selected square already sees every value but one in its row, its column and its box, so only that leftover value can go there. Scan all three groups and find the value missing from all of them.',
@@ -448,17 +596,17 @@ export function explainTechnique(args: {
         body: `Box/line reduction — in ${here}, every square that can still take ${values} sits inside one box, so wherever ${values} ends up in ${here} it is inside that box. That lets you cross ${values} off the rest of ${there}.`,
       };
     case 'SIMPLE_COLORING': {
-      const premise = `Simple colouring — when a row, column or box has only two squares left that could take ${values}, exactly one of those two does, and chaining such either/or pairs together sorts a run of squares into two alternating sets: one set is entirely right and the other entirely wrong.`;
+      const premise = `Simple colouring — when a ${houses} has only two squares left that could take ${values}, exactly one of those two does, and chaining such either/or pairs together sorts a run of squares into two alternating sets: one set is entirely right and the other entirely wrong.`;
       if (rule === 'trap') {
         return {
           title: 'Simple colouring',
-          body: `${premise} Two squares in the same set here share a row, column or box, so they cannot both hold ${values} — that whole set is the wrong one, and ${values} can be crossed off every square in it.`,
+          body: `${premise} Two squares in the same set here share a ${houses}, so they cannot both hold ${values} — that whole set is the wrong one, and ${values} can be crossed off every square in it.`,
         };
       }
       if (rule === 'wrap') {
         return {
           title: 'Simple colouring',
-          body: `${premise} The squares this step clears sit outside the chain but each shares a row, column or box with a square in both sets, so one of their neighbours takes ${values} whichever set turns out to be the right one — ${values} can be crossed off them.`,
+          body: `${premise} The squares this step clears sit outside the chain but each ${shares} with a square in both sets, so one of their neighbours takes ${values} whichever set turns out to be the right one — ${values} can be crossed off them.`,
         };
       }
       return {
@@ -483,17 +631,17 @@ export function explainTechnique(args: {
     case 'XY_WING':
       return {
         title: 'XY-Wing',
-        body: `XY-Wing — three squares that each have only two possible values left: a middle square that shares a row, column or box with the other two, overlapping each of them in a different one of its values. Whichever of its two values the middle square ends up with, it pushes one of the outer two squares onto ${values} — so ${values} can be crossed off every square that shares a row, column or box with both outer squares.`,
+        body: `XY-Wing — three squares that each have only two possible values left: a middle square that ${shares} with the other two, overlapping each of them in a different one of its values. Whichever of its two values the middle square ends up with, it pushes one of the outer two squares onto ${values} — so ${values} can be crossed off every square that ${shares} with both outer squares.`,
       };
     case 'XYZ_WING':
       return {
         title: 'XYZ-Wing',
-        body: `XYZ-Wing — the same idea as an XY-Wing, except the middle square has three possible values left and can take ${values} itself. So ${values} lands either in the middle square or in one of the two squares flanking it, which means ${values} can be crossed off every square that shares a row, column or box with all three.`,
+        body: `XYZ-Wing — the same idea as an XY-Wing, except the middle square has three possible values left and can take ${values} itself. So ${values} lands either in the middle square or in one of the two squares flanking it, which means ${values} can be crossed off every square that ${shares} with all three.`,
       };
     case 'W_WING':
       return {
         title: 'W-Wing',
-        body: `W-Wing — two far-apart squares that have the same two possible values left, one of them ${values}, plus a row, column or box elsewhere in which the other of those two values has only two possible squares, one lined up with each of the pair. That other value takes one of those two squares and knocks itself out of the pair square lined up with it, leaving that square on ${values}. So one of the pair holds ${values}, and ${values} can be crossed off every square that shares a row, column or box with both of them.`,
+        body: `W-Wing — two far-apart squares that have the same two possible values left, one of them ${values}, plus a ${houses} elsewhere in which the other of those two values has only two possible squares, one lined up with each of the pair. That other value takes one of those two squares and knocks itself out of the pair square lined up with it, leaving that square on ${values}. So one of the pair holds ${values}, and ${values} can be crossed off every square that ${shares} with both of them.`,
       };
     case 'AIC':
       return {
@@ -502,8 +650,7 @@ export function explainTechnique(args: {
       };
     case 'FORCING_CHAIN': {
       const places = args.places ?? placesDigit('FORCING_CHAIN');
-      const opening =
-        'Forcing chain — take a square that is down to two possible values (or a value with only two squares left in some row, column or box) and follow each of the two cases through, filling in whatever each one forces.';
+      const opening = `Forcing chain — take a square that is down to two possible values (or a value with only two squares left in some ${houses}) and follow each of the two cases through, filling in whatever each one forces.`;
       if (places) {
         return {
           title: 'Forcing chain',
@@ -527,7 +674,7 @@ export function explainTechnique(args: {
       if (rule === 'ur2') {
         return {
           title: 'Unique rectangle',
-          body: `${premise} Two corners here hold nothing but the pair and the other two hold the pair plus ${values}. One of those two has to escape the trap by taking ${values}, so ${values} can be crossed off every square that shares a row, column or box with both of them.`,
+          body: `${premise} Two corners here hold nothing but the pair and the other two hold the pair plus ${values}. One of those two has to escape the trap by taking ${values}, so ${values} can be crossed off every square that ${shares} with both of them.`,
         };
       }
       if (rule === 'ur4') {
@@ -565,15 +712,52 @@ const UNAVAILABLE: Record<LogicHintUnavailableReason, TechniqueExplanation> = {
 };
 
 /**
+ * `beyond_engine` for a Sudoku X board, which is a genuinely different claim.
+ *
+ * `rateX` reads the diagonals as real houses for the singles, the subsets, the box/line moves,
+ * colouring, the wings and the chains — but NOT for X-Wings and swordfish (a diagonal cannot serve
+ * as a fish line) and not for unique rectangles (a corner on a diagonal breaks the deadly-pattern
+ * argument, so those corners are barred). Less machinery therefore reaches an X board than a
+ * classic one, and the trainer stalls sooner: the engine lane measured a stall on 14 of 24 hard
+ * boards at the twenty-clue tier. Saying so here is the point — the stall is normal, not a fault,
+ * and like every other "nothing taught" outcome it costs the player nothing.
+ */
+const UNAVAILABLE_SUDOKU_X: Readonly<Record<LogicHintUnavailableReason, TechniqueExplanation>> = {
+  ...UNAVAILABLE,
+  beyond_engine: {
+    title: 'Nothing left to teach here',
+    body:
+      'The next move on this board needs a technique this trainer does not know yet. On a Sudoku X board it ' +
+      'teaches full houses, singles, pairs, triples and quads, box/line moves, simple colouring, XY-, XYZ- ' +
+      'and W-Wings, alternating chains and forcing chains, all of them reading the two diagonals as real ' +
+      'groups. X-Wings, swordfish and unique rectangles still only reason about rows, columns and boxes — ' +
+      'they are correct, just blind to the diagonals — and the rarer patterns past all of those, such as ' +
+      'multi-colouring, jellyfish and the BUG family, are not implemented at all. That is why the trainer ' +
+      'runs out of moves sooner on Sudoku X than on a classic board, especially at the harder tiers. Assist ' +
+      'can show you the candidates for a square, and Direct will fill one in.',
+  },
+};
+
+/**
  * The player-facing copy for the three "no step" outcomes, exported so it can be checked against
  * what the engine can actually do. The `beyond_engine` sentence enumerates the techniques this
  * trainer teaches; when the engine grows one, that sentence has to grow with it.
+ *
+ * Classic. `logicHintUnavailableCopy` is the variant-aware reader.
  */
 export const LOGIC_HINT_UNAVAILABLE_COPY: Readonly<Record<LogicHintUnavailableReason, TechniqueExplanation>> =
   UNAVAILABLE;
 
-function unavailable(reason: LogicHintUnavailableReason): LogicHintUnavailable {
-  const { title, body } = UNAVAILABLE[reason];
+/** The same copy, for the variant actually being played. */
+export function logicHintUnavailableCopy(
+  reason: LogicHintUnavailableReason,
+  variant: LogicHintVariant = 'classic',
+): TechniqueExplanation {
+  return variant === 'sudoku-x' ? UNAVAILABLE_SUDOKU_X[reason] : UNAVAILABLE[reason];
+}
+
+function unavailable(reason: LogicHintUnavailableReason, variant: LogicHintVariant): LogicHintUnavailable {
+  const { title, body } = logicHintUnavailableCopy(reason, variant);
   return { kind: 'unavailable', reason, title, body };
 }
 
@@ -592,31 +776,42 @@ const CHAIN_TECHNIQUES: ReadonlySet<string> = new Set<ExplainableTechniqueId>([
  * The next teachable step on this board, or an honest reason there isn't one.
  *
  * `puzzle` is the live board: givens plus whatever the player has entered.
+ *
+ * `variant` picks which solver reads it. `rateX` is not "rate plus a bit": it rates over 29 houses
+ * and checks uniqueness under Sudoku X rules, so a Sudoku X board handed to `rate` would be judged
+ * not-unique (its classic reading usually has many solutions) and reported as broken. Getting this
+ * wrong fails loudly rather than quietly, which is the right way round.
  */
-export function findLogicHint(args: { puzzle: readonly number[] }): LogicHintOutcome {
+export function findLogicHint(args: {
+  puzzle: readonly number[];
+  variant?: LogicHintVariant;
+}): LogicHintOutcome {
   const puzzle = args.puzzle;
+  const variant: LogicHintVariant = args.variant === 'sudoku-x' ? 'sudoku-x' : 'classic';
 
   let result: ReturnType<typeof rate>;
   try {
     // Uniqueness stays ON: it is what tells us the player's own entries have not broken the board.
-    result = rate(puzzle);
+    result = variant === 'sudoku-x' ? rateX(puzzle) : rate(puzzle);
   } catch {
-    return unavailable('board_broken');
+    return unavailable('board_broken', variant);
   }
 
-  if (result.reason === 'invalid_givens' || result.reason === 'not_unique') return unavailable('board_broken');
+  if (result.reason === 'invalid_givens' || result.reason === 'not_unique') {
+    return unavailable('board_broken', variant);
+  }
 
   const first = result.log[0];
   if (!first) {
-    if (result.ok) return unavailable('already_solved');
-    return unavailable(result.reason === 'contradiction' ? 'board_broken' : 'beyond_engine');
+    if (result.ok) return unavailable('already_solved', variant);
+    return unavailable(result.reason === 'contradiction' ? 'board_broken' : 'beyond_engine', variant);
   }
 
-  if (!isExplainable(first.technique)) return unavailable('beyond_engine');
+  if (!isExplainable(first.technique)) return unavailable('beyond_engine', variant);
 
   const technique = first.technique;
   const parsed = parseStepNotes(first.notes);
-  const cells = locateStepCells({ technique, parsed, puzzle });
+  const cells = locateStepCells({ technique, parsed, puzzle, variant });
   // The step's own placement count is what decides this, so a forcing chain that only eliminates
   // still names its digits while one that places keeps quiet.
   const places = placesDigit(technique, first.placements);
@@ -631,6 +826,7 @@ export function findLogicHint(args: { puzzle: readonly number[] }): LogicHintOut
     rule: parsed.rule,
     fish: parsed.fish,
     places,
+    variant,
   });
 
   return {

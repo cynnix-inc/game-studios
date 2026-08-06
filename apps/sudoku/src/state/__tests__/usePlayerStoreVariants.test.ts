@@ -34,7 +34,14 @@ jest.mock('../../services/freeplayPacks', () => ({
 
 import { usePlayerStore } from '../usePlayerStore';
 import { useSettingsStore } from '../useSettingsStore';
-import { countXSolutionsUpTo2, givensForXDifficulty, serializeGrid } from '@cynnix-studios/sudoku-core';
+import {
+  MAIN_DIAGONAL_CELLS,
+  countXSolutionsUpTo2,
+  generateRatedFreePlay,
+  generateXPuzzle,
+  givensForXDifficulty,
+  serializeGrid,
+} from '@cynnix-studios/sudoku-core';
 
 /** A valid classic solution whose main diagonal repeats a digit — i.e. NOT Sudoku X valid. */
 function classicSolutionGrid(): number[] {
@@ -246,18 +253,212 @@ describe('hints respect the variant', () => {
     expect(candidates!.has(7)).toBe(true);
   });
 
-  it('Logic declines on Sudoku X and charges nothing for it', () => {
-    usePlayerStore.getState().newPuzzle('skilled', { variantId: 'sudoku-x' });
-    const before = usePlayerStore.getState().hintsUsedCount;
+});
+
+/**
+ * The Logic hint on Sudoku X.
+ *
+ * It used to be refused outright: the technique solver read rows, columns and boxes only, so any
+ * step it produced on an X board was a step for a different puzzle. The engine's `rateX` rates over
+ * all 29 houses, so the refusal is gone — and the thing that most needs holding down now is that
+ * removing it did not quietly change the PRICE. Logic is priced far below Direct and both compete
+ * on the same scoring table; a variant that charged differently for the same lesson would be a
+ * scoring bug, not a feature.
+ *
+ * Boards are seeded from fixed generator seeds rather than `newPuzzle`, so these are the same two
+ * boards on every machine and every run.
+ */
+describe('the Logic hint works on Sudoku X, and costs exactly what it costs on classic', () => {
+  /** Installs a board as a live run, leaving hint counters at zero. */
+  function seedRun(args: { variantId: string; puzzle: readonly number[]; solution: readonly number[] }) {
+    usePlayerStore.setState({
+      variantId: args.variantId,
+      puzzle: [...args.puzzle] as unknown as never,
+      solution: [...args.solution] as unknown as never,
+      givensMask: args.puzzle.map((v) => v !== 0),
+      selectedIndex: null,
+      runStatus: 'running',
+      hintsUsedCount: 0,
+      hintBreakdown: {},
+      moves: [],
+      revision: 0,
+    } as never);
+  }
+
+  function seedSudokuX(seed: string, tier: 'novice' | 'expert' = 'expert') {
+    const g = generateXPuzzle(tier, { seed });
+    seedRun({ variantId: 'sudoku-x', puzzle: g.puzzle, solution: g.solution });
+    return g;
+  }
+
+  function seedClassic(seed: string) {
+    const g = generateRatedFreePlay('skilled', { seedString: seed });
+    seedRun({ variantId: 'classic', puzzle: g.puzzle, solution: g.solution });
+    return g;
+  }
+
+  it('teaches a real step on a Sudoku X board instead of refusing', () => {
+    seedSudokuX('us3:x-logic-hint:expert:5');
 
     const outcome = usePlayerStore.getState().hintExplainTechnique();
 
     expect(outcome).not.toBeNull();
+    expect(outcome!.kind).toBe('step');
+    if (outcome!.kind !== 'step') return;
+    expect(outcome!.title.length).toBeGreaterThan(0);
+    // The step is selected on the board, which is what the overlay's footer promises.
+    expect(usePlayerStore.getState().selectedIndex).toBe(outcome!.focusCell);
+  });
+
+  it('charges an X lesson through the same key, at the same count, as a classic one', () => {
+    seedSudokuX('us3:x-logic-hint:expert:5');
+    expect(usePlayerStore.getState().hintExplainTechnique()!.kind).toBe('step');
+    const x = usePlayerStore.getState();
+    const xBreakdown = { ...x.hintBreakdown };
+    const xHints = x.hintsUsedCount;
+    const xMoves = x.moves.map((m) => ({ kind: m.kind, hintType: (m as { hintType?: string }).hintType }));
+    const xRevision = x.revision;
+
+    resetStoreForTest();
+    seedClassic('us3:logic-hint-test:1');
+    expect(usePlayerStore.getState().hintExplainTechnique()!.kind).toBe('step');
+    const c = usePlayerStore.getState();
+
+    // Byte-for-byte the same charge: same breakdown key, same count, same move-log entry, same
+    // revision bump. This is the assertion that a Sudoku X lesson is not quietly cheaper or dearer.
+    expect(xBreakdown).toEqual({ explain_technique: 1 });
+    expect(xBreakdown).toEqual(c.hintBreakdown);
+    expect(xHints).toBe(c.hintsUsedCount);
+    expect(xMoves).toEqual(c.moves.map((m) => ({ kind: m.kind, hintType: (m as { hintType?: string }).hintType })));
+    expect(xRevision).toBe(c.revision);
+  });
+
+  it('Show Next Move points at the diagonal-aware step on an X board, charged once', () => {
+    seedSudokuX('us3:x-logic-hint:expert:5');
+
+    const res = usePlayerStore.getState().hintHighlightNextMove();
+
+    expect(res).not.toBeNull();
+    expect(res!.kind).toBe('highlighted');
+    if (res!.kind !== 'highlighted') return;
+    expect(usePlayerStore.getState().selectedIndex).toBe(res!.cell);
+    // Priced as its own hint, and it says nothing else — no technique name anywhere in the result.
+    expect(usePlayerStore.getState().hintBreakdown).toEqual({ highlight_next_move: 1 });
+    expect(Object.keys(res!)).toEqual(['kind', 'cell']);
+  });
+
+  it('a diagonal clash breaks the board honestly, and that costs nothing', () => {
+    // The X-specific breakage: two equal digits sharing no row, column or box — only a diagonal.
+    // Classic rules see nothing wrong with it, so this is exactly the case a classic-only solver
+    // would have answered confidently and wrongly.
+    const g = seedSudokuX('us3:x-logic-hint:novice:4', 'novice');
+    const board = [...g.puzzle] as unknown as number[];
+    const filled = MAIN_DIAGONAL_CELLS.find((c) => board[c] !== 0) as number;
+    const empty = MAIN_DIAGONAL_CELLS.find((c) => board[c] === 0) as number;
+    board[empty] = board[filled] as number;
+    usePlayerStore.setState({ puzzle: board as unknown as never } as never);
+
+    const outcome = usePlayerStore.getState().hintExplainTechnique();
+
     expect(outcome!.kind).toBe('unavailable');
-    // The technique engine cannot read diagonals; teaching a step from it would be teaching
-    // reasoning for a different puzzle. The player gets no information, so no penalty.
-    expect(usePlayerStore.getState().hintsUsedCount).toBe(before);
-    expect(usePlayerStore.getState().hintBreakdown.explain_technique).toBeUndefined();
+    if (outcome!.kind !== 'unavailable') return;
+    expect(outcome!.reason).toBe('board_broken');
+    // Nothing taught, nothing charged — the rule every "no step" outcome follows.
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(0);
+    expect(usePlayerStore.getState().hintBreakdown).toEqual({});
+    expect(usePlayerStore.getState().moves).toEqual([]);
+  });
+
+  it('a finished X board says so and charges nothing', () => {
+    const g = generateXPuzzle('novice', { seed: 'us3:x-logic-hint:novice:4' });
+    seedRun({ variantId: 'sudoku-x', puzzle: g.solution, solution: g.solution });
+
+    const outcome = usePlayerStore.getState().hintExplainTechnique();
+
+    expect(outcome!.kind).toBe('unavailable');
+    if (outcome!.kind !== 'unavailable') return;
+    expect(outcome!.reason).toBe('already_solved');
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(0);
+    expect(usePlayerStore.getState().hintBreakdown).toEqual({});
+  });
+});
+
+/**
+ * The two check hints compare the board to the STORED SOLUTION and nothing else, so they are
+ * variant-agnostic by construction. That is worth a test rather than a comment: it is the reason
+ * they needed no change when Sudoku X arrived, and a future refactor that started consulting the
+ * rule set would break here rather than in the field.
+ */
+describe('the check hints read the solution, so Sudoku X needs no special case', () => {
+  function seedXRun(seed: string) {
+    const g = generateXPuzzle('novice', { seed });
+    usePlayerStore.setState({
+      variantId: 'sudoku-x',
+      puzzle: [...g.puzzle] as unknown as never,
+      solution: [...g.solution] as unknown as never,
+      givensMask: g.puzzle.map((v) => v !== 0),
+      runStatus: 'running',
+      hintsUsedCount: 0,
+      hintBreakdown: {},
+      moves: [],
+      revision: 0,
+    } as never);
+    return g;
+  }
+
+  it('Check Square judges a right and a wrong entry on an X board, and charges either way', () => {
+    const g = seedXRun('us3:x-logic-hint:novice:4');
+    const open = g.puzzle.findIndex((v) => v === 0);
+
+    // A correct entry.
+    usePlayerStore.getState().selectCell(open);
+    usePlayerStore.getState().inputDigit(g.solution[open] as never);
+    const right = usePlayerStore.getState().hintCheckSelectedCell();
+    expect(right!.correct).toBe(true);
+
+    // A wrong one, in the same square.
+    const wrong = ((g.solution[open] as number) % 9) + 1;
+    usePlayerStore.setState({
+      puzzle: usePlayerStore
+        .getState()
+        .puzzle.map((v, i) => (i === open ? wrong : v)) as unknown as never,
+    } as never);
+    const bad = usePlayerStore.getState().hintCheckSelectedCell();
+    expect(bad!.correct).toBe(false);
+
+    // Charged flat per use, whichever way the answer went, and it never states a value.
+    expect(usePlayerStore.getState().hintBreakdown.check_selected_cell).toBe(2);
+    expect(right!.body).not.toMatch(/[0-9]/);
+    expect(bad!.body).not.toMatch(/[0-9]/);
+  });
+
+  it('Check Board counts wrong entries on an X board and charges once', () => {
+    const g = seedXRun('us3:x-logic-hint:novice:4');
+    const open = g.puzzle.map((v, i) => (v === 0 ? i : -1)).filter((i) => i >= 0);
+
+    // Nothing entered yet: nothing to check, nothing charged.
+    const empty = usePlayerStore.getState().hintCheckWholeBoard();
+    expect(empty!.kind).toBe('nothing_to_check');
+    expect(usePlayerStore.getState().hintBreakdown).toEqual({});
+
+    // Two entries, one of them wrong.
+    const a = open[0] as number;
+    const b = open[1] as number;
+    usePlayerStore.setState({
+      puzzle: usePlayerStore.getState().puzzle.map((v, i) => {
+        if (i === a) return g.solution[a] as number;
+        if (i === b) return ((g.solution[b] as number) % 9) + 1;
+        return v;
+      }) as unknown as never,
+    } as never);
+
+    const counted = usePlayerStore.getState().hintCheckWholeBoard();
+    expect(counted!.kind).toBe('counted');
+    if (counted!.kind !== 'counted') return;
+    expect(counted!.incorrectCount).toBe(1);
+    // Counts are spelled out, so the copy still names no square and no value.
+    expect(counted!.body).not.toMatch(/[0-9]/);
+    expect(usePlayerStore.getState().hintBreakdown).toEqual({ check_whole_board: 1 });
   });
 });
 
