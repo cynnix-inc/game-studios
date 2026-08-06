@@ -111,3 +111,24 @@ Prevention — the deploy verification MUST be two-phase:
    require application/javascript, then run the smoke test.
 Recovery if poisoned anyway (third-party traffic during the window): bump
 expo.version and redeploy — a fresh hash gets a URL the race never touched.
+
+
+## Known failure mode 2: deploying an e2e-instrumented dist (seen 2026-08-06)
+
+Running the Playwright e2e suite REBUILDS apps/sudoku/dist through
+e2e/start-server.mjs, which injects `__E2E_EXPO_PUBLIC_*` globals into every
+exported HTML file. The JS entry hash is IDENTICAL to a clean build of the
+same source (the instrumentation is HTML-only), so a hash comparison or a
+JS-bundle probe will happily pass on the poisoned artifact. Deploying it
+shipped test instrumentation to staging — and because the onboarding gate
+treats those globals as "this is a test run", the first-launch intro was
+silently suppressed for every real visitor.
+
+Rules:
+1. NEVER deploy a dist that an e2e run may have touched. Always `rm -rf dist`
+   and export fresh AFTER the last e2e run, immediately before deploying.
+2. The pre-deploy check MUST scan EVERY .html file in dist for
+   `__E2E_EXPO_PUBLIC` (not just index.html, and not just the JS bundle).
+3. Post-deploy, the smoke must positively assert the intro appears for a fresh
+   profile (introShown), not merely that the menu is reachable — the menu
+   being reachable is exactly what the suppressed state looks like.
