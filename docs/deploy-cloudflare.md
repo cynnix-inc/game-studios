@@ -96,6 +96,18 @@ Recovery without purge permission: force a NEW content hash so index.html points
 at a URL the race never touched — bump `expo.version` in apps/sudoku/app.json
 (a legitimate release marker that changes bundle bytes), rebuild, redeploy.
 
-Prevention: after every deploy, verify BOTH (a) the index references the new
-entry hash and (b) the entry JS itself returns application/javascript under
-browser-like headers, before calling the deploy done.
+ROOT CAUSE FOUND (2026-08-06, second occurrence): the poisoner is any request
+for the NEW asset URL during the custom domain's propagation window — including
+the deploy verification itself. While the domain still flaps between the old
+and new deployments, a request for the new entry JS can route to the OLD
+deployment, which answers with the SPA HTML fallback, and the immutable header
+cements it. The first occurrence was self-inflicted by the post-deploy check.
+
+Prevention — the deploy verification MUST be two-phase:
+1. Poll ONLY the index (cache-busted) until it serves the new entry hash for
+   at least 5 consecutive checks ~15s apart. Never request the new asset URL
+   in this phase.
+2. Only then fetch the entry JS (browser-like Accept-Encoding + UA) and
+   require application/javascript, then run the smoke test.
+Recovery if poisoned anyway (third-party traffic during the window): bump
+expo.version and redeploy — a fresh hash gets a URL the race never touched.
