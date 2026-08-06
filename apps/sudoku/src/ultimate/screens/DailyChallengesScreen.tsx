@@ -353,7 +353,10 @@ export function UltimateDailyChallengesScreen({
         </View>
 
         {/* Make: space-y-4 + pb-4 */}
-        <ScrollView contentContainerStyle={{ paddingBottom: 16 }} style={{ flex: 1 }}>
+        {/* The scroll indicator overlays the centered card column on desktop web and reads as
+            a stray scrollbar inside the UI (owner-reported); scrolling still works by wheel,
+            touch, drag and keyboard. */}
+        <ScrollView contentContainerStyle={{ paddingBottom: 16 }} style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
           {/* Stats Row (Make) */}
           <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
             {(
