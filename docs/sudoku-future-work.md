@@ -1,6 +1,6 @@
 # Sudoku — Future Work (Post-v1.1 MVP)
 
-Last updated: 2025-12-22
+Last updated: 2026-08-06
 
 This doc tracks **intentionally deferred** items (ideas, UX polish, and post-MVP requirements) so they don’t get lost during execution of current epics.
 
@@ -84,6 +84,24 @@ first. Full plan in `five-star-gap-analysis.md` §4.
 
 **Do not restore the toggle until the sender exists** — a notifications switch
 with no notifications behind it is the exact problem this section documents.
+
+### Journey card ("Journey — COMING SOON")
+
+**What happened**: the home-menu Journey card advertised a progression
+feature with two disabled buttons ("Journey map", "Journey locked") and a
+"COMING SOON" badge — no screen, no data, no plan behind it. Removed
+2026-08-06 (owner-approved UX batch) as a no-vaporware violation.
+`apps/sudoku/src/components/homeHub/JourneyCard.tsx` was deleted outright and
+its one call site in `MenuScreen.tsx` removed.
+
+**Unlike the other entries in this section, this is not a "restore the exact
+control" item.** The concept moved to `docs/next-steps-plan.md` (item 8,
+"Journey = technique campaign") as a real, scoped project: a progression map
+organized by solving technique — the sudoku.coach "Campaign" pattern, ~47
+technique-gated chapters — powered by the existing 20-technique teaching
+solver. Estimated ~2–3 weeks, needs design first. When it ships it replaces
+this card with a real one; there is no shortcut that restores the old card
+as-is, because the old card was never backed by anything.
 
 ## Variants
 

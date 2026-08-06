@@ -7,7 +7,6 @@ import { getRunTimerElapsedMs, nowUtcDateKey, parseGrid } from '@cynnix-studios/
 
 import { DailyChallengeCard } from '../../components/homeHub/DailyChallengeCard';
 import { FreePlayCard } from '../../components/homeHub/FreePlayCard';
-import { JourneyCard } from '../../components/homeHub/JourneyCard';
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
@@ -374,9 +373,7 @@ export function UltimateMenuScreen({
             }}
           />
 
-          <JourneyCard isMd={isMd} />
-
-          {/* Sign In Button - Make has mt-2 (8px) after Journey.
+          {/* Sign In Button - Make has mt-2 (8px) after Free Play.
               Hidden entirely when no backend is configured (offline-first guest play). */}
           {shouldShowSignInButton(profile) ? (
             <View style={{ overflow: 'hidden', borderRadius: 12, marginTop: 8 }}>

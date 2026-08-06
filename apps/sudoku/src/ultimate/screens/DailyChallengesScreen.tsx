@@ -1,7 +1,7 @@
 import React from 'react';
 import { Animated, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { ArrowLeft, Calendar, CheckCircle, ChevronLeft, ChevronRight, Clock, Flame, Lock, Play, Trophy } from 'lucide-react-native';
+import { ArrowLeft, CheckCircle, ChevronLeft, ChevronRight, Clock, Flame, Lock, Play } from 'lucide-react-native';
 import { nowUtcDateKey, type Difficulty } from '@cynnix-studios/sudoku-core';
 
 import { MakeButton } from '../../components/make/MakeButton';
@@ -10,11 +10,19 @@ import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { readCachedDaily } from '../../services/daily';
-import { addMonths, buildDailyCalendarMonth, getArchiveDateKeys, monthFromUtcDateKey, type CalendarMonth } from '../../services/dailyCalendarModel';
+import {
+  addMonths,
+  buildDailyCalendarMonth,
+  countMonthCompletions,
+  getArchiveDateKeys,
+  monthFromUtcDateKey,
+  type CalendarMonth,
+} from '../../services/dailyCalendarModel';
 import { loadDailyByDateKey } from '../../services/daily';
 import { readDailyCompletionIndex } from '../../services/dailyCompletion';
 import { getSettingsToggles } from '../../services/settingsModel';
 import { useSettingsStore } from '../../state/useSettingsStore';
+import { derivePlayButton, resolveSelectedDateKey } from './daily/daySelectionModel';
 import { computeDailyStreak } from './daily/streakModel';
 
 /** Derive an rgba() string from a #RRGGBB theme token (keeps accents theme-driven). */
@@ -34,9 +42,7 @@ export function UltimateDailyChallengesScreen({
   onPlayDaily: (dateKey: string) => void | Promise<void>;
 }) {
   const { width } = useWindowDimensions();
-  const isSm = width >= 640;
   const isMd = width >= 768;
-  const isLg = width >= 1024;
   const { theme: makeTheme, reducedMotion } = useMakeTheme();
 
   const settings = useSettingsStore((s) => s.settings);
@@ -44,13 +50,18 @@ export function UltimateDailyChallengesScreen({
   const zenModeEnabled = !!toggles?.zenMode;
 
   const todayKey = nowUtcDateKey(Date.now());
-  const todayDate = React.useMemo(() => new Date(`${todayKey}T00:00:00.000Z`), [todayKey]);
 
   // The whole archive is playable, back to the first daily ever published (owner ruling
   // 2026-08-05). Archive days play unranked and never affect the streak — enforced elsewhere.
   const availableDateKeys = React.useMemo(() => getArchiveDateKeys(todayKey), [todayKey]);
   const availableKeySet = React.useMemo(() => new Set(availableDateKeys), [availableDateKeys]);
   const [selectedMonth, setSelectedMonth] = React.useState<CalendarMonth>(() => monthFromUtcDateKey(todayKey));
+
+  // Calendar-is-the-hero: tapping a playable day SELECTS it; the single Play button below
+  // the calendar launches whatever is selected. Today is pre-selected on load (null request),
+  // and any unplayable/stale request falls back to today via the model.
+  const [requestedDateKey, setRequestedDateKey] = React.useState<string | null>(null);
+  const selectedDateKey = resolveSelectedDateKey({ requested: requestedDateKey, todayKey, availableKeySet });
 
   const [completionIndex, setCompletionIndex] = React.useState<Awaited<ReturnType<typeof import('../../services/dailyCompletion').readDailyCompletionIndex>> | null>(
     null,
@@ -76,7 +87,7 @@ export function UltimateDailyChallengesScreen({
   }, []);
 
   // Best-effort: pull difficulty from cached daily payloads (no network). This enables Make parity
-  // for difficulty dots/tooltips and the Today difficulty pill when we have data.
+  // for difficulty dots/tooltips and the selected-day difficulty pill when we have data.
   React.useEffect(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
@@ -120,22 +131,17 @@ export function UltimateDailyChallengesScreen({
 
   // Streak = consecutive days completed on the day itself, ending today (or yesterday
   // when today hasn't been played yet). Archive replays are deliberately excluded so the
-  // number matches the calendar's promise below ("won't affect streak").
+  // number matches the archive promise under the Play button ("won't affect streak").
   const currentStreak = React.useMemo(
     () => computeDailyStreak({ todayKey, byDateKey: completionIndex?.byDateKey ?? {} }),
     [completionIndex, todayKey],
   );
 
-  const monthPrefix = `${todayKey.slice(0, 7)}-`;
-  const completedThisMonth = React.useMemo(() => {
-    let n = 0;
-    for (const k of completedKeys) if (k.startsWith(monthPrefix)) n++;
-    return n;
-  }, [completedKeys, monthPrefix]);
-
-  const daysInThisMonth = React.useMemo(() => {
-    return new Date(Date.UTC(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, 0)).getUTCDate();
-  }, [todayDate]);
+  // "N/31 completed" for the VIEWED month, shown under the month name.
+  const monthCompletion = React.useMemo(
+    () => countMonthCompletions({ month: selectedMonth, completedDateKeys: completedKeys }),
+    [completedKeys, selectedMonth],
+  );
 
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
   const monthNames = [
@@ -173,26 +179,6 @@ export function UltimateDailyChallengesScreen({
     return difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
   }
 
-  // Week view: last 6 days + today (UTC)
-  const rolling7 = React.useMemo(() => {
-    const out: Array<{ dateKey: string; dayOfMonth: number; dow: number; isToday: boolean; completed: boolean; selectable: boolean }> = [];
-    const cursor = new Date(`${todayKey}T00:00:00.000Z`);
-    cursor.setUTCDate(cursor.getUTCDate() - 6);
-    for (let i = 0; i < 7; i++) {
-      const key = cursor.toISOString().slice(0, 10);
-      out.push({
-        dateKey: key,
-        dayOfMonth: cursor.getUTCDate(),
-        dow: cursor.getUTCDay(),
-        isToday: key === todayKey,
-        completed: completedKeys.has(key),
-        selectable: availableKeySet.has(key),
-      });
-      cursor.setUTCDate(cursor.getUTCDate() + 1);
-    }
-    return out;
-  }, [availableKeySet, completedKeys, todayKey]);
-
   const calendar = React.useMemo(() => {
     return buildDailyCalendarMonth({
       month: selectedMonth,
@@ -203,8 +189,9 @@ export function UltimateDailyChallengesScreen({
     });
   }, [availableDateKeys, completedKeys, difficultyByDateKey, selectedMonth, todayKey]);
 
-  // Make parity: difficulty dots should show for visible days (week + current calendar month) even on first load.
-  // Prefetch missing daily payloads in the background and update `difficultyByDateKey` as results come in.
+  // Make parity: difficulty dots should show for visible days (current calendar month) even on
+  // first load. Prefetch missing daily payloads in the background and update
+  // `difficultyByDateKey` as results come in.
   React.useEffect(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
@@ -214,10 +201,6 @@ export function UltimateDailyChallengesScreen({
     let cancelled = false;
 
     const visibleKeys = new Set<string>();
-    for (const d of rolling7) {
-      // Include all visible week tiles (past/today/future); future will be locked but should still show difficulty.
-      visibleKeys.add(d.dateKey);
-    }
     for (const cell of calendar.cells) {
       if (cell.kind !== 'day') continue;
       // Skip out-of-window archive days; include future locked days.
@@ -257,28 +240,17 @@ export function UltimateDailyChallengesScreen({
     return () => {
       cancelled = true;
     };
-  }, [availableKeySet, calendar, difficultyByDateKey, rolling7, todayKey]);
+  }, [calendar, difficultyByDateKey]);
 
-  const todayCompleted = Boolean(completionIndex?.byDateKey?.[todayKey]);
-  const todayMeta = completionIndex?.byDateKey?.[todayKey] ?? null;
-  const todayDifficulty = difficultyByDateKey[todayKey] ?? null;
+  // Everything the single Play button needs for the selected day.
+  const selectedCompleted = completedKeys.has(selectedDateKey);
+  const selectedMeta = completionIndex?.byDateKey?.[selectedDateKey] ?? null;
+  const selectedDifficulty = difficultyByDateKey[selectedDateKey] ?? null;
+  const playButton = derivePlayButton({ selectedDateKey, todayKey, completed: selectedCompleted });
 
-  const bestTimeSeconds = React.useMemo(() => {
-    const by = completionIndex?.byDateKey ?? null;
-    if (!by) return 0;
-    let best = Number.POSITIVE_INFINITY;
-    for (const v of Object.values(by)) {
-      if (!v || typeof v !== 'object') continue;
-      const raw = (v as { rawTimeMs?: unknown }).rawTimeMs;
-      if (typeof raw !== 'number') continue;
-      if (raw > 0 && raw < best) best = raw;
-    }
-    if (!Number.isFinite(best)) return 0;
-    return Math.floor(best / 1000);
-  }, [completionIndex]);
-  const todayScore = typeof todayMeta?.scoreMs === 'number' ? Math.round(todayMeta.scoreMs / 1000) : 0;
-  const todayMistakes = typeof todayMeta?.mistakesCount === 'number' ? todayMeta.mistakesCount : 0;
-  const todayTimeSeconds = typeof todayMeta?.rawTimeMs === 'number' ? Math.floor(todayMeta.rawTimeMs / 1000) : 0;
+  const selectedTimeSeconds = typeof selectedMeta?.rawTimeMs === 'number' ? Math.floor(selectedMeta.rawTimeMs / 1000) : 0;
+  const selectedScore = typeof selectedMeta?.scoreMs === 'number' ? Math.round(selectedMeta.scoreMs / 1000) : 0;
+  const selectedMistakes = typeof selectedMeta?.mistakesCount === 'number' ? selectedMeta.mistakesCount : 0;
 
   // Make: today tiles use `animate-pulse` (~3s). This is closer to an opacity pulse than a scale pulse.
   const pulseOpacity = React.useRef(new Animated.Value(1)).current;
@@ -333,8 +305,9 @@ export function UltimateDailyChallengesScreen({
     <MakeScreen scroll={false} style={{ paddingVertical: isMd ? 24 : 16 }}>
       {/* Make: max-w-2xl (672), px-4 (16), py-4/md:py-6 */}
       <View style={{ flex: 1, width: '100%', maxWidth: 672, alignSelf: 'center', paddingHorizontal: 16 }}>
-        {/* Header */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 24 }}>
+        {/* Header — streak lives here as a compact chip (retention device: visible but small).
+            flexWrap keeps the row usable down to 320px wide. */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
           <MakeButton
             onPress={onBack}
             title=""
@@ -345,343 +318,43 @@ export function UltimateDailyChallengesScreen({
             leftIcon={<ArrowLeft width={20} height={20} color={makeTheme.text.primary} />}
             contentStyle={{ paddingVertical: 10, paddingHorizontal: 12 }}
           />
-          <View>
+          <View style={{ flexShrink: 1 }}>
             <MakeText accessibilityRole="header" style={{ fontSize: isMd ? 30 : 24 }} weight="bold">
               Daily Challenge
             </MakeText>
           </View>
+          <View
+            accessible
+            accessibilityLabel={`Daily streak: ${currentStreak}`}
+            style={{
+              marginLeft: 'auto',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: withAlpha(makeTheme.accentWarm, 0.3),
+              backgroundColor: withAlpha(makeTheme.accentWarm, 0.12),
+            }}
+          >
+            <Flame width={14} height={14} color={makeTheme.accentWarm} />
+            <MakeText weight="bold" style={{ fontSize: 14, fontVariant: ['tabular-nums'] }}>
+              {currentStreak}
+            </MakeText>
+          </View>
         </View>
 
-        {/* Make: space-y-4 + pb-4 */}
         {/* The scroll indicator overlays the centered card column on desktop web and reads as
             a stray scrollbar inside the UI (owner-reported); scrolling still works by wheel,
             touch, drag and keyboard. */}
         <ScrollView contentContainerStyle={{ paddingBottom: 16 }} style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
-          {/* Stats Row (Make) */}
-          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
-            {(
-              [
-              { key: 'streak', icon: Flame, iconColor: makeTheme.accentWarm, value: String(currentStreak), label: 'Streak' },
-              { key: 'month', icon: Calendar, iconColor: makeTheme.accent, value: `${completedThisMonth}/${daysInThisMonth}`, label: 'Month' },
-              ...(zenModeEnabled ? [] : [{ key: 'best', icon: Clock, iconColor: makeTheme.accent, value: bestTimeSeconds > 0 ? formatTime(bestTimeSeconds) : '--', label: 'Best' }]),
-              { key: 'total', icon: Trophy, iconColor: makeTheme.accent, value: String(completedKeys.size), label: 'Total' },
-              ] as const
-            ).map((s) => {
-              const Icon = s.icon;
-              return (
-                <MakeCard key={s.key} style={{ borderRadius: 12, flex: 1 }}>
-                  <View style={{ padding: 12, alignItems: 'center', gap: 4 }}>
-                    <Icon width={20} height={20} color={s.iconColor} />
-                    <MakeText style={{ fontSize: 20, fontVariant: ['tabular-nums'] }} weight="bold">
-                      {s.value}
-                    </MakeText>
-                    <MakeText tone="muted" style={{ fontSize: 12 }}>
-                      {s.label}
-                    </MakeText>
-                  </View>
-                </MakeCard>
-              );
-            })}
-          </View>
-
-          {/* Today's Challenge Card (Make) */}
-          <MakeCard style={{ borderRadius: 16, marginBottom: 16 }}>
-            {todayCompleted ? (
-              // Make completed state: p-8, space-y-6
-              <View style={{ padding: 32, alignItems: 'center', gap: 24 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <CheckCircle width={28} height={28} color={makeTheme.accentWarm} />
-                  <MakeText style={{ fontSize: 24 }} weight="bold">
-                    Challenge Complete!
-                  </MakeText>
-                </View>
-
-                {zenModeEnabled ? null : (
-                  // Make: inner rounded-xl p-5
-                  <MakeCard style={{ borderRadius: 12, width: '100%' }}>
-                    <View style={{ padding: 20 }}>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 24 }}>
-                        {[
-                          { label: 'Time', value: todayTimeSeconds > 0 ? formatTime(todayTimeSeconds) : '--' },
-                          { label: 'Score', value: todayScore > 0 ? String(todayScore) : '--' },
-                          { label: 'Mistakes', value: todayTimeSeconds > 0 ? String(todayMistakes) : '--' },
-                        ].map((x) => (
-                          <View key={x.label} style={{ alignItems: 'center', flex: 1 }}>
-                            <MakeText tone="muted" style={{ fontSize: 12 }}>
-                              {x.label}
-                            </MakeText>
-                            <MakeText style={{ fontSize: 24, fontVariant: ['tabular-nums'] }} weight="bold">
-                              {x.value}
-                            </MakeText>
-                          </View>
-                        ))}
-                      </View>
-                    </View>
-                  </MakeCard>
-                )}
-
-                <MakeButton
-                  title="Play Again"
-                  accessibilityLabel="Play Again"
-                  variant="secondary"
-                  elevation="flat"
-                  radius={12}
-                  onPress={() => void onPlayDaily(todayKey)}
-                  contentStyle={{ paddingVertical: 12, paddingHorizontal: 18 }}
-                />
-
-                <CountdownTimer />
-              </View>
-            ) : (
-              // Make play-now state: p-4 md:p-6 md:px-8 lg:px-10
-              <View
-                style={{
-                  paddingVertical: isMd ? 24 : 16,
-                  paddingHorizontal: isLg ? 40 : isMd ? 32 : 16,
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: isMd ? 24 : isSm ? 12 : 8 }}>
-                  <View style={{ flex: 1, gap: 6 }}>
-                    <MakeText tone="muted" style={{ fontSize: isSm ? 12 : 10, letterSpacing: 1 }}>
-                      Today
-                    </MakeText>
-                    <MakeText style={{ fontSize: isMd ? 30 : isSm ? 24 : 20 }} weight="bold">
-                      {monthNames[todayDate.getUTCMonth()]} {todayDate.getUTCDate()}
-                    </MakeText>
-                    {todayDifficulty ? (
-                      <View
-                        style={{
-                          alignSelf: 'flex-start',
-                          paddingHorizontal: 10,
-                          paddingVertical: 2,
-                          borderRadius: 10,
-                          borderWidth: 1,
-                          borderColor: difficultyColors(todayDifficulty).border,
-                          backgroundColor: difficultyColors(todayDifficulty).bg,
-                        }}
-                      >
-                        <MakeText style={{ fontSize: isMd ? 14 : isSm ? 12 : 10, color: difficultyColors(todayDifficulty).text }}>
-                          {difficultyLabel(todayDifficulty)}
-                        </MakeText>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  <View style={{ alignItems: 'center', gap: 8 }}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Play today"
-                      onPress={() => void onPlayDaily(todayKey)}
-                      style={(state) => {
-                        const hovered =
-                          Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-                        const showHover = Platform.OS === 'web' && hovered && !state.pressed;
-                        return {
-                          width: isMd ? 144 : isSm ? 112 : 96,
-                          height: isMd ? 144 : isSm ? 112 : 96,
-                          borderRadius: 999,
-                          overflow: 'hidden',
-                          opacity: state.pressed ? 0.92 : 1,
-                          ...(Platform.OS === 'web'
-                            ? ({
-                                transform: showHover ? 'scale(1.02)' : 'scale(1)',
-                                boxShadow: showHover
-                                  ? `0 0 34px ${withAlpha(makeTheme.accent, 0.34)}, 0 10px 30px rgba(0, 0, 0, 0.32)`
-                                  : `0 0 30px ${withAlpha(makeTheme.accent, 0.3)}, 0 8px 25px rgba(0, 0, 0, 0.30)`,
-                                transition: reducedMotion ? 'none' : 'transform 250ms ease, box-shadow 250ms ease, opacity 150ms ease',
-                              } as unknown as object)
-                            : null),
-                        };
-                      }}
-                    >
-                      {(state) => {
-                        const hovered =
-                          Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-                        const showHover = Platform.OS === 'web' && hovered && !state.pressed;
-                        return (
-                          // Make: the big CTA does NOT pulse; it DOES hover (color + subtle scale/shadow).
-                          <LinearGradient
-                            colors={showHover ? makeTheme.button.primaryGradientHover : makeTheme.button.primaryGradient}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 0 }}
-                            style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
-                          >
-                            <Play
-                              width={isMd ? 48 : isSm ? 40 : 32}
-                              height={isMd ? 48 : isSm ? 40 : 32}
-                              color={makeTheme.button.textOnPrimary}
-                            />
-                          </LinearGradient>
-                        );
-                      }}
-                    </Pressable>
-                    <CountdownTimer />
-                  </View>
-                </View>
-              </View>
-            )}
-          </MakeCard>
-
-          {/* This Week */}
-          <MakeCard style={{ borderRadius: 16, marginBottom: 16, overflow: 'visible' }}>
-            <View style={{ padding: isMd ? 20 : 16 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: isMd ? 16 : 12 }}>
-                <MakeText style={{ fontSize: isMd ? 18 : 16 }} weight="bold">
-                  This Week
-                </MakeText>
-                <MakeText tone="muted" style={{ fontSize: 12 }}>
-                  Tap to play
-                </MakeText>
-              </View>
-
-              <View style={{ flexDirection: 'row', gap: isMd ? 8 : 6 }}>
-                {rolling7.map((d) => {
-                  const disabled = d.dateKey > todayKey || !d.selectable;
-                  const difficulty = difficultyByDateKey[d.dateKey] ?? null;
-                  return (
-                    <View key={d.dateKey} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-                      <MakeText tone="muted" style={{ fontSize: isMd ? 12 : 10 }}>
-                        {dayNames[d.dow]}
-                      </MakeText>
-                      <View style={{ width: '100%', aspectRatio: 1, position: 'relative' }}>
-                        <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Day ${d.dayOfMonth}${d.isToday ? ', today' : ''}${d.completed ? ', completed' : ''}`}
-                        disabled={disabled}
-                        onPress={() => void onPlayDaily(d.dateKey)}
-                        style={(state) => {
-                          const hovered =
-                            Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-                          const showHover = Platform.OS === 'web' && hovered && !disabled;
-                          const completedRing = d.completed && !d.isToday;
-                          const ringShadow = completedRing ? `0 0 0 2px ${withAlpha(makeTheme.accentWarm, 0.35)}` : 'none';
-                          const ringShadowHover = completedRing ? `0 0 0 3px ${withAlpha(makeTheme.accentWarm, 0.45)}` : ringShadow;
-                          const todayShadow = d.isToday ? '0 12px 32px rgba(0,0,0,0.25)' : 'none';
-                          const todayShadowHover = d.isToday ? '0 18px 44px rgba(0,0,0,0.28)' : todayShadow;
-                          const bg =
-                            !d.isToday && showHover
-                              ? makeTheme.card.hoverBackground
-                              : d.isToday
-                                ? 'transparent'
-                                : makeTheme.card.background;
-
-                          return {
-                            width: '100%',
-                            height: '100%',
-                          borderRadius: 12,
-                          overflow: 'hidden',
-                          borderWidth: 1,
-                          borderColor: makeTheme.card.border,
-                          backgroundColor: bg,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          // Locked/unavailable days stay muted but legible.
-                          opacity: disabled ? 0.55 : state.pressed ? 0.92 : 1,
-                          ...(Platform.OS === 'web'
-                            ? ({
-                                  // Make: today cells hover ~scale-105, others hover ~scale-105.
-                                  transform: showHover ? 'scale(1.05)' : 'scale(1)',
-                                boxShadow: showHover ? `${ringShadowHover}${d.isToday ? `, ${todayShadowHover}` : ''}` : `${ringShadow}${d.isToday ? `, ${todayShadow}` : ''}`,
-                                transition: reducedMotion
-                                  ? 'none'
-                                  : 'transform 200ms ease, opacity 150ms ease, box-shadow 200ms ease, background-color 200ms ease',
-                              } as unknown as object)
-                            : null),
-                        };
-                        }}
-                      >
-                        {(state) => {
-                          const hovered =
-                            Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-                          const showHover = Platform.OS === 'web' && hovered && !disabled;
-                          return (
-                            <View style={{ flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' }}>
-                              {d.isToday ? (
-                                <Animated.View style={{ position: 'absolute', inset: 0, opacity: pulseOpacity }}>
-                                  <LinearGradient
-                                    colors={makeTheme.button.primaryGradient}
-                                    start={{ x: 0, y: 0 }}
-                                    end={{ x: 1, y: 0 }}
-                                    style={{ position: 'absolute', inset: 0 }}
-                                  />
-                                </Animated.View>
-                              ) : null}
-                              <MakeText
-                                weight="semibold"
-                                style={{ color: d.isToday ? makeTheme.button.textOnPrimary : makeTheme.text.primary, fontSize: 14, fontVariant: ['tabular-nums'] }}
-                              >
-                                {d.dayOfMonth}
-                              </MakeText>
-                              {d.isToday ? (
-                                <MakeText
-                                  style={{
-                                    fontSize: 10,
-                                    marginTop: 2,
-                                    color: makeTheme.button.textOnPrimary,
-                                    opacity: 0.75,
-                                  }}
-                                >
-                                  Today
-                                </MakeText>
-                              ) : null}
-                              {d.completed ? (
-                                <View style={{ position: 'absolute', top: 4, right: 4 }}>
-                                  <CheckCircle width={14} height={14} color={d.isToday ? makeTheme.button.textOnPrimary : makeTheme.accentWarm} />
-                                </View>
-                              ) : null}
-                              {difficulty ? (
-                                <>
-                                  <View
-                                    style={{
-                                      position: 'absolute',
-                                      bottom: 6,
-                                      width: 6,
-                                      height: 6,
-                                      borderRadius: 999,
-                                      backgroundColor: difficultyColors(difficulty).dot,
-                                    }}
-                                  />
-                                  {showHover ? (
-                                    <View
-                                      pointerEvents="none"
-                                      style={{
-                                        position: 'absolute',
-                                        bottom: -30,
-                                        left: '50%',
-                                        transform: [{ translateX: -1 }],
-                                        ...(Platform.OS === 'web'
-                                          ? ({ transform: 'translateX(-50%)' } as unknown as object)
-                                          : null),
-                                        paddingHorizontal: 8,
-                                        paddingVertical: 4,
-                                        borderRadius: 6,
-                                        borderWidth: 1,
-                                        borderColor: 'rgba(255,255,255,0.20)',
-                                        backgroundColor: 'rgba(0,0,0,0.90)',
-                                        zIndex: 10,
-                                      }}
-                                    >
-                                      <MakeText style={{ fontSize: 11, color: '#ffffff' }}>{difficultyLabel(difficulty)}</MakeText>
-                                    </View>
-                                  ) : null}
-                                </>
-                              ) : null}
-                            </View>
-                          );
-                        }}
-                      </Pressable>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-          </MakeCard>
-
-          {/* Full Calendar (Make: always visible) */}
+          {/* Calendar hero (industry convention: the calendar IS the screen; today pre-selected;
+              one Play button beneath it plays the selected day). */}
           <MakeCard style={{ borderRadius: 16, overflow: 'visible' }}>
             <View style={{ padding: isMd ? 20 : 16 }}>
-              {/* Month header with navigation (Make) */}
+              {/* Month header with navigation + the viewed month's completion tally */}
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, paddingHorizontal: 4 }}>
                 <MakeButton
                   title=""
@@ -694,9 +367,14 @@ export function UltimateDailyChallengesScreen({
                   contentStyle={{ width: 36, height: 36, paddingVertical: 0, paddingHorizontal: 0 }}
                 />
 
-                <MakeText weight="bold">
-                  {monthNames[calendar.month.month - 1]} {calendar.month.year}
-                </MakeText>
+                <View style={{ alignItems: 'center', gap: 2 }}>
+                  <MakeText weight="bold">
+                    {monthNames[calendar.month.month - 1]} {calendar.month.year}
+                  </MakeText>
+                  <MakeText tone="muted" style={{ fontSize: 11, fontVariant: ['tabular-nums'] }}>
+                    {monthCompletion.completedCount}/{monthCompletion.daysInMonth} completed
+                  </MakeText>
+                </View>
 
                 <MakeButton
                   title=""
@@ -721,7 +399,7 @@ export function UltimateDailyChallengesScreen({
                 ))}
               </View>
 
-              {/* Calendar grid */}
+              {/* Calendar grid — tapping a playable day selects it for the Play button below */}
               <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
                 {calendar.cells.map((cell, idx) => {
                   if (cell.kind === 'empty')
@@ -729,10 +407,12 @@ export function UltimateDailyChallengesScreen({
 
                   const disabled = !cell.selectable;
                   const isToday = cell.dateKey === todayKey;
+                  const isSelected = cell.dateKey === selectedDateKey;
                   const completion = cell.completion;
                   const difficulty = cell.difficulty;
 
-                  // Match Make variants: today pulses and has gradient; completed keeps card bg + green ring; missed keeps card bg.
+                  // Match Make variants: today pulses and has gradient; completed keeps card bg + green ring;
+                  // the selected day gets an accent ring/border (today's gradient already reads as selected).
                   const baseBg = isToday ? 'transparent' : makeTheme.card.background;
 
                   return (
@@ -742,25 +422,31 @@ export function UltimateDailyChallengesScreen({
                         accessibilityLabel={`Day ${cell.day}${isToday ? ', today' : ''}${completion === 'completed' ? ', completed' : ''}${
                           cell.status === 'future' ? ', locked' : ''
                         }`}
+                        accessibilityState={{ selected: isSelected }}
                         disabled={disabled}
-                        onPress={() => void onPlayDaily(cell.dateKey)}
+                        onPress={() => setRequestedDateKey(cell.dateKey)}
                         style={(state) => {
                           const hovered =
                             Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
                           const showHover = Platform.OS === 'web' && hovered && !disabled;
-                          const hoverScale = isToday ? 1.1 : 1.1;
-                          const completedRing = completion === 'completed' && !isToday;
+                          const hoverScale = 1.1;
+                          const selectionRing = isSelected && !isToday;
+                          const completedRing = completion === 'completed' && !isToday && !selectionRing;
                           const todayRing = isToday;
-                          const ringShadow = completedRing
-                            ? `0 0 0 2px ${withAlpha(makeTheme.accentWarm, 0.35)}`
-                            : todayRing
-                              ? '0 0 0 2px rgba(255,255,255,0.20)'
-                              : 'none';
-                          const ringShadowHover = completedRing
-                            ? `0 0 0 3px ${withAlpha(makeTheme.accentWarm, 0.45)}`
-                            : todayRing
-                              ? '0 0 0 3px rgba(255,255,255,0.26)'
-                              : ringShadow;
+                          const ringShadow = selectionRing
+                            ? `0 0 0 2px ${withAlpha(makeTheme.accent, 0.6)}`
+                            : completedRing
+                              ? `0 0 0 2px ${withAlpha(makeTheme.accentWarm, 0.35)}`
+                              : todayRing
+                                ? '0 0 0 2px rgba(255,255,255,0.20)'
+                                : 'none';
+                          const ringShadowHover = selectionRing
+                            ? `0 0 0 3px ${withAlpha(makeTheme.accent, 0.7)}`
+                            : completedRing
+                              ? `0 0 0 3px ${withAlpha(makeTheme.accentWarm, 0.45)}`
+                              : todayRing
+                                ? '0 0 0 3px rgba(255,255,255,0.26)'
+                                : ringShadow;
                           const todayShadow = isToday ? '0 12px 32px rgba(0,0,0,0.25)' : 'none';
                           const todayShadowHover = isToday ? '0 18px 44px rgba(0,0,0,0.28)' : todayShadow;
                           const bg =
@@ -771,7 +457,8 @@ export function UltimateDailyChallengesScreen({
                             flex: 1,
                             borderRadius: 12,
                             borderWidth: 1,
-                            borderColor: makeTheme.card.border,
+                            // Native fallback for the selection ring (boxShadow is web-only).
+                            borderColor: selectionRing ? makeTheme.accent : makeTheme.card.border,
                             overflow: 'hidden',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -870,9 +557,92 @@ export function UltimateDailyChallengesScreen({
                 })}
               </View>
 
-              <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 12 }}>
-                Tap past days to play as archive (won&apos;t affect streak)
-              </MakeText>
+              {/* Selected day + the ONE Play button */}
+              <View style={{ marginTop: 16, gap: 12 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <View style={{ flexShrink: 1 }}>
+                    <MakeText tone="muted" style={{ fontSize: 11, letterSpacing: 1 }}>
+                      {playButton.kicker}
+                    </MakeText>
+                    <MakeText weight="bold" style={{ fontSize: isMd ? 22 : 18 }}>
+                      {playButton.dateLabel}
+                    </MakeText>
+                  </View>
+                  {selectedDifficulty ? (
+                    <View
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 2,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: difficultyColors(selectedDifficulty).border,
+                        backgroundColor: difficultyColors(selectedDifficulty).bg,
+                      }}
+                    >
+                      <MakeText style={{ fontSize: isMd ? 14 : 12, color: difficultyColors(selectedDifficulty).text }}>
+                        {difficultyLabel(selectedDifficulty)}
+                      </MakeText>
+                    </View>
+                  ) : null}
+                </View>
+
+                {selectedCompleted ? (
+                  <View style={{ gap: 12 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <CheckCircle width={20} height={20} color={makeTheme.accentWarm} />
+                      <MakeText weight="bold" style={{ fontSize: 16 }}>
+                        Challenge Complete!
+                      </MakeText>
+                    </View>
+                    {zenModeEnabled ? null : (
+                      <MakeCard style={{ borderRadius: 12 }}>
+                        <View style={{ padding: 16, flexDirection: 'row', justifyContent: 'space-between', gap: 16 }}>
+                          {[
+                            { label: 'Time', value: selectedTimeSeconds > 0 ? formatTime(selectedTimeSeconds) : '--' },
+                            { label: 'Score', value: selectedScore > 0 ? String(selectedScore) : '--' },
+                            { label: 'Mistakes', value: selectedTimeSeconds > 0 ? String(selectedMistakes) : '--' },
+                          ].map((x) => (
+                            <View key={x.label} style={{ alignItems: 'center', flex: 1 }}>
+                              <MakeText tone="muted" style={{ fontSize: 12 }}>
+                                {x.label}
+                              </MakeText>
+                              <MakeText style={{ fontSize: 20, fontVariant: ['tabular-nums'] }} weight="bold">
+                                {x.value}
+                              </MakeText>
+                            </View>
+                          ))}
+                        </View>
+                      </MakeCard>
+                    )}
+                  </View>
+                ) : null}
+
+                <MakeButton
+                  title={playButton.title}
+                  accessibilityLabel={playButton.accessibilityLabel}
+                  variant={playButton.completed ? 'secondary' : 'primary'}
+                  elevation={playButton.completed ? 'flat' : 'elevated'}
+                  radius={12}
+                  onPress={() => void onPlayDaily(selectedDateKey)}
+                  leftIcon={
+                    <Play
+                      width={18}
+                      height={18}
+                      color={playButton.completed ? makeTheme.text.primary : makeTheme.button.textOnPrimary}
+                    />
+                  }
+                  contentStyle={{ paddingVertical: 14 }}
+                />
+
+                {playButton.showCountdown ? (
+                  <CountdownTimer />
+                ) : (
+                  // Archive honesty at the point of action — same promise the old calendar footer made.
+                  <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center' }}>
+                    Plays as archive (won&apos;t affect streak)
+                  </MakeText>
+                )}
+              </View>
             </View>
           </MakeCard>
         </ScrollView>

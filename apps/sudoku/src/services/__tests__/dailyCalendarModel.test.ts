@@ -2,6 +2,8 @@ import {
   EARLIEST_DAILY_UTC_DATE,
   buildDailyCalendarMonth,
   buildDailyDateNav,
+  countMonthCompletions,
+  daysInCalendarMonth,
   getArchiveDateKeys,
   shiftUtcDateKey,
   type CalendarMonth,
@@ -174,6 +176,48 @@ describe('getArchiveDateKeys (archive open back to the first daily ever publishe
     // The first daily itself is playable.
     const cellJul6 = julGrid.cells.find((c) => c.kind === 'day' && c.dateKey === '2026-07-06');
     expect(cellJul6 && cellJul6.kind === 'day' ? cellJul6.selectable : null).toBe(true);
+  });
+});
+
+describe('daysInCalendarMonth', () => {
+  test('knows month lengths, including leap years', () => {
+    expect(daysInCalendarMonth({ year: 2026, month: 8 })).toBe(31);
+    expect(daysInCalendarMonth({ year: 2026, month: 9 })).toBe(30);
+    expect(daysInCalendarMonth({ year: 2027, month: 2 })).toBe(28);
+    expect(daysInCalendarMonth({ year: 2028, month: 2 })).toBe(29);
+  });
+});
+
+describe('countMonthCompletions (calendar-header "N/31 completed" for the viewed month)', () => {
+  const aug2026: CalendarMonth = { year: 2026, month: 8 };
+
+  test('counts only completions inside the viewed month', () => {
+    const completed = new Set(['2026-08-01', '2026-08-05', '2026-07-31', '2025-08-05']);
+    expect(countMonthCompletions({ month: aug2026, completedDateKeys: completed })).toEqual({
+      completedCount: 2,
+      daysInMonth: 31,
+    });
+  });
+
+  test('is 0/N for a month with no completions', () => {
+    expect(countMonthCompletions({ month: aug2026, completedDateKeys: new Set<string>() })).toEqual({
+      completedCount: 0,
+      daysInMonth: 31,
+    });
+  });
+
+  test('a fully completed month reaches N/N', () => {
+    const completed = new Set<string>();
+    for (let d = 1; d <= 31; d++) completed.add(`2026-08-${String(d).padStart(2, '0')}`);
+    expect(countMonthCompletions({ month: aug2026, completedDateKeys: completed })).toEqual({
+      completedCount: 31,
+      daysInMonth: 31,
+    });
+  });
+
+  test('stray keys (other months, malformed) can never inflate the tally', () => {
+    const completed = new Set(['2026-08-1', '2026-8-01', 'garbage', '2026-09-01']);
+    expect(countMonthCompletions({ month: aug2026, completedDateKeys: completed }).completedCount).toBe(0);
   });
 });
 

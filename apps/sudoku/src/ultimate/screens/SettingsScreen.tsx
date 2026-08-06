@@ -30,14 +30,15 @@ import {
   AUDIO_LIMITS,
   getAudioSettings,
   getGameplaySettings,
+  getMistakeDisplay,
   getSettingsToggles,
-  type HintMode,
   setAudioSettings,
   setGameplaySettings,
   setSettingsToggles,
 } from '../../services/settingsModel';
 import { updateLocalSettings } from '../../services/settings';
 import { cloudSyncRowValue } from './cloudSyncModel';
+import { HINT_MODE_OPTIONS, MISTAKE_DISPLAY_OPTIONS } from './gameplayOptionsModel';
 
 function MakeSwitch({
   value,
@@ -314,6 +315,62 @@ function MakeSelect<T extends string>({
   );
 }
 
+/**
+ * Inline segmented chips — a radio group with no popup of any kind.
+ * Selection applies immediately via onChange; nothing to open or dismiss.
+ */
+function SegmentedChips<T extends string>({
+  groupLabel,
+  value,
+  options,
+  onChange,
+}: {
+  groupLabel: string;
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (next: T) => void;
+}) {
+  const { theme: makeTheme } = useMakeTheme();
+  return (
+    <View
+      accessibilityRole="radiogroup"
+      accessibilityLabel={groupLabel}
+      style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}
+    >
+      {options.map((opt) => {
+        const selected = opt.value === value;
+        return (
+          <Pressable
+            key={opt.value}
+            accessibilityRole="radio"
+            accessibilityLabel={`${groupLabel}: ${opt.label}`}
+            accessibilityState={{ checked: selected }}
+            onPress={() => {
+              if (!selected) onChange(opt.value);
+            }}
+            style={({ pressed }) => ({
+              paddingVertical: 6,
+              paddingHorizontal: 12,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: selected ? makeTheme.accent : makeTheme.input.border,
+              backgroundColor: makeTheme.input.background,
+              opacity: pressed ? 0.92 : 1,
+            })}
+          >
+            <MakeText
+              weight={selected ? 'semibold' : 'regular'}
+              style={{ fontSize: 13, color: selected ? makeTheme.accent : makeTheme.text.primary }}
+            >
+              {opt.label}
+            </MakeText>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
   const { theme: makeTheme, themeType, setThemeType } = useMakeTheme();
   const { width } = useWindowDimensions();
@@ -360,12 +417,7 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
   const soundSupported = isSoundSupported();
   const hapticsSupported = isHapticsSupported();
   const zenDisabled = toggles.zenMode;
-  const hintOptions: readonly [SelectOption<HintMode>, ...SelectOption<HintMode>[]] = [
-    { value: 'direct', label: 'Direct' },
-    { value: 'logic', label: 'Logic' },
-    { value: 'assist', label: 'Assist' },
-    { value: 'escalate', label: 'Escalate' },
-  ];
+  const mistakeDisplay = getMistakeDisplay(settings);
   const themeOptions: readonly [SelectOption<typeof themeType>, ...SelectOption<typeof themeType>[]] = [
     { value: 'default', label: 'Default' },
     { value: 'light', label: 'Light' },
@@ -457,29 +509,28 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
               {/* Zen Mode toggle removed: Zen is chosen as a mode in Free Play setup, which writes the
                   same zenMode setting — keeping a second toggle here duplicated that control. */}
 
-              <View style={{ width: isLg ? '48%' : '100%', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <Lightbulb width={16} height={16} color={makeTheme.accent} />
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                    Hint Type
-                  </MakeText>
-                  <InfoHelp
-                    label="Hint Type help"
-                    text="Choose how the Hint button helps: • Direct: place a correct digit. • Logic: highlight a solvable cell and explain. • Assist: show candidates and safe numbers. • Escalate: highlight → candidates → reveal."
-                  />
+              <View style={{ width: isLg ? '48%' : '100%', gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Lightbulb width={16} height={16} color={makeTheme.accent} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <MakeText tone="secondary" style={{ fontSize: 14 }}>
+                      Hint Type
+                    </MakeText>
+                    <InfoHelp
+                      label="Hint Type help"
+                      text="Choose how the Hint button helps: • Direct: place a correct digit. • Logic: highlight a solvable cell and explain. • Assist: show candidates and safe numbers. • Escalate: highlight → candidates → reveal."
+                    />
+                  </View>
                 </View>
-                <View style={{ width: 128 }}>
-                  <MakeSelect<HintMode>
-                    label="Hint Type"
-                    accessibilityLabel="Select hint type"
-                    value={gameplay.hintMode}
-                    options={hintOptions}
-                    onChange={(hintMode) => {
-                      const next = setGameplaySettings(settings, { hintMode }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                updateLocalSettings(next);
-              }}
-                  />
-                </View>
+                <SegmentedChips
+                  groupLabel="Hint Type"
+                  value={gameplay.hintMode}
+                  options={HINT_MODE_OPTIONS}
+                  onChange={(hintMode) => {
+                    const next = setGameplaySettings(settings, { hintMode }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
+                    updateLocalSettings(next);
+                  }}
+                />
               </View>
             </View>
 
@@ -520,6 +571,87 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
                 <MakeText tone="muted" style={{ fontSize: 12 }}>
                   ∞
               </MakeText>
+              </View>
+            </View>
+
+            <View style={{ height: 1, backgroundColor: makeTheme.card.border, opacity: 0.8 }} />
+
+            {/* Mistake display (full width): inline option cards, no popup.
+                Display-only — mistake counting, lives and scoring are identical in
+                every mode, which is exactly what the help text says. */}
+            <View style={{ gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <MakeText tone="secondary" style={{ fontSize: 14 }}>
+                  Mistake display
+                </MakeText>
+                <InfoHelp
+                  label="Mistake display help"
+                  text="Choose how much the board checks while you play. This only changes what you see — a wrong entry always costs a life, and scoring is unchanged. Conflicts are visible duplicates in a row, column, box, or diagonal."
+                />
+              </View>
+              <View
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Mistake display"
+                style={{ flexDirection: isLg ? 'row' : 'column', gap: 8 }}
+              >
+                {MISTAKE_DISPLAY_OPTIONS.map((opt) => {
+                  const selected = opt.value === mistakeDisplay;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      accessibilityRole="radio"
+                      accessibilityLabel={`Mistake display: ${opt.label}`}
+                      accessibilityState={{ checked: selected }}
+                      onPress={() => {
+                        if (selected) return;
+                        const next = setGameplaySettings(
+                          settings,
+                          { mistakeDisplay: opt.value },
+                          { updatedAtMs: Date.now(), updatedByDeviceId: deviceId },
+                        );
+                        updateLocalSettings(next);
+                      }}
+                      style={({ pressed }) => ({
+                        flex: isLg ? 1 : undefined,
+                        borderWidth: 1,
+                        borderColor: selected ? makeTheme.accent : makeTheme.input.border,
+                        backgroundColor: makeTheme.input.background,
+                        borderRadius: 12,
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        gap: 4,
+                        opacity: pressed ? 0.92 : 1,
+                      })}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <MakeText
+                          weight="semibold"
+                          style={{ fontSize: 14, color: selected ? makeTheme.accent : makeTheme.text.primary }}
+                        >
+                          {opt.label}
+                        </MakeText>
+                        {opt.isDefault ? (
+                          <View
+                            style={{
+                              borderRadius: 999,
+                              borderWidth: 1,
+                              borderColor: makeTheme.card.border,
+                              paddingHorizontal: 6,
+                              paddingVertical: 1,
+                            }}
+                          >
+                            <MakeText tone="muted" style={{ fontSize: 10 }}>
+                              Default
+                            </MakeText>
+                          </View>
+                        ) : null}
+                      </View>
+                      <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16 }}>
+                        {opt.description}
+                      </MakeText>
+                    </Pressable>
+                  );
+                })}
               </View>
             </View>
           </View>

@@ -120,6 +120,28 @@ function dateKeyForUtc(year: number, month: number, day: number): string {
   return `${year}-${pad2(month)}-${pad2(day)}`;
 }
 
+/** Days in a calendar month (UTC), e.g. 31 for August, 29 for a leap-year February. */
+export function daysInCalendarMonth(m: CalendarMonth): number {
+  return daysInMonthUtc(m.year, m.month);
+}
+
+/**
+ * Completion tally for the VIEWED month — shown under the month name in the
+ * calendar header as "N/31 completed". Counts by day-key membership so stray
+ * keys from other months can never inflate the number.
+ */
+export function countMonthCompletions(args: {
+  month: CalendarMonth;
+  completedDateKeys: ReadonlySet<string>;
+}): { completedCount: number; daysInMonth: number } {
+  const daysInMonth = daysInMonthUtc(args.month.year, args.month.month);
+  let completedCount = 0;
+  for (let day = 1; day <= daysInMonth; day++) {
+    if (args.completedDateKeys.has(dateKeyForUtc(args.month.year, args.month.month, day))) completedCount++;
+  }
+  return { completedCount, daysInMonth };
+}
+
 function boundsFromAvailableKeys(args: { availableDateKeys: readonly string[]; todayKey: string }): MonthBounds {
   const { availableDateKeys, todayKey } = args;
   const max = monthFromUtcDateKey(todayKey);

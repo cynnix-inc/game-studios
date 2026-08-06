@@ -154,18 +154,38 @@ export type AudioSettings = {
 
 export type HintMode = 'direct' | 'logic' | 'assist' | 'escalate';
 
+/**
+ * Display-only preference for how mistakes are shown on the board.
+ * Mistake counting, lives, scoring and telemetry are unaffected by this setting.
+ * - 'finished': no ambient wrongness UI; the board only judges you at the end.
+ * - 'collision': rule conflicts highlight persistently; wrong-but-consistent entries flash (shipped default).
+ * - 'full': everything in 'collision' plus entries differing from the solution stay marked until corrected.
+ */
+export type MistakeDisplay = 'finished' | 'collision' | 'full';
+
+export const MISTAKE_DISPLAY_VALUES = ['finished', 'collision', 'full'] as const;
+
+export const MISTAKE_DISPLAY_DEFAULT: MistakeDisplay = 'collision';
+
 export type GameplaySettings = {
   hintMode: HintMode;
   livesLimit: number; // 0..11 (11 = infinity)
+  mistakeDisplay: MistakeDisplay;
 };
 
 const GAMEPLAY_DEFAULTS: GameplaySettings = {
   hintMode: 'direct',
   livesLimit: 11,
+  mistakeDisplay: MISTAKE_DISPLAY_DEFAULT,
 };
 
 function readHintMode(v: unknown, fallback: HintMode): HintMode {
   if (v === 'direct' || v === 'logic' || v === 'assist' || v === 'escalate') return v;
+  return fallback;
+}
+
+function readMistakeDisplay(v: unknown, fallback: MistakeDisplay): MistakeDisplay {
+  if (v === 'finished' || v === 'collision' || v === 'full') return v;
   return fallback;
 }
 
@@ -310,7 +330,16 @@ export function getGameplaySettings(settings: SudokuSettingsV1): GameplaySetting
   return {
     hintMode: readHintMode(gameplay?.hintMode, GAMEPLAY_DEFAULTS.hintMode),
     livesLimit: clampFiniteNumber(gameplay?.livesLimit, 0, 11, GAMEPLAY_DEFAULTS.livesLimit),
+    mistakeDisplay: readMistakeDisplay(gameplay?.mistakeDisplay, GAMEPLAY_DEFAULTS.mistakeDisplay),
   };
+}
+
+/**
+ * Convenience accessor: unknown/corrupt stored values and legacy saves without
+ * the field both read as the default ('collision').
+ */
+export function getMistakeDisplay(settings: SudokuSettingsV1): MistakeDisplay {
+  return getGameplaySettings(settings).mistakeDisplay;
 }
 
 export function setGameplaySettings(
@@ -322,6 +351,7 @@ export function setGameplaySettings(
   const next: GameplaySettings = {
     hintMode: readHintMode(patch.hintMode ?? current.hintMode, GAMEPLAY_DEFAULTS.hintMode),
     livesLimit: clampFiniteNumber(patch.livesLimit ?? current.livesLimit, 0, 11, GAMEPLAY_DEFAULTS.livesLimit),
+    mistakeDisplay: readMistakeDisplay(patch.mistakeDisplay ?? current.mistakeDisplay, GAMEPLAY_DEFAULTS.mistakeDisplay),
   };
 
   const extra = isObject(settings.extra) ? settings.extra : {};
@@ -337,6 +367,7 @@ export function setGameplaySettings(
         ...gameplay,
         hintMode: next.hintMode,
         livesLimit: next.livesLimit,
+        mistakeDisplay: next.mistakeDisplay,
       },
     },
   };

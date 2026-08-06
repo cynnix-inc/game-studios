@@ -69,7 +69,10 @@ test('ultimate UI: in-game menu opens and shows main sections', async ({ page })
   // Expand gameplay and verify Make-parity controls exist
   await page.getByRole('button', { name: 'Gameplay Assists' }).click();
   await expect(page.getByRole('switch', { name: 'Auto-advance' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Hint Type', exact: true })).toBeVisible();
+  // Hint mode is now inline chips and the one-time helpers are visible rows
+  // (the old 'Hint Type' dropdown-modal was removed by owner ruling).
+  await expect(page.getByRole('radio', { name: 'Direct' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check Board' })).toBeVisible();
 });
 
 test('ultimate UI: settings screen opens and grid customizer can open', async ({ page }) => {

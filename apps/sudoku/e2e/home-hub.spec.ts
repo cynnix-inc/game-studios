@@ -19,9 +19,6 @@ test('home: renders Make menu and navigates within the new screen state machine'
   await expect(page.getByRole('button', { name: 'Free Play setup' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Free Play play' })).toBeVisible();
 
-  // Journey card
-  await expect(page.getByText('Journey')).toBeVisible();
-
   // Icon tiles
   await expect(page.getByRole('button', { name: 'Leaderboard' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
@@ -43,7 +40,9 @@ test('home: renders Make menu and navigates within the new screen state machine'
   // Navigation: Daily Challenge -> daily challenges screen (calendar button)
   await page.getByRole('button', { name: 'Daily calendar' }).click();
   await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
-  await expect(page.getByText('This Week', { exact: true })).toBeVisible();
+  // The calendar is the hero now (This Week strip removed); today is pre-selected
+  // so the single Play button reads 'Play today' on a fresh profile.
+  await expect(page.getByRole('button', { name: 'Play today' })).toBeVisible();
 
   // Navigation: Leaderboard and Settings
   await page.goto('/');
@@ -55,14 +54,7 @@ test('home: renders Make menu and navigates within the new screen state machine'
   await expect(page.getByText('Settings', { exact: true })).toBeVisible();
 });
 
-test('home hub: journey buttons are disabled (coming soon)', async ({ page }) => {
-  await page.goto('/');
-
-  const journeyMap = page.getByRole('button', { name: 'Journey map' });
-  await expect(journeyMap).toHaveAttribute('aria-disabled', 'true');
-  const journeyLocked = page.getByRole('button', { name: 'Journey locked' });
-  await expect(journeyLocked).toHaveAttribute('aria-disabled', 'true');
-  await expect(page).toHaveURL(/\/$/);
-});
-
-
+// The 'journey buttons are disabled (coming soon)' test was removed with the
+// Journey card itself: a COMING SOON card with disabled buttons was vaporware
+// (owner ruling 2026-08-06). The concept lives on in the plan as the technique
+// campaign; a test returns when there is a real screen to drive.

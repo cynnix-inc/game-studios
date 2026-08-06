@@ -42,14 +42,15 @@ import { normalizePlayVariant, subVariantIdForVariant } from './game/variantRule
 import { MakeCard } from '../../components/make/MakeCard';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
 import {
+  MISTAKE_DISPLAY_DEFAULT,
   UI_SIZING_LIMITS,
   getGridHighlightSettings,
   getGameplaySettings,
+  getMistakeDisplay,
   getSettingsToggles,
   getUiSizingSettings,
   setGameplaySettings,
   setSettingsToggles,
-  type HintMode,
 } from '../../services/settingsModel';
 import { updateLocalSettings } from '../../services/settings';
 import { feedbackDigitPlaced, feedbackMistake, feedbackWin } from '../../services/audio';
@@ -68,6 +69,8 @@ import { MakeDigitPad } from '../components/MakeDigitPad';
 import { runDailyCompletion } from './game/dailyCompletionPipeline';
 import { resolveDailyRankAfterCompletion } from './game/dailyRankResolution';
 import { canCheckSelectedCell } from './game/checkHints';
+import { hintModeChips, oneTimeHelperRows } from './game/hintDrawerModel';
+import { mistakeDisplayGating, solutionWrongCells } from './game/mistakeDisplayGating';
 import { wrongEntryFlashCell } from './game/wrongEntryFlash';
 import { announceForScreenReaders, trapFocusWithin } from './game/overlayAccessibility';
 import { browserClipboardEnv, copyTextToClipboard } from './game/clipboard';
@@ -91,13 +94,6 @@ function formatDailyHeaderDate(dateKey: string | null): string | null {
   const month = months[Number(m[2]) - 1];
   if (!month) return null;
   return `${month} ${Number(m[3])}`;
-}
-
-function hintModeLabel(mode: HintMode): string {
-  if (mode === 'direct') return 'Direct';
-  if (mode === 'logic') return 'Logic';
-  if (mode === 'assist') return 'Assist';
-  return 'Escalate';
 }
 
 function Divider({ color }: { color: string }) {
@@ -767,7 +763,6 @@ export function UltimateGameScreen({
     resumeRun();
   }, [resumeRun]);
 
-  const [hintPickerOpen, setHintPickerOpen] = React.useState(false);
   const [hintCandidates, setHintCandidates] = React.useState<{ cell: number; candidates: ReadonlySet<number>; untilMs: number } | null>(null);
   // `taught` separates a real technique lesson (title is the technique's name) from the honest
   // "there is no step here" message, which is deliberately not charged as a hint.
@@ -792,21 +787,17 @@ export function UltimateGameScreen({
   React.useEffect(() => {
     if (Platform.OS !== 'web') return;
     if (typeof window === 'undefined') return;
-    if (!menuOpen && !hintPickerOpen) return;
+    if (!menuOpen) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
-      if (hintPickerOpen) {
-        setHintPickerOpen(false);
-        return;
-      }
-      if (menuOpen) closeMenu();
+      closeMenu();
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeMenu, hintPickerOpen, menuOpen]);
+  }, [closeMenu, menuOpen]);
 
   // Menu slide animation (Make: slide-down panel). Tests force reduced motion.
   const menuAnim = React.useRef(new Animated.Value(0)).current;
@@ -848,7 +839,6 @@ export function UltimateGameScreen({
   const terminalOverlayRef = React.useRef<View | null>(null);
   const autoResumeOverlayRef = React.useRef<View | null>(null);
   const menuPanelRef = React.useRef<View | null>(null);
-  const hintPickerRef = React.useRef<View | null>(null);
   const logicHintRef = React.useRef<View | null>(null);
 
   React.useEffect(() => {
@@ -868,12 +858,6 @@ export function UltimateGameScreen({
     if (!menuOpen) return;
     return trapFocusWithin(menuPanelRef.current);
   }, [menuOpen]);
-
-  React.useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    if (!hintPickerOpen) return;
-    return trapFocusWithin(hintPickerRef.current);
-  }, [hintPickerOpen]);
 
   React.useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -1004,17 +988,16 @@ export function UltimateGameScreen({
   }, [escalateStep, gameplay, hintExplainTechnique, hintRevealCellValue, hintShowCandidates, selectedIndex]);
 
   /**
-   * One-time hints from the picker (owner ruling 2026-08-05: check_selected_cell,
-   * check_whole_board, highlight_next_move). Unlike the rows above them, these are not modes for
-   * the Hint button — pressing one performs the hint once, right now.
+   * One-time helpers from the drawer (owner ruling 2026-08-05: check_selected_cell,
+   * check_whole_board, highlight_next_move). Unlike the Hint mode chips above them, these are not
+   * modes for the Hint button — pressing one performs the hint once, right now.
    *
-   * They act on the live run, and the picker sits over the pause menu, so the menu is closed
-   * (resuming the run) first — the store rightly refuses hint actions while the timer is frozen.
-   * Escalate's chain is untouched: these never advance or reset it.
+   * They act on the live run, and the drawer pauses it, so the drawer is closed (resuming the run)
+   * first — the store rightly refuses hint actions while the timer is frozen. Escalate's chain is
+   * untouched: these never advance or reset it.
    */
   const runOneShotHint = React.useCallback(
     (kind: 'check_selected_cell' | 'check_whole_board' | 'highlight_next_move') => {
-      setHintPickerOpen(false);
       if (menuOpen) closeMenu();
 
       if (kind === 'check_selected_cell') {
@@ -1049,7 +1032,7 @@ export function UltimateGameScreen({
     [closeMenu, hintCheckSelectedCell, hintCheckWholeBoard, hintHighlightNextMove, menuOpen],
   );
 
-  // The per-square check needs one of the player's own entries selected; the picker row is
+  // The per-square check needs one of the player's own entries selected; the drawer row is
   // disabled (not hidden) otherwise, so the requirement is discoverable.
   const checkCellAvailable = canCheckSelectedCell({
     selectedIndex,
@@ -1064,6 +1047,25 @@ export function UltimateGameScreen({
     gameplay?.hintMode === 'logic' ? false : gameplay?.hintMode === 'escalate' ? escalateStep > 0 : true;
   const sizing = settings ? getUiSizingSettings(settings) : null;
   const gridHighlights = settings ? getGridHighlightSettings(settings) : null;
+
+  // Mistake display (Settings-screen choice; deliberately NOT a drawer control — checking
+  // behaviour is a settings-level decision). Display-only: counting, lives, scoring and telemetry
+  // are identical in every mode. Read live from settings so a mid-run change applies immediately.
+  // Unloaded settings read as the default, which is today's shipped behaviour ('collision').
+  const mistakeDisplay = settings ? getMistakeDisplay(settings) : MISTAKE_DISPLAY_DEFAULT;
+  const displayGating = React.useMemo(() => mistakeDisplayGating(mistakeDisplay), [mistakeDisplay]);
+  // 'full' mode's persistent wrong set: one pass per board change, then Set lookups per cell —
+  // never a per-cell solution comparison on every render. Null in the other two modes.
+  const solutionWrong = React.useMemo(
+    () =>
+      solutionWrongCells({
+        gating: displayGating,
+        puzzle: puzzle as unknown as number[],
+        solution: solution as unknown as number[],
+        givensMask,
+      }),
+    [displayGating, puzzle, solution, givensMask],
+  );
 
   // --- Grid + keypad sizing ---
   // Goal (Midnight Focus layout requirement):
@@ -1508,133 +1510,6 @@ export function UltimateGameScreen({
         </Pressable>
       ) : null}
 
-      {/* Hint type picker (Make-inspired, superset-friendly) */}
-      {hintPickerOpen && settings && gameplay ? (
-        <Pressable
-          ref={hintPickerRef}
-          accessibilityRole="button"
-          accessibilityLabel="Close hint type picker"
-          onPress={() => setHintPickerOpen(false)}
-          style={{
-            position: 'absolute',
-            left: 0,
-            right: 0,
-            top: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.60)',
-            zIndex: 60,
-            justifyContent: 'center',
-            padding: 16,
-          }}
-        >
-          <Pressable
-            accessibilityRole="none"
-            onPress={(e) => e.stopPropagation()}
-            style={{ width: '100%', maxWidth: 420, alignSelf: 'center' }}
-          >
-            <MakeCard style={{ borderRadius: 16 }}>
-              <View style={{ padding: 16, gap: 10 }}>
-                <MakeText weight="bold" style={{ fontSize: 18 }}>
-                  Hint Type
-                </MakeText>
-                <MakeText tone="muted" style={{ fontSize: 12 }}>
-                  Choose how the Hint button helps you.
-                </MakeText>
-
-                <View style={{ gap: 8 }}>
-                  {(['direct', 'logic', 'assist', 'escalate'] as const).map((mode) => (
-                    <Pressable
-                      key={mode}
-                      accessibilityRole="radio"
-                      accessibilityLabel={hintModeLabel(mode)}
-                      accessibilityState={{ checked: gameplay.hintMode === mode }}
-                      onPress={() => {
-                        const next = setGameplaySettings(settings, { hintMode: mode }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                        updateLocalSettings(next);
-                        setHintPickerOpen(false);
-                      }}
-                      style={({ pressed }) => ({
-                        paddingHorizontal: 12,
-                        paddingVertical: 12,
-                        borderRadius: 12,
-                        borderWidth: 1,
-                        borderColor: gameplay.hintMode === mode ? makeTheme.accent : makeTheme.card.border,
-                        backgroundColor: makeTheme.card.background,
-                        opacity: pressed ? 0.92 : 1,
-                      })}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <MakeText weight="semibold" style={{ color: gameplay.hintMode === mode ? makeTheme.accent : makeTheme.text.primary }}>
-                          {hintModeLabel(mode)}
-                        </MakeText>
-                        <MakeText tone="muted">{gameplay.hintMode === mode ? 'Selected' : ''}</MakeText>
-                      </View>
-                    </Pressable>
-                  ))}
-                </View>
-
-                {/* One-time hints (owner ruling 2026-08-05). Not modes: each performs its hint once,
-                    immediately, resuming the game first. Same card look as the mode rows above. */}
-                <Divider color={makeTheme.card.border} />
-                <MakeText tone="muted" style={{ fontSize: 12 }}>
-                  One-time hints — used right away, each adds a score penalty like any hint.
-                </MakeText>
-                <View style={{ gap: 8 }}>
-                  {(
-                    [
-                      {
-                        kind: 'check_selected_cell' as const,
-                        label: 'Check Square',
-                        description:
-                          'Says whether the selected square is right or wrong — never the value. Needs one of your own entries selected.',
-                        disabled: !checkCellAvailable,
-                      },
-                      {
-                        kind: 'check_whole_board' as const,
-                        label: 'Check Board',
-                        description: 'Counts how many of your entries are wrong — never which ones.',
-                        disabled: false,
-                      },
-                      {
-                        kind: 'highlight_next_move' as const,
-                        label: 'Show Next Move',
-                        description: 'Selects the square where the next move is. No explanation — that is the Logic hint.',
-                        disabled: false,
-                      },
-                    ]
-                  ).map((opt) => (
-                    <Pressable
-                      key={opt.kind}
-                      accessibilityRole="button"
-                      accessibilityLabel={opt.label}
-                      accessibilityState={{ disabled: opt.disabled }}
-                      disabled={opt.disabled}
-                      onPress={() => runOneShotHint(opt.kind)}
-                      style={({ pressed }) => ({
-                        paddingHorizontal: 12,
-                        paddingVertical: 12,
-                        borderRadius: 12,
-                        borderWidth: 1,
-                        borderColor: makeTheme.card.border,
-                        backgroundColor: makeTheme.card.background,
-                        opacity: opt.disabled ? 0.55 : pressed ? 0.92 : 1,
-                      })}
-                    >
-                      <MakeText weight="semibold" style={{ color: makeTheme.text.primary }}>
-                        {opt.label}
-                      </MakeText>
-                      <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16, marginTop: 2 }}>
-                        {opt.description}
-                      </MakeText>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            </MakeCard>
-          </Pressable>
-        </Pressable>
-      ) : null}
-
       {/* Logic hint overlay (Make: Logic) */}
       {hintLogic ? (
         <Pressable
@@ -1899,41 +1774,93 @@ export function UltimateGameScreen({
                         }}
                       />
 
+                      {/* Hint mode: four segmented chips, inline (the old "Hint Type" fake dropdown
+                          opened a modal picker — three layers to change one setting). One hint
+                          button, one behaviour; the current mode is visibly selected. Persistence
+                          is unchanged: setGameplaySettings → updateLocalSettings. */}
                       <View style={{ gap: 8 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                            <Lightbulb width={14} height={14} color={makeTheme.accent} />
-                            <MakeText weight="semibold" tone="secondary">
-                              Hint Type
-                            </MakeText>
-                            <MenuInfoHelp
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <Lightbulb width={14} height={14} color={makeTheme.accent} />
+                          <MakeText weight="semibold" tone="secondary">
+                            Hint mode
+                          </MakeText>
+                          <MenuInfoHelp
                             theme={makeTheme}
-                              label="Hint Type help"
-                              text="Choose how Hint helps: Direct places a correct digit. Logic highlights a solvable cell. Assist shows candidates and safe numbers. Escalate steps through help levels."
-                            />
-                          </View>
+                            label="Hint mode help"
+                            text="Choose how Hint helps: Direct places a correct digit. Logic highlights a solvable cell. Assist shows candidates and safe numbers. Escalate steps through help levels."
+                          />
                         </View>
 
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Hint Type"
-                          onPress={() => setHintPickerOpen(true)}
-                          style={({ pressed }) => ({
-                            height: 40,
-                            borderRadius: 10,
-                            borderWidth: 1,
-                            borderColor: makeTheme.card.border,
-                            backgroundColor: makeTheme.card.background,
-                            paddingHorizontal: 12,
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            opacity: pressed ? 0.92 : 1,
-                          })}
-                        >
-                          <MakeText tone="secondary">{hintModeLabel(gameplay.hintMode)}</MakeText>
-                          <ChevronDown width={16} height={16} color={makeTheme.text.muted} />
-                        </Pressable>
+                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                          {hintModeChips(gameplay.hintMode).map((chip) => (
+                            <Pressable
+                              key={chip.mode}
+                              accessibilityRole="radio"
+                              accessibilityLabel={chip.label}
+                              accessibilityState={{ checked: chip.selected }}
+                              onPress={() => {
+                                const next = setGameplaySettings(settings, { hintMode: chip.mode }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
+                                updateLocalSettings(next);
+                              }}
+                              style={({ pressed }) => ({
+                                flex: 1,
+                                height: 36,
+                                borderRadius: 10,
+                                borderWidth: 1,
+                                borderColor: chip.selected ? makeTheme.accent : makeTheme.card.border,
+                                backgroundColor: makeTheme.card.background,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                opacity: pressed ? 0.92 : 1,
+                              })}
+                            >
+                              <MakeText
+                                weight="semibold"
+                                style={{ fontSize: 12, color: chip.selected ? makeTheme.accent : makeTheme.text.secondary }}
+                              >
+                                {chip.label}
+                              </MakeText>
+                            </Pressable>
+                          ))}
+                        </View>
+                      </View>
+
+                      {/* One-time helpers: visible rows, not nested behind a picker. Each acts
+                          immediately (runOneShotHint closes the drawer, resuming the run, first). */}
+                      <Divider color={makeTheme.card.border} />
+                      <View style={{ gap: 8 }}>
+                        <MakeText weight="semibold" tone="secondary">
+                          One-time helpers
+                        </MakeText>
+                        <MakeText tone="muted" style={{ fontSize: 12 }}>
+                          Used right away — each adds a score penalty like any hint.
+                        </MakeText>
+                        {oneTimeHelperRows({ checkCellAvailable }).map((row) => (
+                          <Pressable
+                            key={row.kind}
+                            accessibilityRole="button"
+                            accessibilityLabel={row.label}
+                            accessibilityState={{ disabled: row.disabled }}
+                            disabled={row.disabled}
+                            onPress={() => runOneShotHint(row.kind)}
+                            style={({ pressed }) => ({
+                              paddingHorizontal: 12,
+                              paddingVertical: 10,
+                              borderRadius: 12,
+                              borderWidth: 1,
+                              borderColor: makeTheme.card.border,
+                              backgroundColor: makeTheme.card.background,
+                              opacity: row.disabled ? 0.55 : pressed ? 0.92 : 1,
+                            })}
+                          >
+                            <MakeText weight="semibold" style={{ color: makeTheme.text.primary }}>
+                              {row.label}
+                            </MakeText>
+                            <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16, marginTop: 2 }}>
+                              {row.description}
+                            </MakeText>
+                          </Pressable>
+                        ))}
                       </View>
                     </View>
                   )}
@@ -2160,17 +2087,28 @@ export function UltimateGameScreen({
                   hintCandidates={
                     hintCandidates && selectedIndex != null && hintCandidates.cell === selectedIndex ? { cell: hintCandidates.cell, candidates: hintCandidates.candidates } : null
                   }
-                  showConflicts
+                  // Mistake display gates what wrongness is SHOWN (mistakeDisplayGating.ts);
+                  // counting, lives and scoring are untouched by all three modes.
+                  showConflicts={displayGating.showConflicts}
                   // Wrong-entry flash: paints the cell whose counted mistake just happened via the
                   // grid's own error treatment, until the store retires it (~1.5s) or the entry is
                   // undone/corrected — whichever comes first. Steady highlight, no animation, so it
-                  // is identical under reduced motion.
-                  flashCell={wrongEntryFlashCell({
-                    flash: wrongEntryFlash,
-                    puzzle: puzzle as unknown as number[],
-                    solution: solution as unknown as number[],
-                    givensMask,
-                  })}
+                  // is identical under reduced motion. Gated off in 'finished' (no ambient
+                  // wrongness UI) and in 'full' (the same cell is already persistently marked via
+                  // errorCells — persistent supersedes the flash, explicitly).
+                  flashCell={
+                    displayGating.flashEnabled
+                      ? wrongEntryFlashCell({
+                          flash: wrongEntryFlash,
+                          puzzle: puzzle as unknown as number[],
+                          solution: solution as unknown as number[],
+                          givensMask,
+                        })
+                      : null
+                  }
+                  // 'full' mode only: every entry that differs from the solution stays marked with
+                  // the same error treatment until corrected. Null in the other modes.
+                  errorCells={solutionWrong}
                   highlightContrast={gridHighlights?.highlightContrast}
                   highlightAssistance={gridHighlights?.highlightAssistance}
                   onSelectCell={(i) => {

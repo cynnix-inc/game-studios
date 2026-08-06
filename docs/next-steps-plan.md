@@ -106,7 +106,35 @@ out of the roadmap until something demands them.
 with uniqueness, rule enforcement, conflict highlighting, honest difficulty
 copy, tests, no chooser options that do not exist.
 
-## 8. Generator hardening — status: done
+## 8. Journey = technique campaign (marquee, post-retention-release, ~2–3 weeks)
+
+The Journey card on the home menu was a "COMING SOON" promise with nothing
+behind it — disabled buttons, no content, no plan. It's been removed (see
+Owner rulings below and `docs/sudoku-future-work.md`). This is what Journey
+should actually become, once it's built for real.
+
+**Concept:** a progression map organized by solving technique, not by
+difficulty tier — the pattern sudoku.coach calls "Campaign": roughly 47
+technique-gated chapters, each unlocked by demonstrating (or being taught) the
+technique it covers. Our 20-technique teaching solver already certifies which
+technique a puzzle requires and can explain a hint in those terms — nothing
+else in the market is positioned to power this as directly as we are.
+
+The cheap version of this idea — a monthly trophy/badge for logging in or
+finishing puzzles — isn't Journey's job. That folds into item 2 (Real
+achievements) instead, which is scoped to trigger data that already exists.
+
+**Honest scope:** ~2–3 weeks, and it needs design before any code — chapter
+structure, unlock rules, how a chapter maps to puzzle selection, and how it
+reads visually all need to be worked out first. Sequence after the retention
+release (onboarding → achievements → archive cap) and technique rating for X,
+since X's technique set should be complete before a technique-organized map
+ships.
+
+⚖ **Needs Neil:** whether this is the next big engine-adjacent push after X
+rating, and any early opinion on chapter structure before design starts.
+
+## 9. Generator hardening — status: done
 
 Asked and answered with evidence (all shipped over the last two days):
 - Unique solution enforced on EVERY generation path; the last legacy entry
@@ -160,3 +188,17 @@ docs-vs-code audit:
 - **App store / native: UNDECIDED.** Native items (audio/haptics via Expo
   modules, Apple sign-in, store packaging) stay parked; this answers §5's
   open question with "not yet decided", not "no".
+
+## Owner rulings — batch 2 (2026-08-06)
+
+From the same day, covering the UX batch reviewed via screenshots plus a
+competitive-research briefing (Sudoku.com / sudoku.coach):
+
+- **Daily screen restructure: APPROVED.**
+- **Hint UI restructure: APPROVED.**
+- **Three-way mistake display: APPROVED**, with `collision` as the default.
+- **Journey card: REMOVED.** The home-menu "Journey — COMING SOON" card was
+  disabled buttons and a promise with nothing behind it — a no-vaporware
+  violation. Deleted outright; the concept moves to the plan as item 8,
+  "Journey = technique campaign," to be built for real post-retention-release.
+  Detail in `docs/sudoku-future-work.md`.

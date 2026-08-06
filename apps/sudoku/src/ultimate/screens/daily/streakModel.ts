@@ -5,8 +5,8 @@
  *
  * 1. Completing TODAY's daily counts immediately. (The old walk started at
  *    yesterday, so a freshly completed daily showed "Streak: 0".)
- * 2. Playing an ARCHIVE day does NOT count. The calendar promises
- *    "Tap past days to play as archive (won't affect streak)", so a day only
+ * 2. Playing an ARCHIVE day does NOT count. The screen promises, under the
+ *    Play button, "Plays as archive (won't affect streak)", so a day only
  *    counts when it was completed during its own UTC day — which is exactly
  *    what `completedAtMs` records.
  *

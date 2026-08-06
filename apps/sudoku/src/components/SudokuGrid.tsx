@@ -254,6 +254,7 @@ export function SudokuGrid({
   hintCandidates,
   showConflicts,
   flashCell,
+  errorCells,
   highlightContrast,
   highlightAssistance,
   onSelectCell,
@@ -301,6 +302,14 @@ export function SudokuGrid({
    * caller; this component just paints the current frame.
    */
   flashCell?: number | null;
+  /**
+   * Persistently marked cells (mistake display 'full': entries that differ from the solution —
+   * see mistakeDisplayGating.ts). Same union as flashCell: rendered through the conflict path so
+   * the treatment is pixel-identical (board.errorCell ground + board.errorDigit), and the cell's
+   * accessibility label carries the same conflict phrase a sighted player's red conveys. The set
+   * is computed once per board change by the caller; cells only do a membership lookup here.
+   */
+  errorCells?: ReadonlySet<number> | null;
   /**
    * Make GridCustomizer: 0=Off, 100=Normal, 150=High, 200=Max
    */
@@ -531,7 +540,7 @@ export function SudokuGrid({
                             highlightRowCol={effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
                             highlightBox={effectiveHighlightAssistance && selectedIndex != null && highlights.box.has(i)}
                             highlightSameValue={effectiveHighlightAssistance && selectedIndex != null && highlights.sameValue.has(i)}
-                            hasConflict={!!conflicts?.has(i) || flashCell === i}
+                            hasConflict={!!conflicts?.has(i) || flashCell === i || !!errorCells?.has(i)}
                             isRightEdge={isRightEdge}
                             isBottomEdge={isBottomEdge}
                             given={!!givensMask[i]}
