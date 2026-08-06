@@ -8,7 +8,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const appRoot = path.resolve(__dirname, '..');
-const distDir = path.join(appRoot, 'dist');
+// The e2e build lives in its OWN directory. It used to share apps/sudoku/dist
+// with the deploy artifact, and an e2e run would silently replace a clean
+// deploy build with an instrumented one (same JS hash — the injection is
+// HTML-only), which shipped test flags to staging on 2026-08-06 and suppressed
+// the onboarding intro for real visitors. Separate directories make that
+// mistake structurally impossible.
+const distDir = path.join(appRoot, 'dist-e2e');
 
 const PORT_MOCK = Number(process.env.SUDOKU_E2E_MOCK_PORT ?? '4400');
 const PORT_WEB = Number(process.env.SUDOKU_E2E_WEB_PORT ?? '4401');
@@ -268,7 +274,7 @@ async function exportWebOrDie(env) {
     // IMPORTANT: clear Metro bundler cache so EXPO_PUBLIC_* changes are reflected in the output.
     // `shell: true` is required on Windows: corepack resolves to corepack.cmd, and since the
     // CVE-2024-27980 fix Node refuses to spawn .cmd/.bat without a shell.
-    const child = spawn('corepack', ['pnpm', 'exec', 'expo', 'export', '-p', 'web', '--output-dir', 'dist', '-c'], {
+    const child = spawn('corepack', ['pnpm', 'exec', 'expo', 'export', '-p', 'web', '--output-dir', 'dist-e2e', '-c'], {
       cwd: appRoot,
       env,
       stdio: 'inherit',

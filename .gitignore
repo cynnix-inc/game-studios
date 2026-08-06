@@ -4,6 +4,7 @@ node_modules
 .expo
 .expo-shared
 dist
+dist-e2e
 build
 lib
 .DS_Store
