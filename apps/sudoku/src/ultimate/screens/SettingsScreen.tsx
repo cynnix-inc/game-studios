@@ -514,16 +514,16 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
                   <Lightbulb width={16} height={16} color={makeTheme.accent} />
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                     <MakeText tone="secondary" style={{ fontSize: 14 }}>
-                      Hint Type
+                      Hint mode
                     </MakeText>
                     <InfoHelp
-                      label="Hint Type help"
+                      label="Hint mode help"
                       text="Choose how the Hint button helps: • Direct: place a correct digit. • Logic: highlight a solvable cell and explain. • Assist: show candidates and safe numbers. • Escalate: highlight → candidates → reveal."
                     />
                   </View>
                 </View>
                 <SegmentedChips
-                  groupLabel="Hint Type"
+                  groupLabel="Hint mode"
                   value={gameplay.hintMode}
                   options={HINT_MODE_OPTIONS}
                   onChange={(hintMode) => {
