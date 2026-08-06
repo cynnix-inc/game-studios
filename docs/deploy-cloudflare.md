@@ -73,3 +73,29 @@ which Expo copies from `apps/sudoku/public/`:
 
 These replace the old `apps/sudoku/netlify.toml`, which is gone. The gate
 tests in `packages/sudoku-mvp-gate` assert all of the above.
+
+
+## Known failure mode: poisoned immutable cache on a fresh asset (seen 2026-08-06)
+
+For a brief window right after a deploy, an edge PoP can answer a brand-new
+`/_expo/static/...` URL with the SPA HTML fallback (the asset has not propagated
+yet). Our own `_headers` rule then stamps that WRONG response with
+`Cache-Control: immutable, max-age=1y` — the headers apply by PATH, not by what
+the response actually was. Result: the entry JS URL serves `text/html` from
+cache for up to a year on that PoP, the app white-screens with a console error
+("Refused to execute script ... MIME type ('text/html')"), and the deploy token
+CANNOT purge (it lacks cache-purge permission).
+
+Detection: `curl -I` alone can lie — the poisoned entry is per-variant, so test
+with browser-like headers:
+`curl -sI -H "Accept-Encoding: br, gzip" -H "User-Agent: Mozilla/5.0 Chrome" <entry.js URL>`
+and require `content-type: application/javascript`. The post-deploy check MUST
+do this against the custom domain, not just compare the index hash.
+
+Recovery without purge permission: force a NEW content hash so index.html points
+at a URL the race never touched — bump `expo.version` in apps/sudoku/app.json
+(a legitimate release marker that changes bundle bytes), rebuild, redeploy.
+
+Prevention: after every deploy, verify BOTH (a) the index references the new
+entry hash and (b) the entry JS itself returns application/javascript under
+browser-like headers, before calling the deploy done.
