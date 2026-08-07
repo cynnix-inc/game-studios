@@ -27,6 +27,7 @@ export type OnboardingFlags = {
   ruleCardSudokuXSeen: boolean;
   ruleCardWindokuSeen: boolean;
   ruleCardEvenOddSeen: boolean;
+  ruleCardKillerSeen: boolean;
 };
 
 export const FLAGS_NONE_SEEN: OnboardingFlags = {
@@ -37,6 +38,7 @@ export const FLAGS_NONE_SEEN: OnboardingFlags = {
   ruleCardSudokuXSeen: false,
   ruleCardWindokuSeen: false,
   ruleCardEvenOddSeen: false,
+  ruleCardKillerSeen: false,
 };
 
 export const FLAGS_ALL_SEEN: OnboardingFlags = {
@@ -47,6 +49,7 @@ export const FLAGS_ALL_SEEN: OnboardingFlags = {
   ruleCardSudokuXSeen: true,
   ruleCardWindokuSeen: true,
   ruleCardEvenOddSeen: true,
+  ruleCardKillerSeen: true,
 };
 
 /** Pure: coerce whatever was stored into flags. Anything not a plain `true` reads as "not seen". */
@@ -61,6 +64,7 @@ export function parseOnboardingFlags(raw: unknown): OnboardingFlags {
     ruleCardSudokuXSeen: o.ruleCardSudokuXSeen === true,
     ruleCardWindokuSeen: o.ruleCardWindokuSeen === true,
     ruleCardEvenOddSeen: o.ruleCardEvenOddSeen === true,
+    ruleCardKillerSeen: o.ruleCardKillerSeen === true,
   };
 }
 

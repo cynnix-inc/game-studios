@@ -152,6 +152,22 @@ const EVEN_ODD_DESCRIPTIONS: Record<UltimateDifficulty, string> = {
   ultimate: 'The fewest clues we generate for Even/Odd.',
 };
 
+/**
+ * Killer tier descriptions. These describe CAGE SHAPE and nothing else, because that is the only
+ * thing measurably different between Killer tiers: the singles probe that characterises every
+ * other variant solves 100% of the easiest cage shape and 0% of every harder one, so there is no
+ * gradient to quote and no claim to make. Clue counts are not mentioned either — a Killer board
+ * has no given digits at all.
+ */
+const KILLER_DESCRIPTIONS: Record<UltimateDifficulty, string> = {
+  novice: 'Mostly pairs, and plenty of single-square cages that hand you the digit.',
+  skilled: 'Small cages, a few giveaways left.',
+  advanced: 'Cages of two and three. The giveaways mostly gone.',
+  expert: 'Cages up to four. Little is handed to you.',
+  fiendish: 'Bigger cages, fewer of them.',
+  ultimate: 'The largest, loosest cages we build.',
+};
+
 export function UltimateFreePlaySetupScreen({
   selectedVariant,
   onBack,
@@ -174,6 +190,7 @@ export function UltimateFreePlaySetupScreen({
   const isSudokuX = playVariant === 'sudoku-x';
   const isWindoku = playVariant === 'windoku';
   const isEvenOdd = playVariant === 'even-odd';
+  const isKiller = playVariant === 'killer';
   const variantExtraRule = extraRuleLine(playVariant);
   const settings = useSettingsStore((s) => s.settings);
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
@@ -318,6 +335,13 @@ export function UltimateFreePlaySetupScreen({
               solution.
             </MakeText>
           ) : null}
+          {isKiller ? (
+            <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 17, marginBottom: 10 }}>
+              Killer boards start completely empty — the cages are the puzzle. These tiers are set
+              by cage shape, not by a clue count and not by which solving techniques a board needs:
+              bigger, looser cages hand you less. Every board has exactly one solution.
+            </MakeText>
+          ) : null}
           {isEvenOdd ? (
             <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 17, marginBottom: 10 }}>
               Even/Odd tiers are set by how many clues you start with, not by which solving
@@ -335,14 +359,21 @@ export function UltimateFreePlaySetupScreen({
               // the same tier names are much higher and would be plainly wrong here: the two
               // diagonals are extra constraint, so a classic clue count makes a far easier board.
               const exactClues = exactCluesForVariantDifficulty(playVariant, d.level);
-              const cluesLabel = exactClues == null ? d.clues : String(exactClues);
+              // Killer has no given digits, so a clue count would be a lie; the card shows cage shape instead.
+              // The pill reads as a whole phrase, so Killer supplies its own rather than having
+              // " clues" appended to a count it does not have.
+              const cluesPill = isKiller
+                ? 'no starting digits'
+                : `${exactClues == null ? d.clues : String(exactClues)} clues`;
               const description = isSudokuX
                 ? SUDOKU_X_DESCRIPTIONS[d.level]
                 : isWindoku
                   ? WINDOKU_DESCRIPTIONS[d.level]
                   : isEvenOdd
                     ? EVEN_ODD_DESCRIPTIONS[d.level]
-                    : d.description;
+                    : isKiller
+                      ? KILLER_DESCRIPTIONS[d.level]
+                      : d.description;
               return (
                 <Pressable
                   key={d.level}
@@ -398,7 +429,7 @@ export function UltimateFreePlaySetupScreen({
                           }}
                         >
                           <MakeText tone="muted" style={{ fontSize: 11, fontVariant: ['tabular-nums'] }}>
-                            {cluesLabel} clues
+                            {cluesPill}
                           </MakeText>
                         </View>
                       </View>

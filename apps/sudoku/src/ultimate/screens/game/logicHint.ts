@@ -70,7 +70,7 @@ import {
  */
 
 /** The board rule sets this module can explain. Structurally the play surface's `PlayVariant`. */
-export type LogicHintVariant = 'classic' | 'sudoku-x' | 'windoku' | 'even-odd';
+export type LogicHintVariant = 'classic' | 'sudoku-x' | 'windoku' | 'even-odd' | 'killer';
 
 /**
  * A house the solver can reason inside. `dmain`/`danti` are the Sudoku X diagonals and are the
@@ -889,6 +889,20 @@ const UNAVAILABLE_EVEN_ODD: Readonly<Record<LogicHintUnavailableReason, Techniqu
   },
 };
 
+/** `variant_unrated` for a Killer board. Same refusal as Even/Odd, different reason to explain. */
+const UNAVAILABLE_KILLER: Readonly<Record<LogicHintUnavailableReason, TechniqueExplanation>> = {
+  ...UNAVAILABLE,
+  variant_unrated: {
+    title: 'Logic hints are not ready for Killer yet',
+    body:
+      'This trainer reasons about rows, columns and boxes. It has no notion of a cage at all, so ' +
+      'on a Killer board it cannot see the very thing that makes the puzzle solvable — and it ' +
+      'will not guess. Every other hint works normally: Assist shows the candidates for a square ' +
+      'with the cage totals already taken into account, Direct fills one in, and the checks tell ' +
+      'you whether what you have entered so far is right.',
+  },
+};
+
 /**
  * The player-facing copy for the "no step" outcomes, exported so it can be checked against
  * what the engine can actually do. The `beyond_engine` sentence enumerates the techniques this
@@ -907,6 +921,7 @@ export function logicHintUnavailableCopy(
   if (variant === 'sudoku-x') return UNAVAILABLE_SUDOKU_X[reason];
   if (variant === 'windoku') return UNAVAILABLE_WINDOKU[reason];
   if (variant === 'even-odd') return UNAVAILABLE_EVEN_ODD[reason];
+  if (variant === 'killer') return UNAVAILABLE_KILLER[reason];
   return UNAVAILABLE[reason];
 }
 
@@ -942,14 +957,19 @@ export function findLogicHint(args: {
 }): LogicHintOutcome {
   const puzzle = args.puzzle;
   const variant: LogicHintVariant =
-    args.variant === 'sudoku-x' || args.variant === 'windoku' || args.variant === 'even-odd'
+    args.variant === 'sudoku-x' ||
+    args.variant === 'windoku' ||
+    args.variant === 'even-odd' ||
+    args.variant === 'killer'
       ? args.variant
       : 'classic';
 
   // Refused before the board is even read: there is no rater for this variant, and rating it with
   // classic geometry would let unique-rectangle logic fire on a board with many classic solutions
   // — an unsound elimination sold as a hint. See UNAVAILABLE_EVEN_ODD.
-  if (variant === 'even-odd') return unavailable('variant_unrated', variant);
+  // Killer is refused for the same reason and one more: the rater has no notion of a cage at all,
+  // so it would not even see the constraint that makes these boards solvable.
+  if (variant === 'even-odd' || variant === 'killer') return unavailable('variant_unrated', variant);
 
   let result: ReturnType<typeof rate>;
   try {

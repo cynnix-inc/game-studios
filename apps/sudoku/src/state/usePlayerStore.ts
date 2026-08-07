@@ -18,6 +18,7 @@ import {
   type Grid,
   type HintType,
   type RunTimer,
+  type KillerCages,
   type SudokuMove,
 } from '@cynnix-studios/sudoku-core';
 
@@ -38,10 +39,12 @@ import {
   isVariantSolved,
   normalizePlayVariant,
   subVariantIdForVariant,
+  type VariantContext,
 } from '../ultimate/screens/game/variantRules';
 import { loadDailyByDateKey, type DailyLoadUnavailable } from '../services/daily';
 import { writeLastFreePlaySetup } from '../services/lastFreePlaySetup';
 import { freePlayPacksService } from '../services/freeplayPacks';
+import { getKillerPuzzle } from '../services/killerPacks';
 import { createClientSubmissionId } from '../services/leaderboard';
 import { recordRunAbandoned, recordRunCompleted, recordRunStarted } from '../services/stats';
 import { useSettingsStore } from './useSettingsStore';
@@ -85,6 +88,15 @@ type SudokuState = {
   // For future variants/subtypes (classic sizes, killer, etc) and stats bucketing.
   variantId: string;
   subVariantId: string | null;
+  /**
+   * Killer cage layout, null on every other variant.
+   *
+   * Unlike Even/Odd's parity marks these CANNOT be derived from the solution — the cages are the
+   * puzzle — so they are real state and are persisted with the save. A Killer save that lost them
+   * would restore as an unplayable board.
+   */
+  killerCages: KillerCages | null;
+  killerCageOf: ReadonlyArray<number> | null;
   runId: string;
   statsStartedCounted: boolean;
   zenModeAtStart: boolean | null;
@@ -374,6 +386,14 @@ const initial = (() => {
   }
 })();
 
+/**
+ * The per-puzzle data the rules functions need beyond the grid. Killer's cages come from state
+ * (they are the puzzle); Even/Odd's parity marks are derived where they are used.
+ */
+function variantCtx(state: { killerCages: KillerCages | null; killerCageOf: ReadonlyArray<number> | null }): VariantContext {
+  return { cages: state.killerCages, cageOf: state.killerCageOf };
+}
+
 export const usePlayerStore = create<SudokuState>((set, get) => {
   // Zen is a Free Play modifier, not a global preference: the saved toggle is filtered through
   // zenActiveFor so Daily (and Journey) play by their own rules regardless of what is saved.
@@ -481,6 +501,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   dailySource: null,
 
   variantId: 'classic',
+  killerCages: null,
+  killerCageOf: null,
   subVariantId: 'classic:9x9',
   runId: newRunId(),
   statsStartedCounted: false,
@@ -531,8 +553,14 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
           ? generateWindokuPuzzleForPlay(difficulty)
           : variant === 'even-odd'
             ? generateEvenOddPuzzleForPlay(difficulty)
-            : freePlayPacksService.getPuzzleSync(difficulty);
+            : // Killer is the one variant that cannot generate on the device fast enough (the
+              // hardest tier measured ~13s), so it is served from pre-generated packs.
+              variant === 'killer'
+              ? getKillerPuzzle(difficulty)
+              : freePlayPacksService.getPuzzleSync(difficulty);
     const givensMask = pick.puzzle.map((v) => v !== 0);
+    // Narrowed once here rather than at each use: only the Killer selection carries cages.
+    const killerPick = variant === 'killer' ? (pick as ReturnType<typeof getKillerPuzzle>) : null;
     const nowMs = Date.now();
     const mode = meta?.mode ?? 'free';
     // The sub-variant always describes the rule actually in play. The nav layer passes a classic
@@ -545,6 +573,10 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       dailySource: null,
       variantId: variant,
       subVariantId,
+      // Cages only exist on Killer; every other board clears them so a previous Killer run cannot
+      // leave its layout drawn over the next puzzle.
+      killerCages: killerPick?.cages ?? null,
+      killerCageOf: killerPick?.cageOf ?? null,
       runId: newRunId(),
       statsStartedCounted: false,
       zenModeAtStart: null,
@@ -615,6 +647,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       dailyLoad: { status: 'ready' },
       dailySource: res.source,
       variantId: 'classic',
+      killerCages: null,
+      killerCageOf: null,
       subVariantId: 'classic:9x9',
       runId: newRunId(),
       statsStartedCounted: false,
@@ -782,7 +816,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     // (Unlocks victory UI + daily submission flows.)
     // Variant-aware: Sudoku X checks both diagonals too, so a full board that breaks a diagonal
     // cannot claim a win.
-    const solved = isVariantSolved({ variant: normalizePlayVariant(get().variantId), puzzle: nextPuzzle, solution });
+    const solved = isVariantSolved({ variant: normalizePlayVariant(get().variantId), puzzle: nextPuzzle, solution, ctx: variantCtx(get()) });
     if (solved) {
       get().markCompleted({ clientSubmissionId: createClientSubmissionId(), completedAtMs: ts, nowMs: ts });
     }
@@ -995,7 +1029,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       redoStack: [],
     });
 
-    const solved = isVariantSolved({ variant: normalizePlayVariant(get().variantId), puzzle: next, solution });
+    const solved = isVariantSolved({ variant: normalizePlayVariant(get().variantId), puzzle: next, solution, ctx: variantCtx(get()) });
     if (solved) {
       get().markCompleted({ clientSubmissionId: createClientSubmissionId(), completedAtMs: ts, nowMs: ts });
     }
@@ -1014,7 +1048,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     // Variant-aware: on a Sudoku X board the classic candidate set would offer digits the diagonals
     // forbid — a hint the player pays a score penalty for that then walks them into a mistake.
     const candidates = new Set<number>(
-      candidatesForVariantCell(normalizePlayVariant(variantId), puzzle as unknown as number[], selectedIndex),
+      candidatesForVariantCell(normalizePlayVariant(variantId), puzzle as unknown as number[], selectedIndex, variantCtx(get())),
     );
     if (candidates.size === 0) return null;
 

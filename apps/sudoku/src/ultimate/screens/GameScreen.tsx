@@ -943,9 +943,13 @@ export function UltimateGameScreen({
         ? 'Windoku'
         : variant === 'even-odd'
           ? 'Even/Odd'
-          : 'Classic';
+          : variant === 'killer'
+            ? 'Killer'
+            : 'Classic';
   const variantExtraRule = extraRuleLine(variant);
   // Derived from the solution, never stored — see parityMarksFor. Null off Even/Odd.
+  const killerCages = usePlayerStore((s) => s.killerCages);
+  const killerCageOf = usePlayerStore((s) => s.killerCageOf);
   const parityMarks = React.useMemo(
     () => parityMarksFor(variant, solution as unknown as number[]),
     [variant, solution],
@@ -2184,6 +2188,8 @@ export function UltimateGameScreen({
                   givensMask={givensMask}
                   variant={variant}
                   parityMarks={parityMarks}
+                  cages={killerCages}
+                  cageOf={killerCageOf}
                   notes={notes}
                   notesMode={notesMode}
                   selectedIndex={selectedIndex}

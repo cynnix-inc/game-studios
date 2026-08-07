@@ -25,6 +25,9 @@ import {
   generateEvenOddPuzzleForPlay,
   generateSudokuXPuzzle,
   generateWindokuPuzzleForPlay,
+  cageAccessibilityPhrase,
+  cageEdgeFlags,
+  cageSumLabelForCell,
   isEvenCell,
   isVariantSolved,
   normalizePlayVariant,
@@ -70,7 +73,7 @@ describe('normalizePlayVariant', () => {
     expect(normalizePlayVariant(undefined)).toBe('classic');
     expect(normalizePlayVariant(null)).toBe('classic');
     expect(normalizePlayVariant('')).toBe('classic');
-    expect(normalizePlayVariant('killer')).toBe('classic');
+    expect(normalizePlayVariant('jigsaw')).toBe('classic');
     expect(normalizePlayVariant('sudoku-x-single-diagonal')).toBe('classic');
     expect(normalizePlayVariant('SUDOKU-X')).toBe('classic');
     expect(normalizePlayVariant('WINDOKU')).toBe('classic');
@@ -689,7 +692,7 @@ describe('Even/Odd: the app-side rule wiring', () => {
     // An otherwise empty board: nothing to clash with, so only the parity rule can fire.
     const board = Array.from({ length: 81 }, () => 0);
     board[0] = marks[0] ? 1 : 2;
-    const conflicts = conflictCellsForVariant('even-odd', board, marks);
+    const conflicts = conflictCellsForVariant('even-odd', board, { parityMarks: marks });
     expect(conflicts.has(0)).toBe(true);
     // Classic would see nothing wrong at all — this is the variant's own rule doing the work.
     expect(conflictCellsForVariant('classic', board).has(0)).toBe(false);
@@ -699,7 +702,7 @@ describe('Even/Odd: the app-side rule wiring', () => {
     const board = generated.puzzle.slice();
     for (let i = 0; i < 81; i++) {
       if (board[i] !== 0) continue;
-      for (const d of candidatesForVariantCell('even-odd', board, i, marks)) {
+      for (const d of candidatesForVariantCell('even-odd', board, i, { parityMarks: marks })) {
         expect(d % 2 === 0).toBe(marks[i]);
       }
     }
@@ -731,5 +734,100 @@ describe('Even/Odd: the app-side rule wiring', () => {
     // Off-variant, nothing is marked or announced.
     expect(isEvenCell('classic', marks, evenCell)).toBe(false);
     expect(parityAccessibilityPhrase('classic', marks, evenCell)).toBe('');
+  });
+});
+
+describe('Killer: the app-side rule wiring', () => {
+  // A hand-built two-cell cage board, so the assertions do not depend on pack contents.
+  const cages = [
+    { cells: [0, 1], sum: 5 },
+    { cells: [2, 11], sum: 10 },
+  ];
+  const cageOf = Array.from({ length: 81 }, (_, i) =>
+    i === 0 || i === 1 ? 0 : i === 2 || i === 11 ? 1 : -1,
+  );
+
+  it('is a playable variant with its own stats bucket', () => {
+    expect(normalizePlayVariant('killer')).toBe('killer');
+    expect(subVariantIdForVariant('killer')).toBe('killer:cages');
+    expect(normalizePlayVariant('killer')).not.toBe('classic');
+  });
+
+  it('states both halves of the rule — the sum AND the no-repeat', () => {
+    const line = extraRuleLine('killer');
+    expect(line).toBe(
+      'Each dotted cage adds up to the small number in its corner, and no digit repeats inside a cage.',
+    );
+  });
+
+  it('advertises no clue count, because a Killer board has no given digits', () => {
+    for (const d of ['novice', 'expert', 'ultimate'] as const) {
+      expect(exactCluesForVariantDifficulty('killer', d)).toBeNull();
+    }
+  });
+
+  it('draws a cage border exactly where the neighbour is a different cage', () => {
+    // Cell 0 sits at the top-left: board edges above and left, cage-mate to the right.
+    expect(cageEdgeFlags('killer', cageOf, 0)).toEqual({
+      top: true,
+      right: false,
+      bottom: true,
+      left: true,
+    });
+    // Cell 1 is the other half of that cage: open to the left, closed elsewhere.
+    expect(cageEdgeFlags('killer', cageOf, 1)).toEqual({
+      top: true,
+      right: true,
+      bottom: true,
+      left: false,
+    });
+    // A vertical cage (2 above 11) is open downward from 2 and upward from 11.
+    expect(cageEdgeFlags('killer', cageOf, 2)!.bottom).toBe(false);
+    expect(cageEdgeFlags('killer', cageOf, 11)!.top).toBe(false);
+  });
+
+  it('never draws cages on another variant', () => {
+    expect(cageEdgeFlags('classic', cageOf, 0)).toBeNull();
+    expect(cageEdgeFlags('windoku', cageOf, 0)).toBeNull();
+    expect(cageSumLabelForCell('classic', cages, cageOf, 0)).toBeNull();
+  });
+
+  it('prints each cage total once, in its top-left cell', () => {
+    expect(cageSumLabelForCell('killer', cages, cageOf, 0)).toBe(5);
+    expect(cageSumLabelForCell('killer', cages, cageOf, 1)).toBeNull();
+    expect(cageSumLabelForCell('killer', cages, cageOf, 2)).toBe(10);
+    expect(cageSumLabelForCell('killer', cages, cageOf, 11)).toBeNull();
+    // Exactly one label per cage, wherever the cage was seeded.
+    const labelled = Array.from({ length: 81 }, (_, i) =>
+      cageSumLabelForCell('killer', cages, cageOf, i),
+    ).filter((v) => v != null);
+    expect(labelled).toHaveLength(cages.length);
+  });
+
+  it('announces the cage to screen readers — it is invisible without it', () => {
+    expect(cageAccessibilityPhrase('killer', cages, cageOf, 0)).toBe('in a cage of 2 totalling 5');
+    expect(cageAccessibilityPhrase('classic', cages, cageOf, 0)).toBe('');
+  });
+
+  it('flags a broken cage total, which classic cannot see at all', () => {
+    const board = Array.from({ length: 81 }, () => 0);
+    board[0] = 9; // the cage needs 5 across two cells: 9 makes it unreachable
+    const conflicts = conflictCellsForVariant('killer', board, { cages, cageOf });
+    expect(conflicts.has(0)).toBe(true);
+    expect(conflictCellsForVariant('classic', board).has(0)).toBe(false);
+  });
+
+  it('candidates respect the cage arithmetic', () => {
+    const board = Array.from({ length: 81 }, () => 0);
+    // 5 across two cells is {1,4} or {2,3} — never 5 or more.
+    expect(candidatesForVariantCell('killer', board, 0, { cages, cageOf })).toEqual([1, 2, 3, 4]);
+    board[1] = 2;
+    expect(candidatesForVariantCell('killer', board, 0, { cages, cageOf })).toEqual([3]);
+  });
+
+  it('without cages it falls back to classic rather than inventing a rule break', () => {
+    const board = Array.from({ length: 81 }, () => 0);
+    board[0] = 9;
+    expect(conflictCellsForVariant('killer', board).has(0)).toBe(false);
   });
 });

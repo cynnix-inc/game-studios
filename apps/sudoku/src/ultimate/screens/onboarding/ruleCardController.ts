@@ -25,7 +25,7 @@ export type RuleCardControllerDeps = {
   readEnv: () => OnboardingEnv;
 };
 
-const ALL_SEEN: RuleCardSeenMap = { 'sudoku-x': true, windoku: true, 'even-odd': true };
+const ALL_SEEN: RuleCardSeenMap = { 'sudoku-x': true, windoku: true, 'even-odd': true, killer: true };
 
 export function createRuleCardController(deps: RuleCardControllerDeps) {
   // Safe default until init resolves: everything "seen" so nothing can flash.

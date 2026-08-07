@@ -82,7 +82,7 @@ describe('variantShortLabel', () => {
     expect(variantShortLabel('classic')).toBe('Classic');
     expect(variantShortLabel(undefined)).toBe('Classic');
     expect(variantShortLabel(null)).toBe('Classic');
-    expect(variantShortLabel('killer')).toBe('Classic');
+    expect(variantShortLabel('jigsaw')).toBe('Classic');
   });
 
   it('labels a save exactly as normalizePlayVariant would restore it', () => {
@@ -90,8 +90,14 @@ describe('variantShortLabel', () => {
     // actually restores as is what the card has to say. Both go through
     // normalizePlayVariant, so pin that they agree for every input shape,
     // including ids for variants that exist in metadata but are not playable.
-    const inputs = ['sudoku-x', 'windoku', 'classic', 'killer', 'thermo', '', undefined, null];
-    const expected: Record<string, string> = { classic: 'Classic', 'sudoku-x': 'Sudoku X', windoku: 'Windoku' };
+    const inputs = ['sudoku-x', 'windoku', 'even-odd', 'killer', 'classic', 'jigsaw', 'thermo', '', undefined, null];
+    const expected: Record<string, string> = {
+      classic: 'Classic',
+      'sudoku-x': 'Sudoku X',
+      windoku: 'Windoku',
+      'even-odd': 'Even/Odd',
+      killer: 'Killer',
+    };
     for (const input of inputs) {
       expect(variantShortLabel(input)).toBe(expected[normalizePlayVariant(input)]);
     }

@@ -69,11 +69,12 @@ export const VARIANT_DEFINITIONS: Record<UltimateVariant, VariantDefinition> = {
   killer: {
     id: 'killer',
     name: 'Killer Sudoku',
-    icon: '🎯',
-    description: 'Groups of cells (cages) have a sum. Digits cannot repeat inside a cage. Sudoku meets mental math.',
-    shortDescription: 'Math meets logic puzzles',
-    popularityRank: 3,
-    comingSoon: true,
+    icon: '🗡️',
+    description:
+      'Normal Sudoku rules, plus dotted cages that must add up to their corner number, with no digit repeated inside a cage. No starting numbers at all.',
+    shortDescription: 'Cages that add up',
+    popularityRank: 2,
+    comingSoon: false,
   },
   thermo: {
     id: 'thermo',

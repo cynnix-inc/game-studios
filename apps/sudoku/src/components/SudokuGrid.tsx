@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
-import { type Grid } from '@cynnix-studios/sudoku-core';
+import { type Grid, type KillerCages } from '@cynnix-studios/sudoku-core';
 
 import type { UiSizingSettings } from '../services/settingsModel';
 import type { MakeTheme } from '../theme/makeTheme';
@@ -16,8 +16,12 @@ import {
   conflictCellsForVariant,
   diagonalAccessibilityPhrase,
   diagonalForCell,
+  cageAccessibilityPhrase,
+  cageEdgeFlags,
+  cageSumLabelForCell,
   isEvenCell,
   parityAccessibilityPhrase,
+  type CageEdgeFlags,
   shouldTintDiagonal,
   shouldTintWindow,
   windowAccessibilityPhrase,
@@ -57,6 +61,10 @@ const WINDOW_OUTLINE_WIDTH = DIAGONAL_LINE_WIDTH;
 /** Even/Odd parity ring width. Same structural family as the diagonals and window outlines. */
 const PARITY_RING_WIDTH = DIAGONAL_LINE_WIDTH;
 
+/** Killer cage outline: thinner than the structural marks, and inset so neighbouring cages part. */
+const CAGE_LINE_WIDTH = 1;
+const CAGE_INSET = 3;
+
 function Cell({
   i,
   value,
@@ -78,6 +86,9 @@ function Cell({
   windowOpacity,
   isEven,
   parityPhrase,
+  cageEdges,
+  cageSum,
+  cagePhrase,
   checkerboard,
   cellSize,
   numberFontSize,
@@ -115,6 +126,12 @@ function Cell({
   isEven: boolean;
   /** Pre-built screen-reader phrase for the cell's parity (empty outside Even/Odd). */
   parityPhrase: string;
+  /** Killer: which sides of this cell are its cage's boundary. Null off Killer. */
+  cageEdges: CageEdgeFlags | null;
+  /** Killer: the cage total, on the cage's top-left cell only. Null everywhere else. */
+  cageSum: number | null;
+  /** Pre-built screen-reader phrase for the cell's cage (empty outside Killer). */
+  cagePhrase: string;
   /** False on Windoku boards: the alternating 3×3 grounds are flattened so the only resting shade is the windows'. */
   checkerboard: boolean;
   cellSize: number;
@@ -185,7 +202,8 @@ function Cell({
         }) +
         (diagonalPhrase ? `, ${diagonalPhrase}` : '') +
         (windowPhrase ? `, ${windowPhrase}` : '') +
-        (parityPhrase ? `, ${parityPhrase}` : '')
+        (parityPhrase ? `, ${parityPhrase}` : '') +
+        (cagePhrase ? `, ${cagePhrase}` : '')
       }
       style={(state) => {
         const hovered =
@@ -228,6 +246,49 @@ function Cell({
             opacity: windowOpacity,
           }}
         />
+      ) : null}
+      {/* Killer cage outline: a dashed border inset from the cell edge, drawn only on the sides
+          that are the cage's boundary. Inset so two adjacent cages read as two outlines with a
+          gap between them rather than one shared line, and dashed so it never reads as a box
+          separator — the solid heavy lines still mean the 3x3 boxes. Always visible, like the
+          parity ring and for the same reason: the cage is the puzzle, so hiding it under a
+          highlight would take away the information the player is working from. */}
+      {cageEdges ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: CAGE_INSET,
+            top: CAGE_INSET,
+            right: CAGE_INSET,
+            bottom: CAGE_INSET,
+            borderColor: board.digitGiven,
+            borderStyle: 'dashed',
+            borderTopWidth: cageEdges.top ? CAGE_LINE_WIDTH : 0,
+            borderRightWidth: cageEdges.right ? CAGE_LINE_WIDTH : 0,
+            borderBottomWidth: cageEdges.bottom ? CAGE_LINE_WIDTH : 0,
+            borderLeftWidth: cageEdges.left ? CAGE_LINE_WIDTH : 0,
+          }}
+        />
+      ) : null}
+      {/* The cage total, printed once per cage in its top-left cell. Small and tucked into the
+          corner so it never competes with the digit; `allowFontScaling` off because this has to
+          stay inside the inset outline at any accessibility text size. */}
+      {cageSum != null ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: CAGE_INSET + 2, top: CAGE_INSET }}>
+          <MakeText
+            allowFontScaling={false}
+            weight="semibold"
+            style={{
+              fontSize: Math.max(8, Math.round(cellSize * 0.26)),
+              lineHeight: Math.max(9, Math.round(cellSize * 0.3)),
+              color: makeTheme.text.secondary,
+              fontVariant: ['tabular-nums'],
+            }}
+          >
+            {cageSum}
+          </MakeText>
+        </View>
       ) : null}
       {/* Even/Odd parity mark: a circle outline inset behind the digit, meaning "even digits only".
           Drawn ALWAYS — not suppressed on selection, highlight or conflict the way the diagonal and
@@ -360,6 +421,8 @@ export function SudokuGrid({
   givensMask,
   variant = 'classic',
   parityMarks = null,
+  cages = null,
+  cageOf = null,
   notes,
   notesMode,
   selectedIndex,
@@ -393,6 +456,12 @@ export function SudokuGrid({
    * marks the rules enforce are always the same array.
    */
   parityMarks?: ReadonlyArray<boolean> | null;
+  /**
+   * Killer cage layout, or null/absent for every other variant. Unlike the parity marks these
+   * cannot be derived from anything — the cages ARE the puzzle — so they come from the store.
+   */
+  cages?: KillerCages | null;
+  cageOf?: ReadonlyArray<number> | null;
   notes?: Array<Set<number>>;
   notesMode?: boolean;
   selectedIndex: number | null;
@@ -484,19 +553,19 @@ export function SudokuGrid({
     const out: Array<ReadonlySet<number>> = Array.from({ length: 81 }, () => new Set<number>());
     for (let i = 0; i < 81; i++) {
       if (puzzle[i] !== 0) continue;
-      const candidates = candidatesForVariantCell(variant, puzzle as unknown as number[], i, parityMarks);
+      const candidates = candidatesForVariantCell(variant, puzzle as unknown as number[], i, { parityMarks, cages, cageOf });
       out[i] = new Set<number>(candidates);
     }
     return out;
-  }, [autoCandidatesEnabled, puzzle, variant, parityMarks]);
+  }, [autoCandidatesEnabled, puzzle, variant, parityMarks, cages, cageOf]);
 
 
   // Variant-aware: a diagonal clash has to be flagged exactly like a row/column/box clash, or the
   // board would silently accept a move that breaks a rule it drew on screen.
   const conflicts = useMemo(() => {
     if (!showConflicts) return null;
-    return conflictCellsForVariant(variant, puzzle as unknown as number[], parityMarks);
-  }, [puzzle, showConflicts, variant, parityMarks]);
+    return conflictCellsForVariant(variant, puzzle as unknown as number[], { parityMarks, cages, cageOf });
+  }, [puzzle, showConflicts, variant, parityMarks, cages, cageOf]);
 
   // Windoku shading strength, once per theme — one flat alpha (the ground is uniform: the
   // checkerboard is flattened on Windoku boards). Zero outside Windoku so the memo is free.
@@ -684,6 +753,9 @@ export function SudokuGrid({
                             windowOpacity={windowShade}
                             isEven={isEvenCell(variant, parityMarks, i)}
                             parityPhrase={parityAccessibilityPhrase(variant, parityMarks, i)}
+                            cageEdges={cageEdgeFlags(variant, cageOf, i)}
+                            cageSum={cageSumLabelForCell(variant, cages, cageOf, i)}
+                            cagePhrase={cageAccessibilityPhrase(variant, cages, cageOf, i)}
                             checkerboard={variant !== 'windoku'}
                             cellSize={cellSize}
                             numberFontSize={numberFontSize}

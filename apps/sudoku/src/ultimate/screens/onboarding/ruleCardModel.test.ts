@@ -6,6 +6,7 @@ describe('ruleCardVariantFor: which play variants carry a rule card', () => {
     expect(ruleCardVariantFor('sudoku-x')).toBe('sudoku-x');
     expect(ruleCardVariantFor('windoku')).toBe('windoku');
     expect(ruleCardVariantFor('even-odd')).toBe('even-odd');
+    expect(ruleCardVariantFor('killer')).toBe('killer');
     expect(ruleCardVariantFor('classic')).toBeNull();
   });
 });
@@ -15,10 +16,11 @@ describe('ruleCardFlagKey: each card retires its own persisted flag', () => {
     expect(ruleCardFlagKey('sudoku-x')).toBe('ruleCardSudokuXSeen');
     expect(ruleCardFlagKey('windoku')).toBe('ruleCardWindokuSeen');
     expect(ruleCardFlagKey('even-odd')).toBe('ruleCardEvenOddSeen');
+    expect(ruleCardFlagKey('killer')).toBe('ruleCardKillerSeen');
   });
 
   it('no two variants share a flag — one dismissal must never retire another card', () => {
-    const keys = (['sudoku-x', 'windoku', 'even-odd'] as const).map(ruleCardFlagKey);
+    const keys = (['sudoku-x', 'windoku', 'even-odd', 'killer'] as const).map(ruleCardFlagKey);
     expect(new Set(keys).size).toBe(keys.length);
   });
 });
@@ -29,6 +31,7 @@ describe('seenMapFromFlags', () => {
       'sudoku-x': false,
       windoku: false,
       'even-odd': false,
+      killer: false,
     });
   });
 
@@ -37,6 +40,7 @@ describe('seenMapFromFlags', () => {
       'sudoku-x': true,
       windoku: true,
       'even-odd': true,
+      killer: true,
     });
   });
 
@@ -45,6 +49,7 @@ describe('seenMapFromFlags', () => {
       'sudoku-x': true,
       windoku: false,
       'even-odd': false,
+      killer: false,
     });
   });
 });
@@ -76,7 +81,7 @@ describe('ruleCardContent: copy is pinned', () => {
   });
 
   it('dismiss labels are unique (they are accessibility identities)', () => {
-    const labels = (['sudoku-x', 'windoku', 'even-odd'] as const).map((v) => ruleCardContent(v).dismissLabel);
+    const labels = (['sudoku-x', 'windoku', 'even-odd', 'killer'] as const).map((v) => ruleCardContent(v).dismissLabel);
     expect(new Set(labels).size).toBe(labels.length);
   });
 });

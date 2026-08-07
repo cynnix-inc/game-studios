@@ -11,11 +11,13 @@ import { extraRuleLine, type PlayVariant } from '../game/variantRules';
 import type { OnboardingFlags } from './onboardingFlagsModel';
 
 /** The variants that carry a rule card. Deliberately narrower than PlayVariant. */
-export type RuleCardVariant = 'sudoku-x' | 'windoku' | 'even-odd';
+export type RuleCardVariant = 'sudoku-x' | 'windoku' | 'even-odd' | 'killer';
 
 /** The rule card a play variant should show, or null (classic). */
 export function ruleCardVariantFor(variant: PlayVariant): RuleCardVariant | null {
-  if (variant === 'sudoku-x' || variant === 'windoku' || variant === 'even-odd') return variant;
+  if (variant === 'sudoku-x' || variant === 'windoku' || variant === 'even-odd' || variant === 'killer') {
+    return variant;
+  }
   return null;
 }
 
@@ -23,7 +25,8 @@ export function ruleCardVariantFor(variant: PlayVariant): RuleCardVariant | null
 export function ruleCardFlagKey(variant: RuleCardVariant): keyof OnboardingFlags {
   if (variant === 'sudoku-x') return 'ruleCardSudokuXSeen';
   if (variant === 'windoku') return 'ruleCardWindokuSeen';
-  return 'ruleCardEvenOddSeen';
+  if (variant === 'even-odd') return 'ruleCardEvenOddSeen';
+  return 'ruleCardKillerSeen';
 }
 
 export type RuleCardSeenMap = Record<RuleCardVariant, boolean>;
@@ -33,6 +36,7 @@ export function seenMapFromFlags(flags: OnboardingFlags): RuleCardSeenMap {
     'sudoku-x': flags.ruleCardSudokuXSeen,
     windoku: flags.ruleCardWindokuSeen,
     'even-odd': flags.ruleCardEvenOddSeen,
+    killer: flags.ruleCardKillerSeen,
   };
 }
 
@@ -63,9 +67,16 @@ export function ruleCardContent(variant: RuleCardVariant): RuleCardContent {
       dismissLabel: 'Dismiss Windoku rules',
     };
   }
+  if (variant === 'even-odd') {
+    return {
+      title: 'Even/Odd: circles are even',
+      body: `Normal Sudoku rules apply — plus: ${extraRuleLine('even-odd') ?? ''}`,
+      dismissLabel: 'Dismiss Even/Odd rules',
+    };
+  }
   return {
-    title: 'Even/Odd: circles are even',
-    body: `Normal Sudoku rules apply — plus: ${extraRuleLine('even-odd') ?? ''}`,
-    dismissLabel: 'Dismiss Even/Odd rules',
+    title: 'Killer: the cages add up',
+    body: `Normal Sudoku rules apply — plus: ${extraRuleLine('killer') ?? ''}`,
+    dismissLabel: 'Dismiss Killer rules',
   };
 }

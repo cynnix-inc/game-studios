@@ -31,16 +31,20 @@ import {
   generateEvenOddPuzzle,
   generateWindokuPuzzle,
   generateXPuzzle,
+  findKillerConflicts,
   givensForEvenOddDifficulty,
   givensForWindokuDifficulty,
   givensForXDifficulty,
   isEvenOddSolved,
+  isKillerSolved,
   isWindokuSolved,
   isXSolved,
+  killerCandidatesForCell,
   marksFromSolution,
   windokuCandidatesForCell,
   xCandidatesForCell,
   type Difficulty,
+  type KillerCages,
 } from '@cynnix-studios/sudoku-core';
 
 import { computeGridConflicts } from '../../../components/gridConflicts';
@@ -52,7 +56,25 @@ import { computeGridConflicts } from '../../../components/gridConflicts';
  * one day). A value only belongs here once the engine can generate it, enforce its rules and
  * detect its win state.
  */
-export type PlayVariant = 'classic' | 'sudoku-x' | 'windoku' | 'even-odd';
+export type PlayVariant = 'classic' | 'sudoku-x' | 'windoku' | 'even-odd' | 'killer';
+
+/**
+ * The per-puzzle data a variant needs beyond the grid itself.
+ *
+ * Sudoku X and Windoku need none — their extra units are fixed geometry. Even/Odd needs parity
+ * marks (derivable from the solution) and Killer needs its cage layout (NOT derivable from
+ * anything: the cages are the puzzle). Rather than grow a fourth and fifth positional argument on
+ * every rules function, both travel in one optional bag. Absent or partial is always safe: each
+ * branch falls back to the classic answer, which under-reports rather than inventing a rule break.
+ */
+export type VariantContext = {
+  /** Even/Odd: true where the cell must hold an even digit. See `parityMarksFor`. */
+  parityMarks?: ReadonlyArray<boolean> | null;
+  /** Killer: the cage layout. */
+  cages?: KillerCages | null;
+  /** Killer: cage index per cell, precomputed alongside `cages`. */
+  cageOf?: ReadonlyArray<number> | null;
+};
 
 /** Stats/analytics bucket for a Sudoku X run. Names the rule that is actually implemented. */
 export const SUDOKU_X_SUB_VARIANT_ID = 'sudoku-x:double-diagonal';
@@ -62,6 +84,9 @@ export const WINDOKU_SUB_VARIANT_ID = 'windoku:four-windows';
 
 /** Stats/analytics bucket for an Even/Odd run. Names the rule that is actually implemented. */
 export const EVEN_ODD_SUB_VARIANT_ID = 'even-odd:parity';
+
+/** Stats/analytics bucket for a Killer run. Names the rule that is actually implemented. */
+export const KILLER_SUB_VARIANT_ID = 'killer:cages';
 
 /** Stats/analytics bucket for a classic run. Unchanged from before variants existed. */
 export const CLASSIC_SUB_VARIANT_ID = 'classic:9x9';
@@ -77,6 +102,7 @@ export function normalizePlayVariant(variantId: string | null | undefined): Play
   if (variantId === 'sudoku-x') return 'sudoku-x';
   if (variantId === 'windoku') return 'windoku';
   if (variantId === 'even-odd') return 'even-odd';
+  if (variantId === 'killer') return 'killer';
   return 'classic';
 }
 
@@ -85,6 +111,7 @@ export function subVariantIdForVariant(variant: PlayVariant): string {
   if (variant === 'sudoku-x') return SUDOKU_X_SUB_VARIANT_ID;
   if (variant === 'windoku') return WINDOKU_SUB_VARIANT_ID;
   if (variant === 'even-odd') return EVEN_ODD_SUB_VARIANT_ID;
+  if (variant === 'killer') return KILLER_SUB_VARIANT_ID;
   return CLASSIC_SUB_VARIANT_ID;
 }
 
@@ -135,6 +162,12 @@ export function extraRuleLine(variant: PlayVariant): string | null {
   if (variant === 'even-odd') {
     return 'Circled cells hold an even digit (2, 4, 6, 8); every other cell holds an odd one (1, 3, 5, 7, 9).';
   }
+  // Both halves again: the sum is the famous part, but "no repeats inside a cage" is the rule that
+  // actually does the work, and a player told only about sums will get stuck wondering why 4+4 is
+  // rejected for an 8.
+  if (variant === 'killer') {
+    return 'Each dotted cage adds up to the small number in its corner, and no digit repeats inside a cage.';
+  }
   return null;
 }
 
@@ -157,7 +190,13 @@ export function isVariantSolved(args: {
   variant: PlayVariant;
   puzzle: ReadonlyArray<number>;
   solution: ReadonlyArray<number>;
+  ctx?: VariantContext;
 }): boolean {
+  // Killer: the cages are the rule, so without them there is nothing to check but the solution
+  // match — and a Killer board reached without its cages is a bug, not a game.
+  if (args.variant === 'killer' && args.ctx?.cages) {
+    return isKillerSolved(args.puzzle, args.ctx.cages);
+  }
   if (args.variant === 'sudoku-x') return isXSolved(args.puzzle);
   // Same reasoning as Sudoku X: check the rule the player was asked to follow (all 31 units,
   // the four windows included), not the coincidence that a full valid board equals the solution.
@@ -187,8 +226,16 @@ export function isVariantSolved(args: {
 export function conflictCellsForVariant(
   variant: PlayVariant,
   puzzle: ReadonlyArray<number>,
-  marks?: ReadonlyArray<boolean> | null,
+  ctx?: VariantContext,
 ): ReadonlySet<number> {
+  const marks = ctx?.parityMarks;
+  // Killer: three kinds of break — a peer clash, a repeat inside a cage, and a cage whose total can
+  // no longer come out right. All merged into one red, because the board paints one "this is
+  // wrong" look; which rule broke is what the cage outline and its corner sum already show.
+  if (variant === 'killer' && ctx?.cages) {
+    const found = findKillerConflicts(puzzle, ctx.cages);
+    return new Set<number>([...found.cells, ...found.cageSumCells]);
+  }
   if (variant === 'sudoku-x') return new Set<number>(findXConflicts(puzzle).cells);
   // Windoku: a repeat inside a shaded window is a rule break exactly like a row repeat — two 7s
   // in one window must go as red as two 7s in one row, even when they share no row/column/box.
@@ -221,8 +268,14 @@ export function candidatesForVariantCell(
   variant: PlayVariant,
   puzzle: ReadonlyArray<number>,
   cell: number,
-  marks?: ReadonlyArray<boolean> | null,
+  ctx?: VariantContext,
 ): number[] {
+  const marks = ctx?.parityMarks;
+  // Killer candidates do the cage arithmetic too: in a 17-in-two cage the only options are 8 and 9,
+  // and offering anything else would be a hint the player pays for that walks them into a mistake.
+  if (variant === 'killer' && ctx?.cages && ctx?.cageOf) {
+    return killerCandidatesForCell(puzzle, ctx.cages, ctx.cageOf, cell);
+  }
   if (variant === 'sudoku-x') return xCandidatesForCell(puzzle, cell);
   if (variant === 'windoku') return windokuCandidatesForCell(puzzle, cell);
   // Offering a digit the parity forbids would be the same defect the diagonals had: a hint the
@@ -415,6 +468,100 @@ export function parityAccessibilityPhrase(
 }
 
 // ---------------------------------------------------------------------------
+// Killer cages (geometry the player has to be able to perceive)
+// ---------------------------------------------------------------------------
+
+export type CageEdgeFlags = {
+  top: boolean;
+  right: boolean;
+  bottom: boolean;
+  left: boolean;
+};
+
+/**
+ * Which sides of this cell lie on its cage's boundary.
+ *
+ * A side is a boundary when the orthogonal neighbour is in a DIFFERENT cage (or off the board).
+ * Drawing per-cell rather than tracing each cage's outline is what keeps this simple and correct
+ * for the awkward shapes — L-bends, S-bends and cages that wrap a corner all fall out of the same
+ * four comparisons, with no path-following and no special cases.
+ *
+ * Null when the cell has no cage, which is every cell of every non-Killer board.
+ */
+export function cageEdgeFlags(
+  variant: PlayVariant,
+  cageOf: ReadonlyArray<number> | null | undefined,
+  index: number,
+): CageEdgeFlags | null {
+  if (variant !== 'killer' || !cageOf) return null;
+  if (index < 0 || index > 80) return null;
+  const own = cageOf[index];
+  if (own == null || own < 0) return null;
+
+  const row = Math.floor(index / 9);
+  const col = index % 9;
+  const differs = (r: number, c: number): boolean => {
+    if (r < 0 || r > 8 || c < 0 || c > 8) return true;
+    return cageOf[r * 9 + c] !== own;
+  };
+
+  return {
+    top: differs(row - 1, col),
+    right: differs(row, col + 1),
+    bottom: differs(row + 1, col),
+    left: differs(row, col - 1),
+  };
+}
+
+/**
+ * The cage total to print in this cell, or null.
+ *
+ * Shown once per cage, in its top-left-most cell — the lowest cell index, since indices run
+ * left-to-right then top-to-bottom. That is the universal convention for Killer, and it matters
+ * that it is deterministic rather than "wherever the cage was seeded": the same puzzle must always
+ * print its sums in the same places.
+ */
+export function cageSumLabelForCell(
+  variant: PlayVariant,
+  cages: KillerCages | null | undefined,
+  cageOf: ReadonlyArray<number> | null | undefined,
+  index: number,
+): number | null {
+  if (variant !== 'killer' || !cages || !cageOf) return null;
+  const ci = cageOf[index];
+  if (ci == null || ci < 0) return null;
+  const cage = cages[ci];
+  if (!cage || cage.cells.length === 0) return null;
+  let anchor = cage.cells[0]!;
+  for (const cell of cage.cells) if (cell < anchor) anchor = cell;
+  return anchor === index ? cage.sum : null;
+}
+
+/**
+ * What a screen reader is told about a cell's cage.
+ *
+ * Load-bearing, exactly as the diagonal, window and parity phrases are — and more so here, because
+ * a cage is invisible without it. The phrase names the total and the size, which together are what
+ * a sighted player reads off the outline and its corner number.
+ */
+export function cageAccessibilityPhrase(
+  variant: PlayVariant,
+  cages: KillerCages | null | undefined,
+  cageOf: ReadonlyArray<number> | null | undefined,
+  index: number,
+): string {
+  if (variant !== 'killer' || !cages || !cageOf) return '';
+  const ci = cageOf[index];
+  if (ci == null || ci < 0) return '';
+  const cage = cages[ci];
+  if (!cage) return '';
+  const size = cage.cells.length;
+  return size === 1
+    ? `in a cage of 1 totalling ${cage.sum}`
+    : `in a cage of ${size} totalling ${cage.sum}`;
+}
+
+// ---------------------------------------------------------------------------
 // Generation
 // ---------------------------------------------------------------------------
 
@@ -496,5 +643,7 @@ export function exactCluesForVariantDifficulty(variant: PlayVariant, difficulty:
   // others: X and Windoku add extra units, which constrain some cells, while parity constrains
   // every cell before a single clue is read.
   if (variant === 'even-odd') return givensForEvenOddDifficulty(difficulty);
+  // Killer deliberately returns null: its boards have NO given digits at all, so a clue count is
+  // not a smaller number here, it is a meaningless one. The setup screen shows cage shape instead.
   return null;
 }

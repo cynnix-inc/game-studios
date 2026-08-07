@@ -123,7 +123,7 @@ describe('newPuzzle installs the requested variant', () => {
   });
 
   it('an unknown variant falls back to classic rather than an unenforced board', () => {
-    usePlayerStore.getState().newPuzzle('skilled', { mode: 'free', variantId: 'killer' });
+    usePlayerStore.getState().newPuzzle('skilled', { mode: 'free', variantId: 'jigsaw' });
     expect(usePlayerStore.getState().variantId).toBe('classic');
   });
 
@@ -523,7 +523,7 @@ describe('saves round-trip the variant', () => {
     usePlayerStore
       .getState()
       .hydrateFromSave(serializeGrid(grid as never), serializeGrid(grid as never), Array.from({ length: 81 }, () => false), {
-        variantId: 'killer',
+        variantId: 'jigsaw',
         subVariantId: 'killer:9x9',
         runStatus: 'paused',
       });

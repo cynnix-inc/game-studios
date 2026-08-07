@@ -106,6 +106,8 @@ export function variantShortLabel(variantId: string | null | undefined): string 
       return 'Windoku';
     case 'even-odd':
       return 'Even/Odd';
+    case 'killer':
+      return 'Killer';
     case 'classic':
       return 'Classic';
   }
