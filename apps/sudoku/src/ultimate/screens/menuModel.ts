@@ -104,6 +104,8 @@ export function variantShortLabel(variantId: string | null | undefined): string 
       return 'Sudoku X';
     case 'windoku':
       return 'Windoku';
+    case 'even-odd':
+      return 'Even/Odd';
     case 'classic':
       return 'Classic';
   }

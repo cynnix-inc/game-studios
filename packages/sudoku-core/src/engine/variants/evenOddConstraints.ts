@@ -31,7 +31,7 @@
  * variant bite: it halves the candidate set of all 81 cells rather than 36.
  */
 
-import { assertGrid, type CellValue, type Grid } from '../grid';
+import { type CellValue, type Grid } from '../grid';
 import { ALL_DIGITS_MASK, BOX_OF, COL_OF, PEERS, ROW_OF } from '../bitboard';
 
 /**

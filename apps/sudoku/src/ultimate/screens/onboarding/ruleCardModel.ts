@@ -11,17 +11,19 @@ import { extraRuleLine, type PlayVariant } from '../game/variantRules';
 import type { OnboardingFlags } from './onboardingFlagsModel';
 
 /** The variants that carry a rule card. Deliberately narrower than PlayVariant. */
-export type RuleCardVariant = 'sudoku-x' | 'windoku';
+export type RuleCardVariant = 'sudoku-x' | 'windoku' | 'even-odd';
 
 /** The rule card a play variant should show, or null (classic). */
 export function ruleCardVariantFor(variant: PlayVariant): RuleCardVariant | null {
-  if (variant === 'sudoku-x' || variant === 'windoku') return variant;
+  if (variant === 'sudoku-x' || variant === 'windoku' || variant === 'even-odd') return variant;
   return null;
 }
 
 /** Which persisted flag retires which card. */
 export function ruleCardFlagKey(variant: RuleCardVariant): keyof OnboardingFlags {
-  return variant === 'sudoku-x' ? 'ruleCardSudokuXSeen' : 'ruleCardWindokuSeen';
+  if (variant === 'sudoku-x') return 'ruleCardSudokuXSeen';
+  if (variant === 'windoku') return 'ruleCardWindokuSeen';
+  return 'ruleCardEvenOddSeen';
 }
 
 export type RuleCardSeenMap = Record<RuleCardVariant, boolean>;
@@ -30,6 +32,7 @@ export function seenMapFromFlags(flags: OnboardingFlags): RuleCardSeenMap {
   return {
     'sudoku-x': flags.ruleCardSudokuXSeen,
     windoku: flags.ruleCardWindokuSeen,
+    'even-odd': flags.ruleCardEvenOddSeen,
   };
 }
 
@@ -53,9 +56,16 @@ export function ruleCardContent(variant: RuleCardVariant): RuleCardContent {
       dismissLabel: 'Dismiss Sudoku X rules',
     };
   }
+  if (variant === 'windoku') {
+    return {
+      title: 'Windoku: the shaded boxes count',
+      body: `Normal Sudoku rules apply — plus: ${extraRuleLine('windoku') ?? ''}`,
+      dismissLabel: 'Dismiss Windoku rules',
+    };
+  }
   return {
-    title: 'Windoku: the shaded boxes count',
-    body: `Normal Sudoku rules apply — plus: ${extraRuleLine('windoku') ?? ''}`,
-    dismissLabel: 'Dismiss Windoku rules',
+    title: 'Even/Odd: circles are even',
+    body: `Normal Sudoku rules apply — plus: ${extraRuleLine('even-odd') ?? ''}`,
+    dismissLabel: 'Dismiss Even/Odd rules',
   };
 }

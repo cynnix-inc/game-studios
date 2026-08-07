@@ -33,6 +33,7 @@ import { flashForMistake, isFlashExpired, type WrongEntryFlash } from '../ultima
 import {
   candidatesForVariantCell,
   generateSudokuXPuzzle,
+  generateEvenOddPuzzleForPlay,
   generateWindokuPuzzleForPlay,
   isVariantSolved,
   normalizePlayVariant,
@@ -522,13 +523,15 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
     // Classic draws from the validated free-play packs (with a generator fallback); the variants
     // have no packs, so they generate. Measured per tier: Sudoku X 3-25ms, Windoku 2-32ms median
-    // (343ms worst case) — which is why this stays synchronous.
+    // (343ms worst case), Even/Odd 1-10ms median (86ms worst) — which is why this stays synchronous.
     const pick =
       variant === 'sudoku-x'
         ? generateSudokuXPuzzle(difficulty)
         : variant === 'windoku'
           ? generateWindokuPuzzleForPlay(difficulty)
-          : freePlayPacksService.getPuzzleSync(difficulty);
+          : variant === 'even-odd'
+            ? generateEvenOddPuzzleForPlay(difficulty)
+            : freePlayPacksService.getPuzzleSync(difficulty);
     const givensMask = pick.puzzle.map((v) => v !== 0);
     const nowMs = Date.now();
     const mode = meta?.mode ?? 'free';

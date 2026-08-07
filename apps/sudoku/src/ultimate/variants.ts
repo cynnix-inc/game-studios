@@ -97,10 +97,11 @@ export const VARIANT_DEFINITIONS: Record<UltimateVariant, VariantDefinition> = {
     id: 'even-odd',
     name: 'Even/Odd Sudoku',
     icon: '⚖️',
-    description: 'Marked cells must be even or odd. Friendly and fast, patterns pop early.',
-    shortDescription: 'Parity helps eliminate',
+    description:
+      'Normal Sudoku rules, plus circled cells hold an even digit and every other cell holds an odd one. Every square is narrowed before you start.',
+    shortDescription: 'Circles are even',
     popularityRank: 6,
-    comingSoon: true,
+    comingSoon: false,
   },
   kropki: {
     id: 'kropki',

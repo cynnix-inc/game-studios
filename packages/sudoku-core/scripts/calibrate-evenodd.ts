@@ -11,7 +11,6 @@
 
 import { createRng } from '../src/engine/rng';
 import { countSolutionsUpTo2Fast } from '../src/engine/fastSolve';
-import { marksFromSolution } from '../src/engine/variants/evenOddConstraints';
 import { countEvenOddSolutionsUpTo2, generateEvenOddSolution } from '../src/engine/variants/evenOddSolve';
 import { solveEvenOddWithSingles } from '../src/engine/variants/evenOddSingles';
 import { generateEvenOddPuzzle } from '../src/engine/variants/evenOddGenerator';

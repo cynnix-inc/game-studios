@@ -70,7 +70,7 @@ import {
  */
 
 /** The board rule sets this module can explain. Structurally the play surface's `PlayVariant`. */
-export type LogicHintVariant = 'classic' | 'sudoku-x' | 'windoku';
+export type LogicHintVariant = 'classic' | 'sudoku-x' | 'windoku' | 'even-odd';
 
 /**
  * A house the solver can reason inside. `dmain`/`danti` are the Sudoku X diagonals and are the
@@ -169,7 +169,12 @@ export type LogicHintStep = {
   placesDigit: boolean;
 };
 
-export type LogicHintUnavailableReason = 'board_broken' | 'beyond_engine' | 'already_solved';
+export type LogicHintUnavailableReason =
+  | 'board_broken'
+  | 'beyond_engine'
+  | 'already_solved'
+  /** The variant has no technique rater, so no step can be taught honestly. See `UNAVAILABLE_EVEN_ODD`. */
+  | 'variant_unrated';
 
 export type LogicHintUnavailable = {
   kind: 'unavailable';
@@ -790,6 +795,13 @@ const UNAVAILABLE: Record<LogicHintUnavailableReason, TechniqueExplanation> = {
     title: 'Nothing left to solve',
     body: 'Every square on this board is already filled in.',
   },
+  variant_unrated: {
+    title: 'Logic hints are not ready for this puzzle type',
+    body:
+      'This trainer cannot teach a step on this board yet. The other hints all work normally: ' +
+      'Assist shows the candidates for a square, Direct fills one in, and the checks tell you ' +
+      'whether what you have entered so far is right.',
+  },
 };
 
 /**
@@ -850,7 +862,35 @@ const UNAVAILABLE_WINDOKU: Readonly<Record<LogicHintUnavailableReason, Technique
 };
 
 /**
- * The player-facing copy for the three "no step" outcomes, exported so it can be checked against
+ * `variant_unrated` for an Even/Odd board — the only variant that gets this outcome, and the only
+ * one where the trainer refuses BEFORE looking at the board.
+ *
+ * WHY IT IS A REFUSAL AND NOT A WEAKER HINT. The technique solver is unit-and-peer shaped: a
+ * variant is described to it as extra houses. Even/Odd adds no house — it restricts which digits a
+ * cell may hold — so there is no `EVEN_ODD_GEOMETRY` to rate with, and the tempting shortcut of
+ * rating the board with CLASSIC geometry is not merely weak, it is unsound. Classic deductions
+ * themselves would be fine (the parity solution is one of the classic solutions), but an Even/Odd
+ * puzzle has MANY classic solutions, and the unique-rectangle family reasons from "this puzzle has
+ * exactly one solution". On these boards that premise is false, so a unique rectangle could
+ * eliminate a candidate that is actually correct — the trainer would confidently teach a wrong
+ * move, in a hint the player pays for. Refusing costs the player nothing (no charge, no move-log
+ * entry) and says so.
+ */
+const UNAVAILABLE_EVEN_ODD: Readonly<Record<LogicHintUnavailableReason, TechniqueExplanation>> = {
+  ...UNAVAILABLE,
+  variant_unrated: {
+    title: 'Logic hints are not ready for Even/Odd yet',
+    body:
+      'This trainer reasons about rows, columns, boxes and the extra groups other variants add. ' +
+      'Even/Odd does not add a group — it decides which digits a square may hold — so the trainer ' +
+      'cannot read these boards yet, and it will not guess. Every other hint works normally: ' +
+      'Assist shows the candidates for a square (parity included), Direct fills one in, and the ' +
+      'checks tell you whether what you have entered so far is right.',
+  },
+};
+
+/**
+ * The player-facing copy for the "no step" outcomes, exported so it can be checked against
  * what the engine can actually do. The `beyond_engine` sentence enumerates the techniques this
  * trainer teaches; when the engine grows one, that sentence has to grow with it.
  *
@@ -866,6 +906,7 @@ export function logicHintUnavailableCopy(
 ): TechniqueExplanation {
   if (variant === 'sudoku-x') return UNAVAILABLE_SUDOKU_X[reason];
   if (variant === 'windoku') return UNAVAILABLE_WINDOKU[reason];
+  if (variant === 'even-odd') return UNAVAILABLE_EVEN_ODD[reason];
   return UNAVAILABLE[reason];
 }
 
@@ -901,7 +942,14 @@ export function findLogicHint(args: {
 }): LogicHintOutcome {
   const puzzle = args.puzzle;
   const variant: LogicHintVariant =
-    args.variant === 'sudoku-x' || args.variant === 'windoku' ? args.variant : 'classic';
+    args.variant === 'sudoku-x' || args.variant === 'windoku' || args.variant === 'even-odd'
+      ? args.variant
+      : 'classic';
+
+  // Refused before the board is even read: there is no rater for this variant, and rating it with
+  // classic geometry would let unique-rectangle logic fire on a board with many classic solutions
+  // — an unsound elimination sold as a hint. See UNAVAILABLE_EVEN_ODD.
+  if (variant === 'even-odd') return unavailable('variant_unrated', variant);
 
   let result: ReturnType<typeof rate>;
   try {

@@ -24,14 +24,20 @@ import {
   ON_MAIN_DIAGONAL,
   WBOX_OF,
   candidatesForCell,
+  evenOddCandidatesForCell,
+  findEvenOddConflicts,
   findWindokuConflicts,
   findXConflicts,
+  generateEvenOddPuzzle,
   generateWindokuPuzzle,
   generateXPuzzle,
+  givensForEvenOddDifficulty,
   givensForWindokuDifficulty,
   givensForXDifficulty,
+  isEvenOddSolved,
   isWindokuSolved,
   isXSolved,
+  marksFromSolution,
   windokuCandidatesForCell,
   xCandidatesForCell,
   type Difficulty,
@@ -46,13 +52,16 @@ import { computeGridConflicts } from '../../../components/gridConflicts';
  * one day). A value only belongs here once the engine can generate it, enforce its rules and
  * detect its win state.
  */
-export type PlayVariant = 'classic' | 'sudoku-x' | 'windoku';
+export type PlayVariant = 'classic' | 'sudoku-x' | 'windoku' | 'even-odd';
 
 /** Stats/analytics bucket for a Sudoku X run. Names the rule that is actually implemented. */
 export const SUDOKU_X_SUB_VARIANT_ID = 'sudoku-x:double-diagonal';
 
 /** Stats/analytics bucket for a Windoku run. Names the rule that is actually implemented. */
 export const WINDOKU_SUB_VARIANT_ID = 'windoku:four-windows';
+
+/** Stats/analytics bucket for an Even/Odd run. Names the rule that is actually implemented. */
+export const EVEN_ODD_SUB_VARIANT_ID = 'even-odd:parity';
 
 /** Stats/analytics bucket for a classic run. Unchanged from before variants existed. */
 export const CLASSIC_SUB_VARIANT_ID = 'classic:9x9';
@@ -67,6 +76,7 @@ export const CLASSIC_SUB_VARIANT_ID = 'classic:9x9';
 export function normalizePlayVariant(variantId: string | null | undefined): PlayVariant {
   if (variantId === 'sudoku-x') return 'sudoku-x';
   if (variantId === 'windoku') return 'windoku';
+  if (variantId === 'even-odd') return 'even-odd';
   return 'classic';
 }
 
@@ -74,7 +84,30 @@ export function normalizePlayVariant(variantId: string | null | undefined): Play
 export function subVariantIdForVariant(variant: PlayVariant): string {
   if (variant === 'sudoku-x') return SUDOKU_X_SUB_VARIANT_ID;
   if (variant === 'windoku') return WINDOKU_SUB_VARIANT_ID;
+  if (variant === 'even-odd') return EVEN_ODD_SUB_VARIANT_ID;
   return CLASSIC_SUB_VARIANT_ID;
+}
+
+/**
+ * The Even/Odd parity marks for a board, or null for every other variant.
+ *
+ * DERIVED, never stored. A cell is marked exactly when its SOLVED digit is even
+ * (`marksFromSolution`), so the marks are a pure function of the solution — which the store
+ * already holds and the save format already persists. Deriving them here rather than threading a
+ * second array through state, saves and the sync payload means there is no migration, no save
+ * format change, and no way for the marks and the solution to ever disagree. Saves written before
+ * this variant existed reload correctly for the same reason.
+ *
+ * Returns null (not an all-false array) off Even/Odd, so a caller that forgets to branch gets a
+ * type error rather than a board silently marked "all odd".
+ */
+export function parityMarksFor(
+  variant: PlayVariant,
+  solution: ReadonlyArray<number>,
+): ReadonlyArray<boolean> | null {
+  if (variant !== 'even-odd') return null;
+  if (solution.length !== 81 || solution.some((v) => v === 0)) return null;
+  return marksFromSolution(solution);
 }
 
 // ---------------------------------------------------------------------------
@@ -97,6 +130,11 @@ export const CLASSIC_RULE_LINE = 'Fill every row, column, and 3×3 box with 1–
 export function extraRuleLine(variant: PlayVariant): string | null {
   if (variant === 'sudoku-x') return 'Both marked diagonals must also each contain 1–9.';
   if (variant === 'windoku') return 'The four shaded 3×3 boxes must also each contain 1–9.';
+  // Both halves stated: the rule is the biconditional, and a player told only half of it would
+  // think the unmarked cells were free.
+  if (variant === 'even-odd') {
+    return 'Circled cells hold an even digit (2, 4, 6, 8); every other cell holds an odd one (1, 3, 5, 7, 9).';
+  }
   return null;
 }
 
@@ -124,6 +162,13 @@ export function isVariantSolved(args: {
   // Same reasoning as Sudoku X: check the rule the player was asked to follow (all 31 units,
   // the four windows included), not the coincidence that a full valid board equals the solution.
   if (args.variant === 'windoku') return isWindokuSolved(args.puzzle);
+  // Even/Odd: same reasoning again, and here the rule check is doing real work. A full board that
+  // matches every row, column and box can still put an odd digit in a circled cell, and the marks
+  // needed to catch that come free from the solution.
+  if (args.variant === 'even-odd') {
+    const marks = parityMarksFor('even-odd', args.solution);
+    if (marks) return isEvenOddSolved(args.puzzle, marks);
+  }
   return args.puzzle.every((v, i) => v !== 0 && v === args.solution[i]);
 }
 
@@ -139,11 +184,24 @@ export function isVariantSolved(args: {
  * red as a player who puts two 7s in a row, which is the point — the diagonal is a real rule, so
  * breaking it has to look like breaking a rule.
  */
-export function conflictCellsForVariant(variant: PlayVariant, puzzle: ReadonlyArray<number>): ReadonlySet<number> {
+export function conflictCellsForVariant(
+  variant: PlayVariant,
+  puzzle: ReadonlyArray<number>,
+  marks?: ReadonlyArray<boolean> | null,
+): ReadonlySet<number> {
   if (variant === 'sudoku-x') return new Set<number>(findXConflicts(puzzle).cells);
   // Windoku: a repeat inside a shaded window is a rule break exactly like a row repeat — two 7s
   // in one window must go as red as two 7s in one row, even when they share no row/column/box.
   if (variant === 'windoku') return new Set<number>(findWindokuConflicts(puzzle).cells);
+  // Even/Odd: a wrong-parity digit is a rule break with NO partner cell — the only thing to mark
+  // is the offending cell itself. Both kinds are merged into one set because the board paints one
+  // "this is wrong" look; which rule was broken is what the circle on the cell already tells you.
+  // Without marks (a caller that could not supply them) only the classic clashes are reported —
+  // under-reporting is the safe direction, since marking a correct cell red would be a lie.
+  if (variant === 'even-odd' && marks) {
+    const found = findEvenOddConflicts(puzzle, marks);
+    return new Set<number>([...found.cells, ...found.parityCells]);
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return computeGridConflicts(puzzle as any);
 }
@@ -163,9 +221,13 @@ export function candidatesForVariantCell(
   variant: PlayVariant,
   puzzle: ReadonlyArray<number>,
   cell: number,
+  marks?: ReadonlyArray<boolean> | null,
 ): number[] {
   if (variant === 'sudoku-x') return xCandidatesForCell(puzzle, cell);
   if (variant === 'windoku') return windokuCandidatesForCell(puzzle, cell);
+  // Offering a digit the parity forbids would be the same defect the diagonals had: a hint the
+  // player PAYS for that then walks them into a mistake.
+  if (variant === 'even-odd' && marks) return evenOddCandidatesForCell(puzzle, marks, cell);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return candidatesForCell(puzzle as any, cell);
 }
@@ -311,6 +373,48 @@ export function windowAccessibilityPhrase(variant: PlayVariant, index: number): 
 }
 
 // ---------------------------------------------------------------------------
+// Even/Odd parity marks (geometry the player has to be able to perceive)
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether this cell is circled, i.e. must hold an even digit.
+ *
+ * Note what this does NOT do: suppress itself on a conflicting or selected cell, the way the
+ * diagonal line and the window shading both do. Those markings identify a REGION, so a player who
+ * loses one cell's marking can still read the region from its neighbours. Parity is per-cell and
+ * unshareable — hide the circle on the cell the player is working in and they have lost the one
+ * fact they need to choose a digit. So it is drawn as a foreground shape rather than a background
+ * tint (backgrounds carry game state; see SudokuGrid) and it is drawn always.
+ */
+export function isEvenCell(
+  variant: PlayVariant,
+  marks: ReadonlyArray<boolean> | null | undefined,
+  index: number,
+): boolean {
+  if (variant !== 'even-odd' || !marks) return false;
+  if (index < 0 || index > 80) return false;
+  return marks[index] === true;
+}
+
+/**
+ * What a screen reader is told about a cell's parity.
+ *
+ * Load-bearing rule information, exactly as the diagonal and window phrases are: a sighted player
+ * reads it off the circle, and without it a screen-reader player has no way to know why a digit was
+ * rejected. Unlike those two, BOTH states are announced — "odd" is a real constraint here, not the
+ * mere absence of one, so silence would be wrong.
+ */
+export function parityAccessibilityPhrase(
+  variant: PlayVariant,
+  marks: ReadonlyArray<boolean> | null | undefined,
+  index: number,
+): string {
+  if (variant !== 'even-odd' || !marks) return '';
+  if (index < 0 || index > 80) return '';
+  return marks[index] ? 'even digits only' : 'odd digits only';
+}
+
+// ---------------------------------------------------------------------------
 // Generation
 // ---------------------------------------------------------------------------
 
@@ -353,6 +457,23 @@ export function generateWindokuPuzzleForPlay(difficulty: Difficulty, seed?: numb
   };
 }
 
+/**
+ * Builds a fresh Even/Odd board. Same shape and reasoning as the two above — no packs, so it always
+ * generates, and generation is fast enough to call synchronously (measured Aug 2026: 1ms median at
+ * novice rising to 10ms at ultimate, 86ms worst observed, all far under the 2s budget).
+ *
+ * The marks are not returned: they are `marksFromSolution(solution)` and every consumer derives
+ * them with `parityMarksFor`, so there is exactly one place that decides what a mark is.
+ */
+export function generateEvenOddPuzzleForPlay(difficulty: Difficulty, seed?: number | string): VariantPuzzle {
+  const generated = generateEvenOddPuzzle(difficulty, seed === undefined ? undefined : { seed });
+  return {
+    puzzle: [...generated.puzzle],
+    solution: [...generated.solution],
+    givensMask: [...generated.givensMask],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Difficulty presentation
 // ---------------------------------------------------------------------------
@@ -371,5 +492,9 @@ export function generateWindokuPuzzleForPlay(difficulty: Difficulty, seed?: numb
 export function exactCluesForVariantDifficulty(variant: PlayVariant, difficulty: Difficulty): number | null {
   if (variant === 'sudoku-x') return givensForXDifficulty(difficulty);
   if (variant === 'windoku') return givensForWindokuDifficulty(difficulty);
+  // Even/Odd's ladder (26/22/19/16/14/12) is the lowest of all, and for a different reason than the
+  // others: X and Windoku add extra units, which constrain some cells, while parity constrains
+  // every cell before a single clue is read.
+  if (variant === 'even-odd') return givensForEvenOddDifficulty(difficulty);
   return null;
 }

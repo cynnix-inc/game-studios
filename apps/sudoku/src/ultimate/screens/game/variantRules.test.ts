@@ -22,10 +22,14 @@ import {
   diagonalForCell,
   exactCluesForVariantDifficulty,
   extraRuleLine,
+  generateEvenOddPuzzleForPlay,
   generateSudokuXPuzzle,
   generateWindokuPuzzleForPlay,
+  isEvenCell,
   isVariantSolved,
   normalizePlayVariant,
+  parityAccessibilityPhrase,
+  parityMarksFor,
   shouldTintWindow,
   subVariantIdForVariant,
   windowAccessibilityPhrase,
@@ -636,5 +640,96 @@ describe('player-facing rule copy (shared by setup screen, in-game menu and firs
     expect(extraRuleLine('sudoku-x')).toBe('Both marked diagonals must also each contain 1–9.');
     expect(extraRuleLine('windoku')).toBe('The four shaded 3×3 boxes must also each contain 1–9.');
     expect(extraRuleLine('classic')).toBeNull();
+  });
+});
+
+describe('Even/Odd: the app-side rule wiring', () => {
+  const generated = generateEvenOddPuzzleForPlay('novice', 'app-eo');
+  const marks = parityMarksFor('even-odd', generated.solution)!;
+
+  it('is a playable variant, normalised from its id, with its own stats bucket', () => {
+    expect(normalizePlayVariant('even-odd')).toBe('even-odd');
+    expect(subVariantIdForVariant('even-odd')).toBe('even-odd:parity');
+    expect(subVariantIdForVariant('even-odd')).not.toBe(subVariantIdForVariant('classic'));
+  });
+
+  it('derives marks from the solution — exactly the even cells, and 36 of them', () => {
+    expect(marks).toHaveLength(81);
+    for (let i = 0; i < 81; i++) expect(marks[i]).toBe(generated.solution[i]! % 2 === 0);
+    expect(marks.filter(Boolean)).toHaveLength(36);
+  });
+
+  it('returns no marks for the other variants, so a caller cannot mark a classic board', () => {
+    expect(parityMarksFor('classic', generated.solution)).toBeNull();
+    expect(parityMarksFor('windoku', generated.solution)).toBeNull();
+    expect(parityMarksFor('sudoku-x', generated.solution)).toBeNull();
+  });
+
+  it('generates a real puzzle at the measured clue count', () => {
+    expect(generated.puzzle.filter((v) => v !== 0)).toHaveLength(26);
+    expect(exactCluesForVariantDifficulty('even-odd', 'novice')).toBe(26);
+    // The lowest ladder in the game, at every tier.
+    for (const d of ['novice', 'skilled', 'advanced', 'expert', 'fiendish', 'ultimate'] as const) {
+      expect(exactCluesForVariantDifficulty('even-odd', d)!).toBeLessThan(
+        exactCluesForVariantDifficulty('windoku', d)!,
+      );
+    }
+  });
+
+  it('wins only when the parity is right, not merely when the digits fit', () => {
+    expect(isVariantSolved({ variant: 'even-odd', puzzle: generated.solution, solution: generated.solution })).toBe(
+      true,
+    );
+    const hole = generated.solution.slice();
+    hole[0] = 0;
+    expect(isVariantSolved({ variant: 'even-odd', puzzle: hole, solution: generated.solution })).toBe(false);
+  });
+
+  it('marks a wrong-parity entry as a conflict even with no clashing peer', () => {
+    // An otherwise empty board: nothing to clash with, so only the parity rule can fire.
+    const board = Array.from({ length: 81 }, () => 0);
+    board[0] = marks[0] ? 1 : 2;
+    const conflicts = conflictCellsForVariant('even-odd', board, marks);
+    expect(conflicts.has(0)).toBe(true);
+    // Classic would see nothing wrong at all — this is the variant's own rule doing the work.
+    expect(conflictCellsForVariant('classic', board).has(0)).toBe(false);
+  });
+
+  it('never offers a candidate of the wrong parity', () => {
+    const board = generated.puzzle.slice();
+    for (let i = 0; i < 81; i++) {
+      if (board[i] !== 0) continue;
+      for (const d of candidatesForVariantCell('even-odd', board, i, marks)) {
+        expect(d % 2 === 0).toBe(marks[i]);
+      }
+    }
+  });
+
+  it('without marks it under-reports rather than inventing conflicts', () => {
+    // The safe direction: marking a correct cell red would be a lie, so a caller that cannot
+    // supply marks gets the classic answer.
+    const board = Array.from({ length: 81 }, () => 0);
+    board[0] = marks[0] ? 1 : 2;
+    expect(conflictCellsForVariant('even-odd', board).has(0)).toBe(false);
+  });
+
+  it('states both halves of the rule to the player', () => {
+    const line = extraRuleLine('even-odd');
+    expect(line).toBe(
+      'Circled cells hold an even digit (2, 4, 6, 8); every other cell holds an odd one (1, 3, 5, 7, 9).',
+    );
+  });
+
+  it('marks and announces parity per cell, both states', () => {
+    const evenCell = marks.findIndex((m) => m);
+    const oddCell = marks.findIndex((m) => !m);
+    expect(isEvenCell('even-odd', marks, evenCell)).toBe(true);
+    expect(isEvenCell('even-odd', marks, oddCell)).toBe(false);
+    // Both are real constraints, so silence on either would be wrong.
+    expect(parityAccessibilityPhrase('even-odd', marks, evenCell)).toBe('even digits only');
+    expect(parityAccessibilityPhrase('even-odd', marks, oddCell)).toBe('odd digits only');
+    // Off-variant, nothing is marked or announced.
+    expect(isEvenCell('classic', marks, evenCell)).toBe(false);
+    expect(parityAccessibilityPhrase('classic', marks, evenCell)).toBe('');
   });
 });

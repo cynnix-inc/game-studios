@@ -39,7 +39,13 @@ import { useSettingsStore } from '../../state/useSettingsStore';
 import type { MakeTheme } from '../../theme/makeTheme';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 import { nextCorrection, NO_CORRECTION } from './game/fixedTooltipCorrection';
-import { CLASSIC_RULE_LINE, extraRuleLine, normalizePlayVariant, subVariantIdForVariant } from './game/variantRules';
+import {
+  CLASSIC_RULE_LINE,
+  extraRuleLine,
+  normalizePlayVariant,
+  parityMarksFor,
+  subVariantIdForVariant,
+} from './game/variantRules';
 import { MakeCard } from '../../components/make/MakeCard';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
 import {
@@ -930,8 +936,20 @@ export function UltimateGameScreen({
   const livesRemaining = Math.max(0, livesLimit - mistakes);
   // Name the variant in the header: two boards that look alike are played under different rules,
   // so "Free Play" alone would leave the player guessing which one they are on.
-  const variantLabel = variant === 'sudoku-x' ? 'Sudoku X' : variant === 'windoku' ? 'Windoku' : 'Classic';
+  const variantLabel =
+    variant === 'sudoku-x'
+      ? 'Sudoku X'
+      : variant === 'windoku'
+        ? 'Windoku'
+        : variant === 'even-odd'
+          ? 'Even/Odd'
+          : 'Classic';
   const variantExtraRule = extraRuleLine(variant);
+  // Derived from the solution, never stored — see parityMarksFor. Null off Even/Odd.
+  const parityMarks = React.useMemo(
+    () => parityMarksFor(variant, solution as unknown as number[]),
+    [variant, solution],
+  );
   const headerTitle = gameType === 'daily' ? 'Daily Challenge' : variant === 'classic' ? 'Free Play' : variantLabel;
   const headerDate = gameType === 'daily' ? formatDailyHeaderDate(dailyDateKey) : null;
   const headerSubtitle = headerDate ? `${difficultyLabel} · ${headerDate}` : difficultyLabel;
@@ -2165,6 +2183,7 @@ export function UltimateGameScreen({
                   puzzle={puzzle}
                   givensMask={givensMask}
                   variant={variant}
+                  parityMarks={parityMarks}
                   notes={notes}
                   notesMode={notesMode}
                   selectedIndex={selectedIndex}

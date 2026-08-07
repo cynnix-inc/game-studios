@@ -16,6 +16,8 @@ import {
   conflictCellsForVariant,
   diagonalAccessibilityPhrase,
   diagonalForCell,
+  isEvenCell,
+  parityAccessibilityPhrase,
   shouldTintDiagonal,
   shouldTintWindow,
   windowAccessibilityPhrase,
@@ -52,6 +54,9 @@ type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 /** Window perimeter outline width — deliberately the diagonals' width: one structural family. */
 const WINDOW_OUTLINE_WIDTH = DIAGONAL_LINE_WIDTH;
 
+/** Even/Odd parity ring width. Same structural family as the diagonals and window outlines. */
+const PARITY_RING_WIDTH = DIAGONAL_LINE_WIDTH;
+
 function Cell({
   i,
   value,
@@ -71,6 +76,8 @@ function Cell({
   windowPhrase,
   windowEdges,
   windowOpacity,
+  isEven,
+  parityPhrase,
   checkerboard,
   cellSize,
   numberFontSize,
@@ -104,6 +111,10 @@ function Cell({
   windowEdges: WindowEdgeFlags | null;
   /** Theme-calibrated flat shade strength for window cells (see windowTint.ts). */
   windowOpacity: number;
+  /** Even/Odd: this cell must hold an even digit, so it gets a circle. Always false elsewhere. */
+  isEven: boolean;
+  /** Pre-built screen-reader phrase for the cell's parity (empty outside Even/Odd). */
+  parityPhrase: string;
   /** False on Windoku boards: the alternating 3×3 grounds are flattened so the only resting shade is the windows'. */
   checkerboard: boolean;
   cellSize: number;
@@ -173,7 +184,8 @@ function Cell({
           hasConflict,
         }) +
         (diagonalPhrase ? `, ${diagonalPhrase}` : '') +
-        (windowPhrase ? `, ${windowPhrase}` : '')
+        (windowPhrase ? `, ${windowPhrase}` : '') +
+        (parityPhrase ? `, ${parityPhrase}` : '')
       }
       style={(state) => {
         const hovered =
@@ -214,6 +226,31 @@ function Cell({
             inset: 0,
             backgroundColor: board.boxSeparator,
             opacity: windowOpacity,
+          }}
+        />
+      ) : null}
+      {/* Even/Odd parity mark: a circle outline inset behind the digit, meaning "even digits only".
+          Drawn ALWAYS — not suppressed on selection, highlight or conflict the way the diagonal and
+          window markings are. Those two mark a REGION, so a cell that loses its marking can still
+          be read from its neighbours; parity is per-cell and unshareable, and hiding it on the cell
+          the player is working in would remove the one fact they need to pick a digit. A foreground
+          outline rather than a background tint for the same reason the other two stopped tinting:
+          the background channel carries game state. An unmarked cell is deliberately blank — with
+          exactly two states, one mark reads as "even here, odd everywhere else" and marking all 81
+          would be noise. */}
+      {isEven ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            // Inset so the circle never touches the grid lines or a neighbour's mark.
+            left: cellSize * 0.14,
+            top: cellSize * 0.14,
+            width: cellSize * 0.72,
+            height: cellSize * 0.72,
+            borderRadius: cellSize * 0.36,
+            borderWidth: PARITY_RING_WIDTH,
+            borderColor: board.boxSeparator,
           }}
         />
       ) : null}
@@ -322,6 +359,7 @@ export function SudokuGrid({
   puzzle,
   givensMask,
   variant = 'classic',
+  parityMarks = null,
   notes,
   notesMode,
   selectedIndex,
@@ -349,6 +387,12 @@ export function SudokuGrid({
    * diagonal markings. Defaults to classic so every existing caller is unaffected.
    */
   variant?: PlayVariant;
+  /**
+   * Even/Odd parity marks, or null/absent for every other variant. Derived by the caller from the
+   * solution via `parityMarksFor` — the grid never invents them, so the marks it draws and the
+   * marks the rules enforce are always the same array.
+   */
+  parityMarks?: ReadonlyArray<boolean> | null;
   notes?: Array<Set<number>>;
   notesMode?: boolean;
   selectedIndex: number | null;
@@ -440,19 +484,19 @@ export function SudokuGrid({
     const out: Array<ReadonlySet<number>> = Array.from({ length: 81 }, () => new Set<number>());
     for (let i = 0; i < 81; i++) {
       if (puzzle[i] !== 0) continue;
-      const candidates = candidatesForVariantCell(variant, puzzle as unknown as number[], i);
+      const candidates = candidatesForVariantCell(variant, puzzle as unknown as number[], i, parityMarks);
       out[i] = new Set<number>(candidates);
     }
     return out;
-  }, [autoCandidatesEnabled, puzzle, variant]);
+  }, [autoCandidatesEnabled, puzzle, variant, parityMarks]);
 
 
   // Variant-aware: a diagonal clash has to be flagged exactly like a row/column/box clash, or the
   // board would silently accept a move that breaks a rule it drew on screen.
   const conflicts = useMemo(() => {
     if (!showConflicts) return null;
-    return conflictCellsForVariant(variant, puzzle as unknown as number[]);
-  }, [puzzle, showConflicts, variant]);
+    return conflictCellsForVariant(variant, puzzle as unknown as number[], parityMarks);
+  }, [puzzle, showConflicts, variant, parityMarks]);
 
   // Windoku shading strength, once per theme — one flat alpha (the ground is uniform: the
   // checkerboard is flattened on Windoku boards). Zero outside Windoku so the memo is free.
@@ -638,6 +682,8 @@ export function SudokuGrid({
                             windowPhrase={windowAccessibilityPhrase(variant, i)}
                             windowEdges={windowEdgeFlags(variant, i)}
                             windowOpacity={windowShade}
+                            isEven={isEvenCell(variant, parityMarks, i)}
+                            parityPhrase={parityAccessibilityPhrase(variant, parityMarks, i)}
                             checkerboard={variant !== 'windoku'}
                             cellSize={cellSize}
                             numberFontSize={numberFontSize}

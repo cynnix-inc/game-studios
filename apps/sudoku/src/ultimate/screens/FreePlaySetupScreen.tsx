@@ -136,6 +136,22 @@ const WINDOKU_DESCRIPTIONS: Record<UltimateDifficulty, string> = {
   ultimate: 'The fewest clues we generate for Windoku.',
 };
 
+/**
+ * Even/Odd tier descriptions. Same honesty rule as the two above — clue count and nothing else —
+ * with one extra restraint the others do not need: Even/Odd's ladder separates LESS than theirs
+ * (measured: 99% of novice boards fall out to the two easiest techniques, and still 36% of ultimate
+ * ones, where Windoku reaches 1% and Sudoku X 0%). So no tier here may hint at a wall; the copy
+ * describes how much is given and stops.
+ */
+const EVEN_ODD_DESCRIPTIONS: Record<UltimateDifficulty, string> = {
+  novice: 'The most clues we give. Room to get used to the circles.',
+  skilled: 'Fewer clues than Novice.',
+  advanced: 'Sparser again. The circles carry more of the work.',
+  expert: 'Few clues. Expect slower going.',
+  fiendish: 'Very few clues.',
+  ultimate: 'The fewest clues we generate for Even/Odd.',
+};
+
 export function UltimateFreePlaySetupScreen({
   selectedVariant,
   onBack,
@@ -157,6 +173,7 @@ export function UltimateFreePlaySetupScreen({
   const playVariant = normalizePlayVariant(selectedVariant);
   const isSudokuX = playVariant === 'sudoku-x';
   const isWindoku = playVariant === 'windoku';
+  const isEvenOdd = playVariant === 'even-odd';
   const variantExtraRule = extraRuleLine(playVariant);
   const settings = useSettingsStore((s) => s.settings);
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
@@ -301,6 +318,15 @@ export function UltimateFreePlaySetupScreen({
               solution.
             </MakeText>
           ) : null}
+          {isEvenOdd ? (
+            <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 17, marginBottom: 10 }}>
+              Even/Odd tiers are set by how many clues you start with, not by which solving
+              techniques a board needs, and they are the lowest clue counts in the game — knowing
+              each square’s parity is a lot of help on its own. The tiers also separate less here
+              than in the other puzzle types: even at Ultimate, plenty of boards still fall out to
+              straightforward spotting. Every board has exactly one solution.
+            </MakeText>
+          ) : null}
           <View style={{ flexDirection: isGrid ? 'row' : 'column', flexWrap: isGrid ? 'wrap' : 'nowrap', gap: 12 }}>
             {DIFFICULTIES.map((d) => {
               const Icon = d.icon;
@@ -314,7 +340,9 @@ export function UltimateFreePlaySetupScreen({
                 ? SUDOKU_X_DESCRIPTIONS[d.level]
                 : isWindoku
                   ? WINDOKU_DESCRIPTIONS[d.level]
-                  : d.description;
+                  : isEvenOdd
+                    ? EVEN_ODD_DESCRIPTIONS[d.level]
+                    : d.description;
               return (
                 <Pressable
                   key={d.level}
