@@ -29,13 +29,24 @@ pnpm deploy:web         # production  → ultimate-sudoku
 pnpm deploy:web:stage   # staging     → ultimate-sudoku-stage (branch "stage")
 ```
 
-> **Production trap — run `pnpm deploy:web` from the `main` branch.** The
-> script passes no `--branch` flag, so wrangler infers the branch from git,
-> and Cloudflare files any non-main branch as a **preview** deployment:
-> the command "succeeds" but `sudoku.cynnix.com` does not update. The stage
-> script pins `--branch=stage` explicitly; the production script relies on
-> your checkout. Until `--branch=main` is added to `deploy:web` (and asserted
-> by the epic11 gate test), check your branch before deploying production.
+> **Branch flags are now pinned in both scripts** — `deploy:web` passes
+> `--branch=main` and `deploy:web:stage` passes `--branch=stage`, so the
+> checkout's branch no longer decides whether production updates. (It used to:
+> wrangler inferred the branch from git and filed any non-main branch as a
+> **preview**, so the command "succeeded" while `sudoku.cynnix.com` did not
+> change.) Keep the flags — do not drop them back to inference.
+
+> **Account id trap.** `C:\Utils\cursor\tigertech-io\infra\cf.env` holds a
+> `CLOUDFLARE_ACCOUNT_ID` for the **Tiger Tech** account; both sudoku Pages
+> projects live in **CYNNIX Inc.**
+> (`2e917780b2539b13956c38c3bc7ba802`). Using the file's id verbatim fails
+> with "The Pages project ... does not exist". Take only the API token from
+> that file (it reaches both accounts) and set the account id explicitly.
+
+> **When another session has uncommitted work in the tree, do not use
+> `pnpm deploy:web`** — it re-exports from the working tree and would bundle
+> that unfinished work. Export once from committed code, verify, then upload
+> the same `dist` to stage and prod with `npx wrangler pages deploy`.
 
 Each script runs the full web export (`export:web:sudoku`, which regenerates
 daily puzzles, verifies `EXPO_PUBLIC_*` env, and runs `expo export -p web`)
