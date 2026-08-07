@@ -45,6 +45,15 @@ export * from './engine/variants/evenOddSolve';
 export * from './engine/variants/evenOddSingles';
 export * from './engine/variants/evenOddGenerator';
 
+// Killer (the board is partitioned into cages, each with a target sum; no given digits at all).
+// Same four-file shape again, but the puzzle IS the cage layout: there is nothing to dig, so
+// uniqueness is enforced by construct-and-test rather than per-removal, and difficulty is tiered
+// on cage structure rather than clue count.
+export * from './engine/variants/killerConstraints';
+export * from './engine/variants/killerSolve';
+export * from './engine/variants/killerSingles';
+export * from './engine/variants/killerGenerator';
+
 
 
 
