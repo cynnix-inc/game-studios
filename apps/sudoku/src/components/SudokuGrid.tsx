@@ -203,7 +203,9 @@ function Cell({
   // Cage total metrics. The label straddles the cage's top-left corner, so the two lines meeting
   // there are shortened by roughly its footprint — measured from the font size rather than the
   // rendered text, which is not available at layout time.
-  const cageSumFontSize = Math.max(8, Math.round(cellSize * 0.26));
+  // Floor of 10px, not 8: at phone width a cell is ~43px, which put the totals at 11px — legible
+  // but at the edge, and on Ultimate the totals ARE the puzzle (no digits are given at all).
+  const cageSumFontSize = Math.max(10, Math.round(cellSize * 0.28));
   const cageNotchW = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.62 * String(cageSum).length) + 4;
   const cageNotchH = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.95);
 
