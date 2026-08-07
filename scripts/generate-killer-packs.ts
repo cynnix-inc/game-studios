@@ -31,8 +31,9 @@ import {
  * a short pack — the same rule the classic pack builder follows, for the same reason: the app
  * labels what it serves, so the file has to keep the claim.
  *
- * The puzzle grid is not stored. A Killer board has no given digits, so it would be 81 zeros in
- * every entry; consumers build the empty grid themselves.
+ * The starting grid IS stored: the easier tiers reveal some digits as a head start (only the
+ * hardest tier is completely blank). Uniqueness is always proven from the cages alone before
+ * anything is revealed, so those digits can never be what makes a board solvable.
  *
  * DETERMINISM. Each candidate uses the string seed `<namespace>:<difficulty>:<n>` and the puzzle
  * id records the same `n`, so re-running with the same flags reproduces the packs byte for byte
@@ -98,7 +99,11 @@ async function main(): Promise<void> {
 
       try {
         // Re-checked from what will actually be written, not from the generator's word for it.
-        assertKillerPuzzleContract(generated.solution as unknown as number[], generated.cages);
+        assertKillerPuzzleContract(
+          generated.solution as unknown as number[],
+          generated.cages,
+          generated.puzzle as unknown as number[],
+        );
       } catch {
         rejected += 1;
         continue;
@@ -106,6 +111,7 @@ async function main(): Promise<void> {
 
       puzzles.push({
         puzzle_id: `killer:${difficulty}:${String(puzzles.length + 1).padStart(4, '0')}`,
+        puzzle: [...generated.puzzle] as number[],
         solution: [...generated.solution] as number[],
         cages: generated.cages.map((c) => ({ cells: [...c.cells], sum: c.sum })),
       });
@@ -122,6 +128,7 @@ async function main(): Promise<void> {
     const file = path.join(outDir, `${difficulty}.json`);
     await fs.writeFile(file, `${JSON.stringify(pack)}\n`, 'utf8');
 
+    const givenCounts = puzzles.map((p) => p.puzzle.filter((v) => v !== 0).length);
     const cageCounts = puzzles.map((p) => p.cages.length);
     const meanSize =
       puzzles.reduce((acc, p) => {
@@ -134,6 +141,7 @@ async function main(): Promise<void> {
     console.log(
       `${difficulty.padEnd(9)} ${puzzles.length} puzzles  cages ${Math.min(...cageCounts)}-${Math.max(...cageCounts)}  ` +
         `mean cage ${meanSize.toFixed(2)}  sizes ${minCageSizeForDifficulty(difficulty)}-${maxCageSizeForDifficulty(difficulty)}  ` +
+        `givens ${Math.min(...givenCounts)}-${Math.max(...givenCounts)}  ` +
         `rejected ${rejected}  ${Math.round((Date.now() - started) / 1000)}s`,
     );
   }

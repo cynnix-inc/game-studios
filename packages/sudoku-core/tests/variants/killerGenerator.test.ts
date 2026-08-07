@@ -1,6 +1,7 @@
 import {
   KILLER_DIFFICULTIES,
   generateKillerPuzzle,
+  givensForKillerDifficulty,
   maxCageSizeForDifficulty,
   minCageSizeForDifficulty,
 } from '../../src/engine/variants/killerGenerator';
@@ -25,9 +26,17 @@ describe('generateKillerPuzzle: the guarantees', () => {
   test.each(KILLER_DIFFICULTIES)('%s: produces a valid, uniquely-solvable cage layout', (tier) => {
     const p = generateKillerPuzzle(tier, { seed: `guarantee-${tier}` });
 
-    // The headline guarantee: the cages alone admit exactly one solution, with no givens at all.
-    expect(p.puzzle.every((v) => v === 0)).toBe(true);
-    expect(countKillerSolutionsUpTo2(p.puzzle, p.cages, p.cageOf)).toBe(1);
+    // The headline guarantee, and it is checked on the EMPTY grid on purpose: the cages ALONE
+    // admit exactly one solution, so the revealed digits are a head start and can never be what
+    // makes a board solvable.
+    const empty = Array.from({ length: 81 }, () => 0);
+    expect(countKillerSolutionsUpTo2(empty, p.cages, p.cageOf)).toBe(1);
+
+    // Revealed digits are the tier's own count, and every one of them is the solution's digit.
+    expect(p.puzzle.filter((v) => v !== 0)).toHaveLength(givensForKillerDifficulty(tier));
+    for (let i = 0; i < 81; i++) {
+      if (p.puzzle[i] !== 0) expect(p.puzzle[i]).toBe(p.solution[i]);
+    }
 
     // The layout is a genuine partition of all 81 cells into connected cages.
     expect(validateCages(p.cages)).toEqual({ ok: true });
@@ -52,7 +61,7 @@ describe('generateKillerPuzzle: the guarantees', () => {
     expect(p.variant).toBe('killer');
     expect(p.difficulty).toBe(tier);
     expect(p.cageCount).toBe(p.cages.length);
-    expect(p.givensMask.every((g) => g === false)).toBe(true);
+    expect(p.givensMask).toEqual(p.puzzle.map((v) => v !== 0));
   }, 600_000);
 
   test.each(KILLER_DIFFICULTIES)('%s: respects its own cage-size bounds', (tier) => {
@@ -78,6 +87,14 @@ describe('the cage ladder', () => {
       expect(maxes[i]!).toBeGreaterThanOrEqual(maxes[i - 1]!);
       expect(mins[i]!).toBeGreaterThanOrEqual(mins[i - 1]!);
     }
+  });
+
+  it('reveals fewer digits as the tiers get harder, and nothing at the top', () => {
+    const givens = KILLER_DIFFICULTIES.map(givensForKillerDifficulty);
+    for (let i = 1; i < givens.length; i++) expect(givens[i]!).toBeLessThan(givens[i - 1]!);
+    expect(givens[givens.length - 1]).toBe(0);
+    // Only the hardest tier is completely blank; the rest give the player a start.
+    expect(givens.filter((g) => g === 0)).toHaveLength(1);
   });
 
   it('the floor never exceeds the ceiling', () => {
@@ -152,11 +169,19 @@ describe('failure is loud, never ambiguous', () => {
     // which is a board where every sum is its own answer. Deliberately not clamping UP to 6 here —
     // that is a real cage size but a shape the measurements show is barely generatable, so the
     // test would be asserting the clamp and exercising an unrelated feasibility wall.
-    const p = generateKillerPuzzle('novice', { seed: 'clamp', maxCageSize: 0, minCageSize: 0 });
+    // The singleton budget is lifted explicitly: this test is about the SIZE clamp, and an
+    // all-singleton layout would otherwise be rejected by the budget before the clamp is reached.
+    const p = generateKillerPuzzle('novice', {
+      seed: 'clamp',
+      maxCageSize: 0,
+      minCageSize: 0,
+      singletonBudget: Infinity,
+    });
     expect(validateCages(p.cages)).toEqual({ ok: true });
     expect(p.cages).toHaveLength(81);
     expect(p.cages.every((c) => c.cells.length === 1)).toBe(true);
-    expect(countKillerSolutionsUpTo2(p.puzzle, p.cages, p.cageOf)).toBe(1);
+    const emptyGrid = Array.from({ length: 81 }, () => 0);
+    expect(countKillerSolutionsUpTo2(emptyGrid, p.cages, p.cageOf)).toBe(1);
   }, 300_000);
 
   it('rejects a truncated search rather than calling it unique', () => {

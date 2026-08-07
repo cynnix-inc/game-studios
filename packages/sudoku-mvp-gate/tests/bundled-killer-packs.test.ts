@@ -39,7 +39,7 @@ describe('bundled Killer packs (quality gate)', () => {
       for (const p of pack.puzzles) {
         checked += 1;
         try {
-          assertKillerPuzzleContract(p.solution, p.cages);
+          assertKillerPuzzleContract(p.solution, p.cages, p.puzzle);
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           failures.push(`${file} :: ${p.puzzle_id} :: ${msg}`);

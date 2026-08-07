@@ -16,6 +16,8 @@ import { updateLocalSettings } from '../../services/settings';
 import { getSettingsToggles, setSettingsToggles } from '../../services/settingsModel';
 import type { UltimateDifficulty } from '../navigation/UltimateNavState';
 import { VARIANT_DEFINITIONS, type UltimateVariant } from '../variants';
+import { givensForKillerDifficulty } from '@cynnix-studios/sudoku-core';
+
 import { exactCluesForVariantDifficulty, extraRuleLine, normalizePlayVariant } from './game/variantRules';
 
 type Mode = 'classic' | 'zen';
@@ -153,19 +155,19 @@ const EVEN_ODD_DESCRIPTIONS: Record<UltimateDifficulty, string> = {
 };
 
 /**
- * Killer tier descriptions. These describe CAGE SHAPE and nothing else, because that is the only
- * thing measurably different between Killer tiers: the singles probe that characterises every
- * other variant solves 100% of the easiest cage shape and 0% of every harder one, so there is no
- * gradient to quote and no claim to make. Clue counts are not mentioned either — a Killer board
- * has no given digits at all.
+ * Killer tier descriptions. These describe what the board GIVES YOU — how many squares start
+ * filled, and how big the cages are — and nothing else, because that is the only thing measurably
+ * different between Killer tiers: the singles probe that characterises every other variant solves
+ * 100% of the easiest cage shape and 0% of every harder one, so there is no difficulty gradient to
+ * quote and no claim to make.
  */
 const KILLER_DESCRIPTIONS: Record<UltimateDifficulty, string> = {
-  novice: 'Mostly pairs, and plenty of single-square cages that hand you the digit.',
-  skilled: 'Small cages, a few giveaways left.',
-  advanced: 'Cages of two and three. The giveaways mostly gone.',
-  expert: 'Cages up to four. Little is handed to you.',
-  fiendish: 'Bigger cages, fewer of them.',
-  ultimate: 'The largest, loosest cages we build.',
+  novice: 'A good many squares filled in to start, and small cages.',
+  skilled: 'Fewer squares filled in than Novice.',
+  advanced: 'A handful of squares to start. Cages up to four.',
+  expert: 'Only a few squares filled in.',
+  fiendish: 'Barely a starting digit, and bigger cages.',
+  ultimate: 'Completely blank. The cages are all you get.',
 };
 
 export function UltimateFreePlaySetupScreen({
@@ -337,9 +339,11 @@ export function UltimateFreePlaySetupScreen({
           ) : null}
           {isKiller ? (
             <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 17, marginBottom: 10 }}>
-              Killer boards start completely empty — the cages are the puzzle. These tiers are set
-              by cage shape, not by a clue count and not by which solving techniques a board needs:
-              bigger, looser cages hand you less. Every board has exactly one solution.
+              In Killer the cages are the puzzle. The easier tiers fill some squares in to start
+              you off and Ultimate gives you none at all — but the cages alone always pin down the
+              answer, so those starting digits are a head start, never a crutch. Tiers are set by
+              how much you are given, not by which solving techniques a board needs. Every board has
+              exactly one solution.
             </MakeText>
           ) : null}
           {isEvenOdd ? (
@@ -360,10 +364,13 @@ export function UltimateFreePlaySetupScreen({
               // diagonals are extra constraint, so a classic clue count makes a far easier board.
               const exactClues = exactCluesForVariantDifficulty(playVariant, d.level);
               // Killer has no given digits, so a clue count would be a lie; the card shows cage shape instead.
-              // The pill reads as a whole phrase, so Killer supplies its own rather than having
-              // " clues" appended to a count it does not have.
+              // Killer counts REVEALED digits rather than clues dug out of a full grid, and its
+              // hardest tier reveals none — so the pill reads as a whole phrase either way.
+              const killerGivens = isKiller ? givensForKillerDifficulty(d.level) : 0;
               const cluesPill = isKiller
-                ? 'no starting digits'
+                ? killerGivens === 0
+                  ? 'no starting digits'
+                  : `${killerGivens} starting digits`
                 : `${exactClues == null ? d.clues : String(exactClues)} clues`;
               const description = isSudokuX
                 ? SUDOKU_X_DESCRIPTIONS[d.level]

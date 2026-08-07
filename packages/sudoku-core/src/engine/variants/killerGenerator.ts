@@ -1,8 +1,8 @@
 /**
  * Killer puzzle generation with unconditional unique-solution enforcement.
  *
- * The construction is NOT the dig used by every other variant, because there is nothing to dig: a
- * Killer board carries no given digits, so the puzzle is the cage layout itself. Instead:
+ * The construction is NOT the dig used by every other variant, because there is nothing to dig: the
+ * puzzle is the cage layout itself. Instead:
  *
  *   build a solution -> partition it into cages -> sum each cage from the solution ->
  *   ask whether those cages alone admit exactly one solution -> keep it or throw the whole
@@ -17,6 +17,10 @@
  *
  * Cage repeats are impossible by construction too: `partitionIntoCages` only ever grows a cage
  * into a neighbour whose solution digit the cage does not already hold.
+ *
+ * The easier tiers then REVEAL some digits on top of the finished layout (see
+ * `givensForKillerDifficulty`). Uniqueness is proven on the empty grid before anything is revealed,
+ * so the head start can never be what makes a board solvable.
  */
 
 import { assertGrid, type Grid } from '../grid';
@@ -38,7 +42,10 @@ export const KILLER_DIFFICULTIES = DIFFICULTIES;
 export type KillerSeed = number | string;
 
 export type GeneratedKillerPuzzle = {
-  /** The playable grid. Every cell is 0: a Killer board has no given digits. */
+  /**
+   * The playable grid. Zero where the player must work it out, and the solved digit where the
+   * tier reveals one. The hardest tier reveals nothing, so its grid is all zeros.
+   */
   puzzle: Grid;
   /** The unique solution. */
   solution: Grid;
@@ -46,7 +53,7 @@ export type GeneratedKillerPuzzle = {
   cages: KillerCages;
   /** Cage index per cell, precomputed so consumers need not rebuild it. */
   cageOf: ReadonlyArray<number>;
-  /** Length 81, all false. Present so the shape matches the other variants' results. */
+  /** Length 81, true where `puzzle` holds a revealed digit. */
   givensMask: ReadonlyArray<boolean>;
   variant: 'killer';
   difficulty: Difficulty;
@@ -93,12 +100,17 @@ export type GeneratedKillerPuzzle = {
  * generated synchronously while a player waits the way X, Windoku and Even/Odd are. Killer needs
  * PRE-GENERATED PACKS, exactly as classic Free Play already uses and for exactly the same reason.
  * This generator is the right thing to build those packs with; it is not the right thing to call
- * from a screen for the top tiers. Nothing in the app calls it yet.
+ * from a screen.
+ *
+ * NOTE ON THE CAGE-SIZE FIGURES BELOW: they were measured when the easy tiers used one-cell cages
+ * to be easy. They no longer do — every tier now uses proper multi-cell cages and the easier ones
+ * reveal digits instead — so the ladder here starts at (2,3) rather than (1,2). The per-shape
+ * viability and cost numbers are unchanged, since they describe the shapes themselves.
  */
 export function maxCageSizeForDifficulty(difficulty: Difficulty): number {
-  if (difficulty === 'novice') return 2;
+  if (difficulty === 'novice') return 3;
   if (difficulty === 'skilled') return 3;
-  if (difficulty === 'advanced') return 3;
+  if (difficulty === 'advanced') return 4;
   if (difficulty === 'expert') return 4;
   if (difficulty === 'fiendish') return 4;
   return 5; // ultimate
@@ -119,8 +131,8 @@ export function maxCageSizeForDifficulty(difficulty: Difficulty): number {
  * that still ended up with too many.
  */
 export function minCageSizeForDifficulty(difficulty: Difficulty): number {
-  if (difficulty === 'novice') return 1;
-  if (difficulty === 'skilled') return 1;
+  if (difficulty === 'novice') return 2;
+  if (difficulty === 'skilled') return 2;
   if (difficulty === 'advanced') return 2;
   if (difficulty === 'expert') return 2;
   if (difficulty === 'fiendish') return 3;
@@ -135,14 +147,39 @@ export function minCageSizeForDifficulty(difficulty: Difficulty): number {
  * from the measured singleton counts each floor actually produces.
  */
 export function singletonBudgetForDifficulty(difficulty: Difficulty): number {
-  if (difficulty === 'novice') return Infinity;
-  if (difficulty === 'skilled') return Infinity;
+  if (difficulty === 'novice') return 10;
+  if (difficulty === 'skilled') return 10;
   // Measured: raising the floor to 2 already drops singletons from ~22 per puzzle to ~7, and
   // rejecting below that costs far more attempts than the free given is worth.
   if (difficulty === 'advanced') return 10;
   if (difficulty === 'expert') return 8;
   if (difficulty === 'fiendish') return 8;
   return 8; // ultimate
+}
+
+/**
+ * How many digits a tier reveals up front.
+ *
+ * WHY KILLER HAS GIVENS AT ALL (owner decision 2026-08-07, from a side-by-side with the market
+ * leader). The first pass made the easy tiers easy by shrinking cages to one or two cells, which
+ * hands over the same information but produces a board of ~58 tiny boxes: it does not look like
+ * Killer, and no amount of redrawing fixes that. The reference implementations do the opposite —
+ * cages stay a normal size at every level, and the easier levels simply start with some digits
+ * already filled in, with only the very hardest board completely blank. That is what this is.
+ *
+ * THE SAFETY PROPERTY THAT MAKES THIS FREE: the cages ALONE already pin down exactly one solution
+ * (that is what the generator proves before it reveals anything). Revealing a digit can only ever
+ * remove solutions, and there is only one to begin with, so no amount of revealing can make a
+ * puzzle ambiguous, and a player who ignores the given digits entirely still has a sound puzzle.
+ * The revealed digits are a head start, never a crutch the uniqueness depends on.
+ */
+export function givensForKillerDifficulty(difficulty: Difficulty): number {
+  if (difficulty === 'novice') return 26;
+  if (difficulty === 'skilled') return 20;
+  if (difficulty === 'advanced') return 14;
+  if (difficulty === 'expert') return 8;
+  if (difficulty === 'fiendish') return 3;
+  return 0; // ultimate — completely blank, the purist Killer board
 }
 
 export type GenerateKillerOptions = {
@@ -156,6 +193,8 @@ export type GenerateKillerOptions = {
   minCageSize?: number;
   /** Overrides the tier's singleton budget. Mainly for calibration and tests. */
   singletonBudget?: number;
+  /** Overrides how many digits are revealed. Mainly for calibration and tests. */
+  givens?: number;
 };
 
 /** Attempts before giving up. Sized from the measured per-size success rates above. */
@@ -214,12 +253,20 @@ export function generateKillerPuzzle(
     // 'unknown' (search truncated) is discarded exactly like 'ambiguous'. Never ship a maybe.
     if (countKillerSolutionsUpTo2(empty, cages, cageOf) !== 1) continue;
 
+    // Reveal the tier's head-start digits. Uniqueness was proven on the EMPTY grid above, so this
+    // cannot affect it — see givensForKillerDifficulty.
+    const revealed = empty.slice();
+    const wanted = Math.max(0, Math.min(81, Math.floor(opts?.givens ?? givensForKillerDifficulty(difficulty))));
+    for (const cell of rng.shuffle(Array.from({ length: 81 }, (_, k) => k)).slice(0, wanted)) {
+      revealed[cell] = solution[cell]!;
+    }
+
     return {
-      puzzle: empty as unknown as Grid,
+      puzzle: revealed as unknown as Grid,
       solution,
       cages,
       cageOf,
-      givensMask: empty.map(() => false),
+      givensMask: revealed.map((v) => v !== 0),
       variant: 'killer',
       difficulty,
       cageCount: cages.length,

@@ -31,12 +31,12 @@ import bundledUltimate from '../killerPacks/bundled/ultimate.json';
 
 export type KillerSelection = {
   puzzleId: string;
-  /** All zeros: a Killer board has no given digits. */
+  /** Starting grid: 0 where the player works it out, a revealed digit where the tier gives one. */
   puzzle: number[];
   solution: number[];
   cages: KillerCage[];
   cageOf: number[];
-  /** Length 81, all false. Kept so the shape matches every other puzzle source. */
+  /** Length 81, true where the pack revealed a digit. */
   givensMask: boolean[];
 };
 
@@ -85,10 +85,10 @@ export function getKillerPuzzle(
   const cages: KillerCage[] = chosen.cages.map((c) => ({ cells: [...c.cells], sum: c.sum }));
   return {
     puzzleId: chosen.puzzle_id,
-    puzzle: Array.from({ length: 81 }, () => 0),
+    puzzle: [...chosen.puzzle],
     solution: [...chosen.solution],
     cages,
     cageOf: cageOfCell(cages),
-    givensMask: Array.from({ length: 81 }, () => false),
+    givensMask: chosen.puzzle.map((v) => v !== 0),
   };
 }
