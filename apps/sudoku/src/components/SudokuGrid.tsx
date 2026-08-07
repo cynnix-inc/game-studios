@@ -73,7 +73,17 @@ const PARITY_RING_WIDTH = DIAGONAL_LINE_WIDTH;
  * cage line is 81 loud cells.
  */
 const CAGE_LINE_WIDTH = 1;
-const CAGE_INSET = 2;
+const CAGE_INSET = 4;
+/**
+ * How far a cage line overshoots into the next cell when the cage CONTINUES that way.
+ *
+ * Without it the outline breaks at every internal join and every corner: each cell drew its own
+ * inset box, so two cells of one cage left a hole of `2 * CAGE_INSET` plus the 1px cell line
+ * between their outlines (owner-reported: "some of the corners are missing"). Overshooting past
+ * the cell edge makes neighbouring segments overlap, so a cage reads as one continuous dashed
+ * shape however it bends.
+ */
+const CAGE_BRIDGE = 2;
 
 function Cell({
   i,
@@ -264,28 +274,71 @@ function Cell({
           parity ring and for the same reason: the cage is the puzzle, so hiding it under a
           highlight would take away the information the player is working from. */}
       {cageEdges ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            left: CAGE_INSET,
-            top: CAGE_INSET,
-            right: CAGE_INSET,
-            bottom: CAGE_INSET,
-            borderColor: board.note,
-            borderStyle: 'dashed',
-            borderTopWidth: cageEdges.top ? CAGE_LINE_WIDTH : 0,
-            borderRightWidth: cageEdges.right ? CAGE_LINE_WIDTH : 0,
-            borderBottomWidth: cageEdges.bottom ? CAGE_LINE_WIDTH : 0,
-            borderLeftWidth: cageEdges.left ? CAGE_LINE_WIDTH : 0,
-          }}
-        />
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
+          {cageEdges.top ? (
+            <View
+              style={{
+                position: 'absolute',
+                top: CAGE_INSET,
+                left: cageEdges.left ? CAGE_INSET : -CAGE_BRIDGE,
+                right: cageEdges.right ? CAGE_INSET : -CAGE_BRIDGE,
+                borderTopWidth: CAGE_LINE_WIDTH,
+                borderStyle: 'dashed',
+                borderColor: board.note,
+              }}
+            />
+          ) : null}
+          {cageEdges.bottom ? (
+            <View
+              style={{
+                position: 'absolute',
+                bottom: CAGE_INSET,
+                left: cageEdges.left ? CAGE_INSET : -CAGE_BRIDGE,
+                right: cageEdges.right ? CAGE_INSET : -CAGE_BRIDGE,
+                borderTopWidth: CAGE_LINE_WIDTH,
+                borderStyle: 'dashed',
+                borderColor: board.note,
+              }}
+            />
+          ) : null}
+          {cageEdges.left ? (
+            <View
+              style={{
+                position: 'absolute',
+                left: CAGE_INSET,
+                top: cageEdges.top ? CAGE_INSET : -CAGE_BRIDGE,
+                bottom: cageEdges.bottom ? CAGE_INSET : -CAGE_BRIDGE,
+                borderLeftWidth: CAGE_LINE_WIDTH,
+                borderStyle: 'dashed',
+                borderColor: board.note,
+              }}
+            />
+          ) : null}
+          {cageEdges.right ? (
+            <View
+              style={{
+                position: 'absolute',
+                right: CAGE_INSET,
+                top: cageEdges.top ? CAGE_INSET : -CAGE_BRIDGE,
+                bottom: cageEdges.bottom ? CAGE_INSET : -CAGE_BRIDGE,
+                borderLeftWidth: CAGE_LINE_WIDTH,
+                borderStyle: 'dashed',
+                borderColor: board.note,
+              }}
+            />
+          ) : null}
+        </View>
       ) : null}
       {/* The cage total, printed once per cage in its top-left cell. Small and tucked into the
           corner so it never competes with the digit; `allowFontScaling` off because this has to
           stay inside the inset outline at any accessibility text size. */}
       {cageSum != null ? (
-        <View pointerEvents="none" style={{ position: 'absolute', left: CAGE_INSET + 2, top: CAGE_INSET }}>
+        <View
+          pointerEvents="none"
+          // Inside the dashed outline rather than straddling it: the line is at CAGE_INSET, so the
+          // label starts past it plus a hair of breathing room.
+          style={{ position: 'absolute', left: CAGE_INSET + CAGE_LINE_WIDTH + 2, top: CAGE_INSET + CAGE_LINE_WIDTH }}
+        >
           <MakeText
             allowFontScaling={false}
             weight="semibold"
