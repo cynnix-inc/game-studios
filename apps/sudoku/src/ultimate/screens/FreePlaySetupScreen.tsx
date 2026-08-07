@@ -6,6 +6,7 @@ import { theme } from '@cynnix-studios/ui';
 
 import { MakeCard } from '../../components/make/MakeCard';
 import { MakeScreen } from '../../components/make/MakeScreen';
+import { MakeSwitch } from '../../components/make/MakeSwitch';
 import { MakeText } from '../../components/make/MakeText';
 import { MakeButton } from '../../components/make/MakeButton';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
@@ -147,6 +148,9 @@ export function UltimateFreePlaySetupScreen({
   const { width } = useWindowDimensions();
   const isMd = width >= 768;
   const isLg = width >= 1024;
+  // The difficulty grid goes 2-across well before the md breakpoint: a single column of
+  // ~600px-wide cards reads as stretched banners, not cards.
+  const isGrid = width >= 600;
   const { theme: makeTheme } = useMakeTheme();
 
   const variantDef = VARIANT_DEFINITIONS[selectedVariant];
@@ -158,26 +162,27 @@ export function UltimateFreePlaySetupScreen({
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
 
   const toggles = settings ? getSettingsToggles(settings) : null;
-  const [selectedMode, setSelectedMode] = React.useState<Mode>(() => (toggles?.zenMode ? 'zen' : 'classic'));
+  const [zenEnabled, setZenEnabled] = React.useState<boolean>(() => !!toggles?.zenMode);
   const [gridSize] = React.useState<'9x9'>('9x9');
 
-  // Keep initial mode in sync if settings load after mount.
+  // Keep the switch in sync if settings load after mount, or change in Settings.
   React.useEffect(() => {
     if (!toggles) return;
-    setSelectedMode(toggles.zenMode ? 'zen' : 'classic');
+    setZenEnabled(toggles.zenMode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings?.updatedAtMs]);
 
-  const persistModeToSettings = React.useCallback(
-    (mode: Mode) => {
-      setSelectedMode(mode);
+  const persistZenToSettings = React.useCallback(
+    (zenMode: boolean) => {
+      setZenEnabled(zenMode);
       if (!settings) return;
-      const zenMode = mode === 'zen';
       const next = setSettingsToggles(settings, { zenMode }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
       updateLocalSettings(next);
     },
     [deviceId, settings],
   );
+
+  const selectedMode: Mode = zenEnabled ? 'zen' : 'classic';
 
   return (
     <MakeScreen style={{ padding: isMd ? 32 : 16 }}>
@@ -224,72 +229,53 @@ export function UltimateFreePlaySetupScreen({
           </View>
         ) : null}
 
-        {/* Mode selection */}
-        <View style={{ marginBottom: 18 }}>
-          <MakeText weight="semibold" style={{ marginBottom: 10, fontSize: 16 }}>
-            Mode
-          </MakeText>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Mode Classic"
-              onPress={() => persistModeToSettings('classic')}
-              style={({ pressed }) => ({
-                flex: 1,
-                opacity: pressed ? 0.96 : 1,
-              })}
+        {/* Zen is a switch, not a game type. It modifies Free Play; the variant (Classic, Sudoku X,
+            Windoku) is the game type and is chosen on the previous screen. Presenting it as two
+            cards named "Classic" and "Zen" collided with the "Classic Sudoku" variant name and made
+            a saved boolean look like a choice between two games. */}
+        <View style={{ marginBottom: 18, maxWidth: 480 }}>
+          {/* The whole row is the switch — one control, announced once. The MakeSwitch inside is
+              decorative so a screen reader (and the Tab key) does not meet the same toggle twice. */}
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="Zen mode"
+            accessibilityState={{ checked: zenEnabled }}
+            {...(Platform.OS === 'web' ? ({ 'aria-checked': zenEnabled } as unknown as object) : null)}
+            onPress={() => persistZenToSettings(!zenEnabled)}
+            style={({ pressed }) => ({ opacity: pressed ? 0.96 : 1 })}
+          >
+            <MakeCard
+              style={{
+                borderRadius: 12,
+                borderColor: zenEnabled ? makeTheme.accent : makeTheme.card.border,
+                borderWidth: zenEnabled ? 2 : 1,
+              }}
             >
-              <MakeCard
+              <View
                 style={{
-                  borderRadius: 12,
-                  borderColor: selectedMode === 'classic' ? makeTheme.accent : makeTheme.card.border,
-                  borderWidth: selectedMode === 'classic' ? 2 : 1,
+                  paddingVertical: 12,
+                  paddingHorizontal: 14,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
                 }}
               >
-                <View style={{ paddingVertical: 12, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-                  <MakeText style={{ fontSize: 18 }}>⏱️</MakeText>
-                  <View>
-                    <MakeText weight="semibold" style={{ fontSize: 14 }}>
-                      Classic
-                    </MakeText>
-                    <MakeText tone="muted" style={{ fontSize: 12 }}>
-                      Timed with mistakes
-                    </MakeText>
-                  </View>
-                </View>
-              </MakeCard>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Mode Zen"
-              onPress={() => persistModeToSettings('zen')}
-              style={({ pressed }) => ({
-                flex: 1,
-                opacity: pressed ? 0.96 : 1,
-              })}
-            >
-              <MakeCard
-                style={{
-                  borderRadius: 12,
-                  borderColor: selectedMode === 'zen' ? makeTheme.accent : makeTheme.card.border,
-                  borderWidth: selectedMode === 'zen' ? 2 : 1,
-                }}
-              >
-                <View style={{ paddingVertical: 12, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 }}>
                   <MakeText style={{ fontSize: 18 }}>🧘</MakeText>
-                  <View>
+                  <View style={{ flexShrink: 1 }}>
                     <MakeText weight="semibold" style={{ fontSize: 14 }}>
-                      Zen
+                      Zen mode
                     </MakeText>
-                    <MakeText tone="muted" style={{ fontSize: 12 }}>
-                      Relaxed, no pressure
+                    <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16 }}>
+                      Unlimited lives, no timer or score. Free Play only.
                     </MakeText>
                   </View>
                 </View>
-              </MakeCard>
-            </Pressable>
-          </View>
+                <MakeSwitch decorative value={zenEnabled} />
+              </View>
+            </MakeCard>
+          </Pressable>
         </View>
 
         {/* Difficulty selection */}
@@ -315,10 +301,10 @@ export function UltimateFreePlaySetupScreen({
               solution.
             </MakeText>
           ) : null}
-          <View style={{ flexDirection: isLg ? 'row' : 'column', flexWrap: isLg ? 'wrap' : 'nowrap', gap: 12 }}>
+          <View style={{ flexDirection: isGrid ? 'row' : 'column', flexWrap: isGrid ? 'wrap' : 'nowrap', gap: 12 }}>
             {DIFFICULTIES.map((d) => {
               const Icon = d.icon;
-              const cardWidth = isLg ? '32%' : isMd ? '48%' : '100%';
+              const cardWidth = isLg ? '32%' : isGrid ? '48%' : '100%';
               // Sudoku X has its OWN clue ladder (34/30/27/24/22/20). The classic ranges shown for
               // the same tier names are much higher and would be plainly wrong here: the two
               // diagonals are extra constraint, so a classic clue count makes a far easier board.
@@ -350,66 +336,50 @@ export function UltimateFreePlaySetupScreen({
                     };
                   }}
                 >
-                  {(state) => {
-                    const hovered =
-                      Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-                    return (
-                      <MakeCard style={{ borderRadius: 16 }}>
-                        <View style={{ padding: 16, gap: 10 }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-                            <View
-                              style={{
-                                padding: 10,
-                                borderRadius: 12,
-                                alignSelf: 'flex-start',
-                                backgroundColor: d.iconBg,
-                                borderWidth: 1,
-                                borderColor: d.iconBorder,
-                              }}
-                            >
-                              <Icon width={20} height={20} color={d.iconColor} />
-                            </View>
-                            <View style={{ flex: 1, minWidth: 0 }}>
-                              <MakeText weight="bold" style={{ fontSize: 18 }}>
-                                {d.title}
-                              </MakeText>
-                              <MakeText tone="secondary" style={{ fontSize: 12, marginTop: 1 }}>
-                                {d.subtitle}
-                              </MakeText>
-                            </View>
-                          </View>
-
-                          <MakeText tone="secondary" style={{ fontSize: 12, lineHeight: 16 }}>
-                            {description}
-                          </MakeText>
-
-                          <View
-                            style={{
-                              borderTopWidth: 1,
-                              borderTopColor: makeTheme.card.border,
-                              paddingTop: 10,
-                              flexDirection: 'row',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                            }}
-                          >
-                            <MakeText tone="muted" style={{ fontSize: 11 }}>
-                              Clues
-                            </MakeText>
-                            <MakeText style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>{cluesLabel}</MakeText>
-                          </View>
-
-                          {Platform.OS === 'web' ? (
-                            <View style={{ alignItems: 'center', paddingTop: 2 }}>
-                              <MakeText style={{ fontSize: 12, color: makeTheme.accent, opacity: hovered ? 1 : 0 }}>
-                                Click to play →
-                              </MakeText>
-                            </View>
-                          ) : null}
+                  <MakeCard style={{ borderRadius: 16 }}>
+                    <View style={{ padding: 16, gap: 10 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+                        <View
+                          style={{
+                            padding: 10,
+                            borderRadius: 12,
+                            alignSelf: 'flex-start',
+                            backgroundColor: d.iconBg,
+                            borderWidth: 1,
+                            borderColor: d.iconBorder,
+                          }}
+                        >
+                          <Icon width={20} height={20} color={d.iconColor} />
                         </View>
-                      </MakeCard>
-                    );
-                  }}
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <MakeText weight="bold" style={{ fontSize: 18 }}>
+                            {d.title}
+                          </MakeText>
+                          <MakeText tone="secondary" style={{ fontSize: 12, marginTop: 1 }}>
+                            {d.subtitle}
+                          </MakeText>
+                        </View>
+                        <View
+                          style={{
+                            borderWidth: 1,
+                            borderColor: makeTheme.card.border,
+                            borderRadius: 999,
+                            paddingVertical: 3,
+                            paddingHorizontal: 9,
+                            alignSelf: 'flex-start',
+                          }}
+                        >
+                          <MakeText tone="muted" style={{ fontSize: 11, fontVariant: ['tabular-nums'] }}>
+                            {cluesLabel} clues
+                          </MakeText>
+                        </View>
+                      </View>
+
+                      <MakeText tone="secondary" style={{ fontSize: 12, lineHeight: 16 }}>
+                        {description}
+                      </MakeText>
+                    </View>
+                  </MakeCard>
                 </Pressable>
               );
             })}

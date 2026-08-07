@@ -6,6 +6,18 @@
       "runtimeExecutable": "cmd",
       "runtimeArgs": ["/c", "cd /d C:\\Utils\\Claude\\US3\\apps\\sudoku && npx expo start --web --port 8081"],
       "port": 8081
+    },
+    {
+      "name": "sudoku-web-8082",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd /d C:\\Utils\\Claude\\US3\\apps\\sudoku && npx expo start --web --port 8082"],
+      "port": 8082
+    },
+    {
+      "name": "sudoku-web-8083",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd /d C:\\Utils\\Claude\\US3\\apps\\sudoku && npx expo start --web --port 8083"],
+      "port": 8083
     }
   ]
 }

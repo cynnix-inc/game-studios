@@ -45,6 +45,7 @@ import { createClientSubmissionId } from '../services/leaderboard';
 import { recordRunAbandoned, recordRunCompleted, recordRunStarted } from '../services/stats';
 import { useSettingsStore } from './useSettingsStore';
 import { getGameplaySettings, getSettingsToggles } from '../services/settingsModel';
+import { zenActiveFor } from '../services/zenMode';
 import { trackEvent } from '../services/telemetry';
 import { isDevToolsAllowed } from '../services/runtimeEnv';
 
@@ -373,16 +374,18 @@ const initial = (() => {
 })();
 
 export const usePlayerStore = create<SudokuState>((set, get) => {
+  // Zen is a Free Play modifier, not a global preference: the saved toggle is filtered through
+  // zenActiveFor so Daily (and Journey) play by their own rules regardless of what is saved.
   function getZenModeEnabled(): boolean {
     const settings = useSettingsStore.getState().settings;
     const toggles = settings ? getSettingsToggles(settings) : null;
-    return !!toggles?.zenMode;
+    return zenActiveFor(get().mode, !!toggles?.zenMode);
   }
 
   function getLivesLimit(): number {
     const settings = useSettingsStore.getState().settings;
     const toggles = settings ? getSettingsToggles(settings) : null;
-    if (toggles?.zenMode) return 11;
+    if (zenActiveFor(get().mode, !!toggles?.zenMode)) return 11;
     const gameplay = settings ? getGameplaySettings(settings) : null;
     return gameplay?.livesLimit ?? 11;
   }

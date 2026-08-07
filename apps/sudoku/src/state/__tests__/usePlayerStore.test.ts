@@ -267,6 +267,48 @@ describe('usePlayerStore: Zen mode', () => {
     // Zen implies unlimited lives; a single wrong entry should never fail the run.
     expect(after.runStatus).toBe('running');
   });
+
+  // Zen is a Free Play modifier. Daily is a ranked, comparable run: everyone plays the same board
+  // under the same rules, so a saved preference must never disarm its lives limit.
+  it('does not apply to a Daily run: the lives limit still ends the game', () => {
+    useSettingsStore.setState({
+      settings: {
+        schemaVersion: 1,
+        kind: 'sudoku_settings',
+        updatedAtMs: 0,
+        updatedByDeviceId: 'device_test',
+        toggles: { zenMode: true },
+        extra: { gameplay: { livesLimit: 1 } },
+      },
+    } as never);
+    usePlayerStore.setState({ mode: 'daily' } as never);
+
+    const s = usePlayerStore.getState();
+    s.selectCell(0);
+    s.inputDigit(2);
+
+    expect(usePlayerStore.getState().runStatus).toBe('failed');
+  });
+
+  it('still applies in Free Play with the same settings', () => {
+    useSettingsStore.setState({
+      settings: {
+        schemaVersion: 1,
+        kind: 'sudoku_settings',
+        updatedAtMs: 0,
+        updatedByDeviceId: 'device_test',
+        toggles: { zenMode: true },
+        extra: { gameplay: { livesLimit: 1 } },
+      },
+    } as never);
+    usePlayerStore.setState({ mode: 'free' } as never);
+
+    const s = usePlayerStore.getState();
+    s.selectCell(0);
+    s.inputDigit(2);
+
+    expect(usePlayerStore.getState().runStatus).toBe('running');
+  });
 });
 
 describe('usePlayerStore: lives limit (loss)', () => {

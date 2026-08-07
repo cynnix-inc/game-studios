@@ -12,6 +12,7 @@ import {
   Maximize2,
   Palette,
   Play,
+  Sunrise,
   Vibrate,
   Volume2,
 } from 'lucide-react-native';
@@ -19,6 +20,7 @@ import {
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeCard } from '../../components/make/MakeCard';
 import { MakeScreen } from '../../components/make/MakeScreen';
+import { MakeSwitch } from '../../components/make/MakeSwitch';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { Slider } from '../../components/Slider';
@@ -39,55 +41,6 @@ import {
 import { updateLocalSettings } from '../../services/settings';
 import { cloudSyncRowValue } from './cloudSyncModel';
 import { HINT_MODE_OPTIONS, MISTAKE_DISPLAY_OPTIONS } from './gameplayOptionsModel';
-
-function MakeSwitch({
-  value,
-  onChange,
-  disabled,
-  accessibilityLabel,
-}: {
-  value: boolean;
-  onChange: (next: boolean) => void;
-  disabled?: boolean;
-  accessibilityLabel: string;
-}) {
-  const { theme: makeTheme } = useMakeTheme();
-  return (
-    <Pressable
-      accessibilityRole="switch"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ checked: value, disabled: Boolean(disabled) }}
-      disabled={disabled}
-      onPress={() => onChange(!value)}
-      style={({ pressed }) => ({
-        width: 44,
-        height: 24,
-        borderRadius: 999,
-        padding: 2,
-        justifyContent: 'center',
-        backgroundColor: value ? makeTheme.accent : makeTheme.card.border,
-        borderWidth: 1,
-        borderColor: value ? makeTheme.accent : makeTheme.card.border,
-        opacity: disabled ? 0.5 : pressed ? 0.92 : 1,
-      })}
-    >
-      <View
-        style={{
-          width: 20,
-          height: 20,
-          borderRadius: 10,
-          backgroundColor: '#ffffff',
-          transform: [{ translateX: value ? 20 : 0 }],
-          ...(Platform.OS === 'web'
-            ? ({
-                transition: 'transform 150ms ease',
-              } as unknown as object)
-            : null),
-        }}
-      />
-    </Pressable>
-  );
-}
 
 function InfoHelp({ text, label }: { text: string; label: string }) {
   const [open, setOpen] = React.useState(false);
@@ -506,8 +459,29 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
                 />
               </View>
 
-              {/* Zen Mode toggle removed: Zen is chosen as a mode in Free Play setup, which writes the
-                  same zenMode setting — keeping a second toggle here duplicated that control. */}
+              {/* Zen is a saved preference, so it belongs here as well as on the Free Play setup
+                  screen. Both write the same setting and both are the same kind of control (a
+                  switch), so the two no longer contradict each other the way a mode-picker did. */}
+              <View style={{ width: isLg ? '48%' : '100%', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Sunrise width={16} height={16} color={toggles.zenMode ? makeTheme.accent : makeTheme.text.muted} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
+                  <MakeText tone={toggles.zenMode ? 'secondary' : 'muted'} style={{ fontSize: 14 }}>
+                    Zen mode
+                  </MakeText>
+                  <InfoHelp
+                    label="Zen mode help"
+                    text="Free Play only. Unlimited lives, and the timer, score and mistake count are hidden. Daily Challenge is always played under its own rules and ignores this setting."
+                  />
+                </View>
+                <MakeSwitch
+                  accessibilityLabel="Zen mode"
+                  value={toggles.zenMode}
+                  onChange={(zenMode) => {
+                    const next = setSettingsToggles(settings, { zenMode }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
+                    updateLocalSettings(next);
+                  }}
+                />
+              </View>
 
               <View style={{ width: isLg ? '48%' : '100%', gap: 8 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -545,7 +519,7 @@ export function UltimateSettingsScreen({ onBack }: { onBack: () => void }) {
               </MakeText>
                   <InfoHelp
                     label="Lives help"
-                    text="Lives limit how many wrong entries you can make. Set to 11 for Unlimited. Disabled in Zen mode (Lives are Unlimited). Daily puzzles use fixed Lives by difficulty; this setting won't override Daily."
+                    text="Lives limit how many wrong entries you can make in Free Play. Set to 11 for Unlimited. Disabled in Zen mode (Lives are Unlimited). Daily puzzles use fixed Lives by difficulty; this setting won't override Daily."
                   />
                 </View>
                 <MakeText style={{ fontSize: 14 }}>{gameplay.livesLimit === 11 ? '∞' : String(gameplay.livesLimit)}</MakeText>

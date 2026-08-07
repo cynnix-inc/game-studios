@@ -68,6 +68,7 @@ import {
   isSupabaseConfigured,
 } from '../../services/leaderboard';
 import { trackEvent } from '../../services/telemetry';
+import { zenActiveFor } from '../../services/zenMode';
 import { MakeDigitPad } from '../components/MakeDigitPad';
 import { OnboardingCoachTip } from './onboarding/OnboardingCoachTip';
 import { VariantRuleCard } from './onboarding/VariantRuleCard';
@@ -921,7 +922,8 @@ export function UltimateGameScreen({
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
   const toggles = settings ? getSettingsToggles(settings) : null;
   const gameplay = settings ? getGameplaySettings(settings) : null;
-  const zenModeEnabled = !!toggles?.zenMode;
+  // Zen is Free Play only — a Daily run ignores the saved toggle entirely (see services/zenMode).
+  const zenModeEnabled = zenActiveFor(gameType === 'daily' ? 'daily' : 'free', !!toggles?.zenMode);
   // Header lives model (mirrors usePlayerStore's getLivesLimit): Zen implies Unlimited; 11 = Unlimited.
   const livesLimit = zenModeEnabled ? 11 : gameplay?.livesLimit ?? 11;
   const livesInfinite = livesLimit === 11;

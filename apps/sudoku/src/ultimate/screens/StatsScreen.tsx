@@ -12,8 +12,6 @@ import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 import { loadLocalStats } from '../../services/stats';
 import { summarizeStats, winRatePct, type StatsSummary } from '../../services/statsSummary';
-import { getSettingsToggles } from '../../services/settingsModel';
-import { useSettingsStore } from '../../state/useSettingsStore';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 
 function usernameFromProfile(profile: PlayerProfile | null): string {
@@ -54,10 +52,8 @@ const EMPTY_SUMMARY: StatsSummary = {
 export function UltimateStatsScreen({ profile, onBack }: { profile: PlayerProfile | null; onBack: () => void }) {
   const { theme: makeTheme } = useMakeTheme();
   const username = usernameFromProfile(profile);
-  const settings = useSettingsStore((s) => s.settings);
-  const toggles = settings ? getSettingsToggles(settings) : null;
-  const zenModeEnabled = !!toggles?.zenMode;
-
+  // Times are always shown here. Stats aggregate every run including Daily, so the Free Play Zen
+  // toggle must not blank them; the explicit "Excluding Zen runs" filter below is the real control.
   const [excludeZen, setExcludeZen] = React.useState(true);
   const [loading, setLoading] = React.useState(true);
   const [summary, setSummary] = React.useState<StatsSummary>(EMPTY_SUMMARY);
@@ -79,16 +75,11 @@ export function UltimateStatsScreen({ profile, onBack }: { profile: PlayerProfil
 
   const hasAnyStats = summary.startedCount > 0 || summary.completedCount > 0;
 
-  // Zen Mode hides time-pressure numbers (parity with the in-game HUD): keep counts, drop times.
   const tiles = [
     { label: 'Puzzles Solved', value: loading ? '—' : summary.completedCount.toLocaleString(), icon: Target, emphasis: true },
     { label: 'Win Rate', value: loading ? '—' : `${winRatePct(summary)}%`, icon: TrendingUp, emphasis: false },
-    ...(zenModeEnabled
-      ? []
-      : [
-          { label: 'Play Time', value: loading ? '—' : formatDuration(summary.playTimeMs), icon: Clock, emphasis: false },
-          { label: 'Avg Solve Time', value: loading ? '—' : formatAvgSolve(summary.completedTimeMs, summary.completedCount), icon: Timer, emphasis: false },
-        ]),
+    { label: 'Play Time', value: loading ? '—' : formatDuration(summary.playTimeMs), icon: Clock, emphasis: false },
+    { label: 'Avg Solve Time', value: loading ? '—' : formatAvgSolve(summary.completedTimeMs, summary.completedCount), icon: Timer, emphasis: false },
   ] as const;
 
   return (
@@ -182,9 +173,7 @@ export function UltimateStatsScreen({ profile, onBack }: { profile: PlayerProfil
                       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                         <MakeText weight="semibold">{difficultyLabel(row.difficulty)}</MakeText>
                         <MakeText tone="secondary" style={{ fontSize: 12, fontVariant: ['tabular-nums'] }}>
-                          {zenModeEnabled
-                            ? `${row.completedCount}/${row.startedCount} solved`
-                            : `${row.completedCount}/${row.startedCount} solved • avg ${formatAvgSolve(row.completedTimeMs, row.completedCount)}`}
+                          {`${row.completedCount}/${row.startedCount} solved • avg ${formatAvgSolve(row.completedTimeMs, row.completedCount)}`}
                         </MakeText>
                       </View>
                       <View

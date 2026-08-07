@@ -20,8 +20,6 @@ import {
 } from '../../services/dailyCalendarModel';
 import { loadDailyByDateKey } from '../../services/daily';
 import { readDailyCompletionIndex } from '../../services/dailyCompletion';
-import { getSettingsToggles } from '../../services/settingsModel';
-import { useSettingsStore } from '../../state/useSettingsStore';
 import { derivePlayButton, resolveSelectedDateKey } from './daily/daySelectionModel';
 import { computeDailyStreak } from './daily/streakModel';
 
@@ -44,10 +42,6 @@ export function UltimateDailyChallengesScreen({
   const { width } = useWindowDimensions();
   const isMd = width >= 768;
   const { theme: makeTheme, reducedMotion } = useMakeTheme();
-
-  const settings = useSettingsStore((s) => s.settings);
-  const toggles = settings ? getSettingsToggles(settings) : null;
-  const zenModeEnabled = !!toggles?.zenMode;
 
   const todayKey = nowUtcDateKey(Date.now());
 
@@ -594,26 +588,26 @@ export function UltimateDailyChallengesScreen({
                         Challenge Complete!
                       </MakeText>
                     </View>
-                    {zenModeEnabled ? null : (
-                      <MakeCard style={{ borderRadius: 12 }}>
-                        <View style={{ padding: 16, flexDirection: 'row', justifyContent: 'space-between', gap: 16 }}>
-                          {[
-                            { label: 'Time', value: selectedTimeSeconds > 0 ? formatTime(selectedTimeSeconds) : '--' },
-                            { label: 'Score', value: selectedScore > 0 ? String(selectedScore) : '--' },
-                            { label: 'Mistakes', value: selectedTimeSeconds > 0 ? String(selectedMistakes) : '--' },
-                          ].map((x) => (
-                            <View key={x.label} style={{ alignItems: 'center', flex: 1 }}>
-                              <MakeText tone="muted" style={{ fontSize: 12 }}>
-                                {x.label}
-                              </MakeText>
-                              <MakeText style={{ fontSize: 20, fontVariant: ['tabular-nums'] }} weight="bold">
-                                {x.value}
-                              </MakeText>
-                            </View>
-                          ))}
-                        </View>
-                      </MakeCard>
-                    )}
+                    {/* Daily always reports time, score and mistakes: it is a ranked, comparable
+                        run, so the Free Play Zen toggle must not be able to hide its numbers. */}
+                    <MakeCard style={{ borderRadius: 12 }}>
+                      <View style={{ padding: 16, flexDirection: 'row', justifyContent: 'space-between', gap: 16 }}>
+                        {[
+                          { label: 'Time', value: selectedTimeSeconds > 0 ? formatTime(selectedTimeSeconds) : '--' },
+                          { label: 'Score', value: selectedScore > 0 ? String(selectedScore) : '--' },
+                          { label: 'Mistakes', value: selectedTimeSeconds > 0 ? String(selectedMistakes) : '--' },
+                        ].map((x) => (
+                          <View key={x.label} style={{ alignItems: 'center', flex: 1 }}>
+                            <MakeText tone="muted" style={{ fontSize: 12 }}>
+                              {x.label}
+                            </MakeText>
+                            <MakeText style={{ fontSize: 20, fontVariant: ['tabular-nums'] }} weight="bold">
+                              {x.value}
+                            </MakeText>
+                          </View>
+                        ))}
+                      </View>
+                    </MakeCard>
                   </View>
                 ) : null}
 
