@@ -4,6 +4,7 @@ import { BlurView } from 'expo-blur';
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
@@ -38,7 +39,7 @@ import { useSettingsStore } from '../../state/useSettingsStore';
 import type { MakeTheme } from '../../theme/makeTheme';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 import { nextCorrection, NO_CORRECTION } from './game/fixedTooltipCorrection';
-import { normalizePlayVariant, subVariantIdForVariant } from './game/variantRules';
+import { CLASSIC_RULE_LINE, extraRuleLine, normalizePlayVariant, subVariantIdForVariant } from './game/variantRules';
 import { MakeCard } from '../../components/make/MakeCard';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
 import {
@@ -69,6 +70,7 @@ import {
 import { trackEvent } from '../../services/telemetry';
 import { MakeDigitPad } from '../components/MakeDigitPad';
 import { OnboardingCoachTip } from './onboarding/OnboardingCoachTip';
+import { VariantRuleCard } from './onboarding/VariantRuleCard';
 import { runDailyCompletion } from './game/dailyCompletionPipeline';
 import { resolveDailyRankAfterCompletion } from './game/dailyRankResolution';
 import { canCheckSelectedCell } from './game/checkHints';
@@ -927,6 +929,7 @@ export function UltimateGameScreen({
   // Name the variant in the header: two boards that look alike are played under different rules,
   // so "Free Play" alone would leave the player guessing which one they are on.
   const variantLabel = variant === 'sudoku-x' ? 'Sudoku X' : variant === 'windoku' ? 'Windoku' : 'Classic';
+  const variantExtraRule = extraRuleLine(variant);
   const headerTitle = gameType === 'daily' ? 'Daily Challenge' : variant === 'classic' ? 'Free Play' : variantLabel;
   const headerDate = gameType === 'daily' ? formatDailyHeaderDate(dailyDateKey) : null;
   const headerSubtitle = headerDate ? `${difficultyLabel} · ${headerDate}` : difficultyLabel;
@@ -1787,6 +1790,24 @@ export function UltimateGameScreen({
                 </Pressable>
               </View>
 
+              {/* Rules: the variant's rule is always one tap away, not only a first-play card. */}
+              <MakeCard style={{ borderRadius: 12 }}>
+                <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <BookOpen width={20} height={20} color={makeTheme.accent} />
+                    <MakeText>{`Rules — ${variantLabel}`}</MakeText>
+                  </View>
+                  <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18 }}>
+                    {CLASSIC_RULE_LINE}
+                  </MakeText>
+                  {variantExtraRule ? (
+                    <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18 }}>
+                      {variantExtraRule}
+                    </MakeText>
+                  ) : null}
+                </View>
+              </MakeCard>
+
               {/* Collapsible sections */}
               <MakeCard style={{ borderRadius: 12 }}>
               <Pressable
@@ -2215,6 +2236,8 @@ export function UltimateGameScreen({
                   }}
                 />
               </MakeCard>
+              {/* First-play variant rule card, anchored within this container (never fixed+measured). */}
+              <VariantRuleCard variant={variant} />
               <View style={{ marginTop: boardPadGap }}>
                 <MakeDigitPad
                   widthPx={stackBaseWidth}

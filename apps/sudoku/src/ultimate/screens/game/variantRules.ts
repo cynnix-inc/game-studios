@@ -78,6 +78,29 @@ export function subVariantIdForVariant(variant: PlayVariant): string {
 }
 
 // ---------------------------------------------------------------------------
+// Player-facing rule copy
+// ---------------------------------------------------------------------------
+
+/**
+ * The one sentence of classic rules every surface shares. Kept here — next to
+ * the code that enforces them — so the setup screen, the in-game menu and the
+ * first-play rule card can never drift apart or from the rules themselves.
+ */
+export const CLASSIC_RULE_LINE = 'Fill every row, column, and 3×3 box with 1–9 — no repeats.';
+
+/**
+ * The variant's ADDITIONAL rule, phrased to follow CLASSIC_RULE_LINE, or null
+ * for classic. "Marked diagonals" / "shaded boxes" is the same vocabulary the
+ * board marking, the Logic hints and the screen-reader phrases use, so the
+ * player reads one name for one thing everywhere.
+ */
+export function extraRuleLine(variant: PlayVariant): string | null {
+  if (variant === 'sudoku-x') return 'Both marked diagonals must also each contain 1–9.';
+  if (variant === 'windoku') return 'The four shaded 3×3 boxes must also each contain 1–9.';
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Win detection
 // ---------------------------------------------------------------------------
 

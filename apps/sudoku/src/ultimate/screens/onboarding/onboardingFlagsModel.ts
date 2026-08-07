@@ -19,6 +19,13 @@ export type OnboardingFlags = {
   coachDigitPadDone: boolean;
   coachNotesDone: boolean;
   coachHintDone: boolean;
+  /**
+   * First-play variant rule cards (ruleCardModel.ts). Absent on records written
+   * before these existed, which parses as "not seen" — deliberate: a player who
+   * started a variant before the card shipped was never shown its rule either.
+   */
+  ruleCardSudokuXSeen: boolean;
+  ruleCardWindokuSeen: boolean;
 };
 
 export const FLAGS_NONE_SEEN: OnboardingFlags = {
@@ -26,6 +33,8 @@ export const FLAGS_NONE_SEEN: OnboardingFlags = {
   coachDigitPadDone: false,
   coachNotesDone: false,
   coachHintDone: false,
+  ruleCardSudokuXSeen: false,
+  ruleCardWindokuSeen: false,
 };
 
 export const FLAGS_ALL_SEEN: OnboardingFlags = {
@@ -33,6 +42,8 @@ export const FLAGS_ALL_SEEN: OnboardingFlags = {
   coachDigitPadDone: true,
   coachNotesDone: true,
   coachHintDone: true,
+  ruleCardSudokuXSeen: true,
+  ruleCardWindokuSeen: true,
 };
 
 /** Pure: coerce whatever was stored into flags. Anything not a plain `true` reads as "not seen". */
@@ -44,6 +55,8 @@ export function parseOnboardingFlags(raw: unknown): OnboardingFlags {
     coachDigitPadDone: o.coachDigitPadDone === true,
     coachNotesDone: o.coachNotesDone === true,
     coachHintDone: o.coachHintDone === true,
+    ruleCardSudokuXSeen: o.ruleCardSudokuXSeen === true,
+    ruleCardWindokuSeen: o.ruleCardWindokuSeen === true,
   };
 }
 

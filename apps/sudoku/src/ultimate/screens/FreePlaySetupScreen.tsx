@@ -15,7 +15,7 @@ import { updateLocalSettings } from '../../services/settings';
 import { getSettingsToggles, setSettingsToggles } from '../../services/settingsModel';
 import type { UltimateDifficulty } from '../navigation/UltimateNavState';
 import { VARIANT_DEFINITIONS, type UltimateVariant } from '../variants';
-import { exactCluesForVariantDifficulty, normalizePlayVariant } from './game/variantRules';
+import { exactCluesForVariantDifficulty, extraRuleLine, normalizePlayVariant } from './game/variantRules';
 
 type Mode = 'classic' | 'zen';
 
@@ -153,6 +153,7 @@ export function UltimateFreePlaySetupScreen({
   const playVariant = normalizePlayVariant(selectedVariant);
   const isSudokuX = playVariant === 'sudoku-x';
   const isWindoku = playVariant === 'windoku';
+  const variantExtraRule = extraRuleLine(playVariant);
   const settings = useSettingsStore((s) => s.settings);
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
 
@@ -205,6 +206,23 @@ export function UltimateFreePlaySetupScreen({
             </View>
           </View>
         </View>
+
+        {/* The variant's extra rule, stated where the player is deciding to play it — not buried
+            as a footnote (owner-raised discoverability finding, 2026-08-07). */}
+        {variantExtraRule ? (
+          <View
+            style={{
+              borderLeftWidth: 3,
+              borderLeftColor: makeTheme.accent,
+              paddingLeft: 10,
+              marginBottom: isMd ? 20 : 16,
+            }}
+          >
+            <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18 }}>
+              {variantExtraRule}
+            </MakeText>
+          </View>
+        ) : null}
 
         {/* Mode selection */}
         <View style={{ marginBottom: 18 }}>
@@ -398,22 +416,13 @@ export function UltimateFreePlaySetupScreen({
           </View>
         </View>
 
-        {/* Only one grid size and one diagonal layout exist, so both read as quiet statements of
-            fact rather than choosers. There is deliberately no sub-variant picker: offering options
-            the engine cannot generate would mean silently playing something else. */}
+        {/* Only one grid size exists, so this reads as a quiet statement of fact rather than a
+            chooser. There is deliberately no sub-variant picker: offering options the engine
+            cannot generate would mean silently playing something else. (The variant rule itself
+            moved up under the header — a rule is not a footnote.) */}
         {variantDef.subVariants?.type === 'grid-size' ? (
           <MakeText tone="muted" style={{ fontSize: 12 }}>
             Grid size: 9×9
-          </MakeText>
-        ) : null}
-        {isSudokuX ? (
-          <MakeText tone="muted" style={{ fontSize: 12 }}>
-            Diagonals: both main diagonals, each holding 1–9
-          </MakeText>
-        ) : null}
-        {isWindoku ? (
-          <MakeText tone="muted" style={{ fontSize: 12 }}>
-            Shaded boxes: four extra 3×3 regions, each holding 1–9
           </MakeText>
         ) : null}
 

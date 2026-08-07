@@ -15,11 +15,13 @@ import {
 } from '@cynnix-studios/sudoku-core';
 
 import {
+  CLASSIC_RULE_LINE,
   candidatesForVariantCell,
   conflictCellsForVariant,
   diagonalAccessibilityPhrase,
   diagonalForCell,
   exactCluesForVariantDifficulty,
+  extraRuleLine,
   generateSudokuXPuzzle,
   generateWindokuPuzzleForPlay,
   isVariantSolved,
@@ -576,3 +578,15 @@ describe('window geometry and its screen-reader announcements', () => {
 // that pinned the refusal went with them. What replaced them is real behaviour, covered where it
 // now lives: `logicHint.test.ts` walks generated Sudoku X boards, and the store tests check that an
 // X logic hint charges exactly what a classic one charges.
+
+describe('player-facing rule copy (shared by setup screen, in-game menu and first-play rule card)', () => {
+  it('classic line is pinned', () => {
+    expect(CLASSIC_RULE_LINE).toBe('Fill every row, column, and 3×3 box with 1–9 — no repeats.');
+  });
+
+  it('each variant states its extra rule; classic has none', () => {
+    expect(extraRuleLine('sudoku-x')).toBe('Both marked diagonals must also each contain 1–9.');
+    expect(extraRuleLine('windoku')).toBe('The four shaded 3×3 boxes must also each contain 1–9.');
+    expect(extraRuleLine('classic')).toBeNull();
+  });
+});
