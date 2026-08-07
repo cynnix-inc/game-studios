@@ -53,6 +53,7 @@ export * from './engine/variants/killerConstraints';
 export * from './engine/variants/killerSolve';
 export * from './engine/variants/killerSingles';
 export * from './engine/variants/killerGenerator';
+export * from './engine/killerPacksValidation';
 
 
 
