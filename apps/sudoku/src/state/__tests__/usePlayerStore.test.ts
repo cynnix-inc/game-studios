@@ -47,6 +47,10 @@ function resetStoreForTest() {
     dailyDateKey: null,
     dailyLoad: { status: 'idle' },
     dailySource: null,
+    // Not resetting the variant let a test that started e.g. a Sudoku X run leak diagonal rules
+    // into every later suite (the hint solver then reads the seeded classic board as Sudoku X).
+    variantId: 'classic',
+    subVariantId: 'classic:9x9',
     difficulty: 'skilled',
     puzzle: makeGrid(0) as unknown as never,
     solution: makeGrid(1) as unknown as never,
@@ -57,6 +61,9 @@ function resetStoreForTest() {
     hintBreakdown: {},
     runTimer: { startedAtMs: 0, totalPausedMs: 0, pausedAtMs: null } as unknown as never,
     runStatus: 'running',
+    // The seeded board stands in for a deliberately started run; boot-placeholder behavior is
+    // exercised explicitly by the phantom-save regression test below.
+    runWasStarted: true,
     completedAtMs: null,
     completionClientSubmissionId: null,
     // Epic1 additions (notes/undo/redo) will be set by implementation.
@@ -69,6 +76,22 @@ describe('usePlayerStore: initial puzzle contract', () => {
     const s = usePlayerStore.getState();
     const givensOnly = s.puzzle.map((v, i) => (s.givensMask[i] ? v : 0));
     assertPuzzleSolutionContract(givensOnly, s.solution);
+  });
+});
+
+describe('usePlayerStore: boot placeholder must never persist', () => {
+  beforeEach(() => resetStoreForTest());
+
+  it('getSavePayload is null until a run is deliberately started (phantom "Continue" regression)', () => {
+    // Boot state: the store holds a placeholder board no player asked for. The unload-time save
+    // flush used to persist it, so refreshing the menu manufactured an in-progress game.
+    usePlayerStore.setState({ runWasStarted: false } as never);
+    expect(usePlayerStore.getState().getSavePayload()).toBeNull();
+
+    // Sudoku X generates in-process; the classic path draws from packs, whose started-tracking
+    // write rejects in node (AsyncStorage needs `window`) and would kill the suite.
+    usePlayerStore.getState().newPuzzle('skilled', { variantId: 'sudoku-x' });
+    expect(usePlayerStore.getState().getSavePayload()).not.toBeNull();
   });
 });
 
@@ -375,6 +398,8 @@ describe('usePlayerStore: failed daily load must not corrupt the save slot', () 
       mode: 'daily',
       dailyDateKey: '2026-08-04',
       dailyLoad: { status: 'ready' },
+      // loadDaily sets this on a real install; the fixture seeds state directly.
+      runWasStarted: true,
     } as never);
     const payload = usePlayerStore.getState().getSavePayload();
     expect(payload).not.toBeNull();

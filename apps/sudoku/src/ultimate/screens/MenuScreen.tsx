@@ -13,6 +13,7 @@ import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 import { readDailyCompletionIndex } from '../../services/dailyCompletion';
+import { readLastFreePlaySetup, type LastFreePlaySetup } from '../../services/lastFreePlaySetup';
 import { clearLocalInProgressSave, loadLocalSave, readLocalInProgressSave } from '../../services/saves';
 import { recordRunAbandoned } from '../../services/stats';
 import { useSettingsStore } from '../../state/useSettingsStore';
@@ -138,6 +139,7 @@ export function UltimateMenuScreen({
   onNavigate,
   onShowAuth,
   onResumeFreePlay,
+  onQuickStartFreePlay,
   onStartDailyToday,
   onResumeDailyFromSave,
 }: {
@@ -146,6 +148,8 @@ export function UltimateMenuScreen({
   onNavigate: (screen: UltimateScreen) => void;
   onShowAuth: () => void;
   onResumeFreePlay: () => void;
+  /** Start a new free play game immediately with the player's remembered last setup. */
+  onQuickStartFreePlay: (setup: LastFreePlaySetup) => void;
   onStartDailyToday: () => Promise<void>;
   onResumeDailyFromSave: () => Promise<void>;
 }) {
@@ -165,8 +169,11 @@ export function UltimateMenuScreen({
   // null = the local completion index hasn't loaded yet; the card must show no
   // chip rather than a fake "0" while this is null.
   const [dailyStreak, setDailyStreak] = React.useState<number | null>(null);
-  const [freeLastDifficulty, setFreeLastDifficulty] = React.useState('Medium');
+  const [freeLastDifficulty, setFreeLastDifficulty] = React.useState('Skilled');
   const [freeLastMode, setFreeLastMode] = React.useState('Classic');
+  // The remembered "last setup" for quick-start. null = nothing remembered yet
+  // (fresh install): the card's primary tap then opens the chooser instead.
+  const [freeQuickStart, setFreeQuickStart] = React.useState<LastFreePlaySetup | null>(null);
   const [freeHasInProgress, setFreeHasInProgress] = React.useState(false);
   const [freeProgressPct, setFreeProgressPct] = React.useState(0);
   const [freeMistakes, setFreeMistakes] = React.useState(0);
@@ -183,7 +190,11 @@ export function UltimateMenuScreen({
     let cancelled = false;
     void (async () => {
       try {
-        const [saved, completion] = await Promise.all([readLocalInProgressSave(), readDailyCompletionIndex()]);
+        const [saved, completion, lastSetup] = await Promise.all([
+          readLocalInProgressSave(),
+          readDailyCompletionIndex(),
+          readLastFreePlaySetup(),
+        ]);
         if (cancelled) return;
 
         const todayKey = nowUtcDateKey(nowMs);
@@ -210,14 +221,15 @@ export function UltimateMenuScreen({
           setFreeElapsedLabel(formatElapsedSecondsMMSS(elapsedSeconds));
         } else {
           setFreeHasInProgress(false);
-          setFreeLastDifficulty('Medium');
-          setFreeLastMode('Classic');
+          setFreeLastDifficulty(lastSetup ? capitalizeDifficulty(lastSetup.difficulty) : 'Skilled');
+          setFreeLastMode(lastSetup ? variantShortLabel(lastSetup.variantId) : 'Classic');
           setFreeMistakes(0);
           setFreeHintsUsedCount(0);
           setFreeProgressPct(0);
           setFreeElapsedLabel('0:00');
           setFreeZenAtStart(false);
         }
+        setFreeQuickStart(lastSetup);
       } catch {
         // Best-effort; never crash home.
       }
@@ -302,6 +314,7 @@ export function UltimateMenuScreen({
             lastDifficultyLabel={freeLastDifficulty}
             lastModeLabel={freeLastMode}
             hasGameInProgress={freeHasInProgress}
+            hasQuickStart={freeQuickStart != null}
             progressPct={freeProgressPct}
             mistakes={freeMistakes}
             hintsUsedCount={freeHintsUsedCount}
@@ -367,6 +380,12 @@ export function UltimateMenuScreen({
                   if (status === 'paused') usePlayerStore.getState().resumeRun();
                   onResumeFreePlay();
                 })();
+                return;
+              }
+              // No game going: quick-start with the remembered last setup, or send
+              // first-time players to the chooser.
+              if (freeQuickStart) {
+                onQuickStartFreePlay(freeQuickStart);
                 return;
               }
               onNavigate('variantSelect');

@@ -39,6 +39,7 @@ import {
   subVariantIdForVariant,
 } from '../ultimate/screens/game/variantRules';
 import { loadDailyByDateKey, type DailyLoadUnavailable } from '../services/daily';
+import { writeLastFreePlaySetup } from '../services/lastFreePlaySetup';
 import { freePlayPacksService } from '../services/freeplayPacks';
 import { createClientSubmissionId } from '../services/leaderboard';
 import { recordRunAbandoned, recordRunCompleted, recordRunStarted } from '../services/stats';
@@ -96,6 +97,13 @@ type SudokuState = {
   hintBreakdown: Partial<Record<HintType, number>>;
   runTimer: RunTimer;
   runStatus: 'running' | 'paused' | 'completed' | 'failed';
+  /**
+   * False only for the placeholder board the store boots with. The unload-time save flush used to
+   * persist that placeholder as a real in-progress game, so a player who merely refreshed the menu
+   * came back to a phantom "Continue — 42%" card. Every deliberate run start (new puzzle, daily
+   * install, save restore) sets this true; getSavePayload refuses to persist while it is false.
+   */
+  runWasStarted: boolean;
   completedAtMs: number | null;
   completionClientSubmissionId: string | null;
 
@@ -484,6 +492,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   hintBreakdown: {},
   runTimer: createRunTimer(Date.now()),
   runStatus: 'running',
+  runWasStarted: false,
   completedAtMs: null,
   completionClientSubmissionId: null,
   wrongEntryFlash: null,
@@ -549,6 +558,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       hintBreakdown: {},
       runTimer: createRunTimer(nowMs),
       runStatus: 'running',
+      runWasStarted: true,
       completedAtMs: null,
       completionClientSubmissionId: null,
       wrongEntryFlash: null,
@@ -562,6 +572,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
         name: 'start_freeplay',
         props: { difficulty, variant_id: variant, sub_variant_id: subVariantId },
       });
+      // Fire-and-forget: the home card's quick-start reads this back.
+      void writeLastFreePlaySetup({ variantId: variant, difficulty });
     }
   },
 
@@ -617,6 +629,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       hintBreakdown: {},
       runTimer: createRunTimer(nowMs),
       runStatus: 'running',
+      runWasStarted: true,
       completedAtMs: null,
       completionClientSubmissionId: null,
       wrongEntryFlash: null,
@@ -1354,6 +1367,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       // without a corresponding move log entry.
       runTimer: meta?.runTimer ?? folded?.runTimer ?? createRunTimer(startedAtMs),
       runStatus: meta?.runStatus ?? folded?.runStatus ?? 'running',
+      runWasStarted: true,
       completedAtMs: null,
       completionClientSubmissionId: null,
       selectedIndex: null,
@@ -1409,6 +1423,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       hintBreakdown,
       runTimer: restoredTimer,
       runStatus: restoredStatus,
+      runWasStarted: true,
       // Daily is classic-only today, but the save still names its variant; normalise it the same
       // way free play does so an unrecognised id can never restore as an unenforced variant.
       variantId: normalizePlayVariant(variantId ?? get().variantId),
@@ -1455,7 +1470,12 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       runId,
       statsStartedCounted,
       zenModeAtStart,
+      runWasStarted,
     } = get();
+
+    // The boot placeholder board is not a game the player started; persisting it created phantom
+    // "Continue" saves on menu refresh (the unload flush saves whatever the store holds).
+    if (!runWasStarted) return null;
 
     if (mode === 'daily') {
       if (!dailyDateKey) return null;

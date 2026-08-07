@@ -1,6 +1,6 @@
 import React from 'react';
 import { Modal, Platform, Pressable, View } from 'react-native';
-import { Play, Sliders } from 'lucide-react-native';
+import { ChevronRight, Play, Plus } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import { MakeButton } from '../make/MakeButton';
@@ -26,6 +26,7 @@ export function FreePlayCard({
   lastDifficultyLabel,
   lastModeLabel,
   hasGameInProgress,
+  hasQuickStart,
   progressPct,
   mistakes,
   hintsUsedCount,
@@ -39,6 +40,8 @@ export function FreePlayCard({
   lastDifficultyLabel: string;
   lastModeLabel: string;
   hasGameInProgress: boolean;
+  /** True when a remembered last setup exists, so tapping the card starts a game immediately. */
+  hasQuickStart?: boolean;
   progressPct?: number;
   mistakes?: number;
   hintsUsedCount?: number;
@@ -80,7 +83,12 @@ export function FreePlayCard({
   return (
     // Allow overflow so hover tooltip can escape the card bounds (Make parity).
     <MakeCard style={{ borderRadius: 12, overflow: 'visible' }}>
-      <View style={{ padding: isMd ? 16 : 12 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Free Play card"
+        onPress={onPrimary}
+        style={{ padding: isMd ? 16 : 12 }}
+      >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
             <LinearGradient
@@ -100,37 +108,29 @@ export function FreePlayCard({
 
             <View style={{ flex: 1 }}>
               <MakeText weight="semibold" style={{ fontSize: isMd ? 16 : 14 }}>
-                Free Play
+                {hasGameInProgress ? 'Continue' : 'Free Play'}
               </MakeText>
               <MakeText tone="secondary" style={{ fontSize: 12 }}>
-                {lastDifficultyLabel} • {lastModeLabel}
+                {hasGameInProgress
+                  ? `${lastDifficultyLabel} • ${lastModeLabel} — ${progressClamped}% done`
+                  : hasQuickStart
+                    ? `${lastDifficultyLabel} • ${lastModeLabel}`
+                    : 'Choose your first puzzle'}
               </MakeText>
             </View>
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <MakeButton
-              accessibilityLabel="Free Play setup"
-              title=""
-              variant="secondary"
-              elevation="flat"
-              radius={10}
-              onPress={() => {
-                if (hasGameInProgress) {
-                  setAbandonOpen(true);
-                  return;
-                }
-                onSetup();
-              }}
-              leftIcon={<Sliders width={16} height={16} color={makeTheme.text.primary} />}
-              contentStyle={{ width: 36, height: 36, paddingVertical: 0, paddingHorizontal: 0 }}
-            />
-
             {hasGameInProgress ? (
               <View ref={anchorRef} collapsable={false} style={{ position: 'relative' }}>
                 <MakePrimaryIconProgressButton
                   accessibilityLabel="Free Play resume"
-                  onPress={onPrimary}
+                  onPress={(e) => {
+                    // Stop bubbling to the card-level pressable (web) so onPrimary fires once.
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    (e as any)?.stopPropagation?.();
+                    onPrimary();
+                  }}
                   onHoverIn={() => {
                     setHovered(true);
                   }}
@@ -233,14 +233,46 @@ export function FreePlayCard({
                 title=""
                 elevation="flat"
                 radius={10}
-                onPress={onPrimary}
+                onPress={(e) => {
+                  // Stop bubbling to the card-level pressable (web) so onPrimary fires once.
+                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                  (e as any)?.stopPropagation?.();
+                  onPrimary();
+                }}
                 leftIcon={<Play width={16} height={16} color={makeTheme.button.textOnPrimary} />}
                 contentStyle={{ width: 36, height: 36, paddingVertical: 0, paddingHorizontal: 0 }}
               />
             )}
           </View>
         </View>
-      </View>
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Free Play setup"
+        onPress={() => {
+          if (hasGameInProgress) {
+            setAbandonOpen(true);
+            return;
+          }
+          onSetup();
+        }}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 8,
+          borderTopWidth: 1,
+          borderTopColor: makeTheme.card.border,
+          paddingVertical: 9,
+          paddingHorizontal: isMd ? 16 : 12,
+        }}
+      >
+        <Plus width={14} height={14} color={makeTheme.text.secondary} />
+        <MakeText tone="secondary" style={{ fontSize: 12, flex: 1 }}>
+          New game — choose type and difficulty
+        </MakeText>
+        <ChevronRight width={14} height={14} color={makeTheme.text.secondary} />
+      </Pressable>
 
       {/* Abandon confirm
           On web, `Modal` uses portals internally; avoid mounting it until needed to prevent hard crashes in certain export/hydration states. */}

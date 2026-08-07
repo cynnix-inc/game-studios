@@ -1,6 +1,6 @@
 import React from 'react';
-import { Platform, useWindowDimensions, View } from 'react-native';
-import { Calendar, CalendarDays, CheckCircle, Clock, Flame, Play } from 'lucide-react-native';
+import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { Calendar, CalendarDays, CheckCircle, ChevronRight, Clock, Flame, Play } from 'lucide-react-native';
 
 import { msUntilNextUtcMidnight } from '@cynnix-studios/sudoku-core';
 
@@ -68,7 +68,13 @@ export function DailyChallengeCard({
 
   return (
     <MakeCard style={{ borderRadius: 12 }}>
-      <View style={{ padding: isMd ? 16 : 12 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Daily Challenge card"
+        disabled={cardDisabled || isCompleted}
+        onPress={onPlay}
+        style={{ padding: isMd ? 16 : 12 }}
+      >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
             <View style={{ width: isMd ? 32 : 28, height: isMd ? 32 : 28, position: 'relative' }}>
@@ -112,25 +118,6 @@ export function DailyChallengeCard({
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            {onOpenCalendar ? (
-              <MakeButton
-                accessibilityLabel="Daily calendar"
-                title=""
-                variant="secondary"
-                elevation="flat"
-                radius={10}
-                disabled={cardDisabled}
-                onPress={(e) => {
-                  // Stop bubbling to any parent pressables (web).
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  (e as any)?.stopPropagation?.();
-                  onOpenCalendar();
-                }}
-                leftIcon={<CalendarDays width={16} height={16} color={makeTheme.text.primary} />}
-                contentStyle={{ width: 36, height: 36, paddingVertical: 0, paddingHorizontal: 0 }}
-              />
-            ) : null}
-
             {isCompleted ? (
               <MakeButton
                 accessibilityLabel="Daily completed"
@@ -172,7 +159,31 @@ export function DailyChallengeCard({
             )}
           </View>
         </View>
-      </View>
+      </Pressable>
+
+      {onOpenCalendar ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Daily calendar"
+          disabled={cardDisabled}
+          onPress={onOpenCalendar}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            borderTopWidth: 1,
+            borderTopColor: makeTheme.card.border,
+            paddingVertical: 9,
+            paddingHorizontal: isMd ? 16 : 12,
+          }}
+        >
+          <CalendarDays width={14} height={14} color={makeTheme.text.secondary} />
+          <MakeText tone="secondary" style={{ fontSize: 12, flex: 1 }}>
+            Past puzzles
+          </MakeText>
+          <ChevronRight width={14} height={14} color={makeTheme.text.secondary} />
+        </Pressable>
+      ) : null}
     </MakeCard>
   );
 }

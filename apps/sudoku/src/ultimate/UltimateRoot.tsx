@@ -232,6 +232,11 @@ export function UltimateRoot() {
           onShowAuth={() => dispatch({ type: 'SET_AUTH_MODAL_OPEN', open: true })}
           onNavigate={(screen) => dispatch({ type: 'NAVIGATE', screen })}
           onResumeFreePlay={() => dispatch({ type: 'RESUME_FREE_PLAY' })}
+          onQuickStartFreePlay={({ variantId, difficulty }) => {
+            // Same start path as the FreePlaySetupScreen, just fed by the remembered setup.
+            newPuzzle(difficulty, { mode: 'free', variantId, subVariantId: 'classic:9x9' });
+            dispatch({ type: 'SELECT_DIFFICULTY', difficulty });
+          }}
           onStartDailyToday={async () => {
             await loadTodayDaily();
             if (!dailyReadyOrShowError()) return;
