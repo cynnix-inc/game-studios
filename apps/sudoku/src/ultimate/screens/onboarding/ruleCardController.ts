@@ -80,3 +80,20 @@ export function createRuleCardController(deps: RuleCardControllerDeps) {
 }
 
 export type RuleCardController = ReturnType<typeof createRuleCardController>;
+
+/**
+ * Whether the rule card claims the game's single help slot right now (owner rule 2026-08-07:
+ * only one help window at a time — the variant's rule outranks the coach tips).
+ *
+ * Deliberately holds the slot while the flags are still being READ on a variant board: if the
+ * coach showed during that window and the rule card then arrived, the two would stack — exactly
+ * the double-bubble this exists to prevent. On classic boards (no rule card exists) and under
+ * env suppression the slot is free immediately.
+ */
+export function ruleCardHoldsHelp(snapshot: RuleCardSnapshot, variant: PlayVariant): boolean {
+  const ruleVariant = ruleCardVariantFor(variant);
+  if (ruleVariant == null) return false;
+  if (!snapshot.ready) return true;
+  if (snapshot.suppressed) return false;
+  return !snapshot.seen[ruleVariant];
+}

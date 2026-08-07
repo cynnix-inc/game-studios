@@ -1,5 +1,5 @@
 /**
- * How strongly to tint the four Windoku windows, per theme.
+ * How strongly to shade the four Windoku windows, per theme.
  *
  * Windoku's extra regions are rendered as a subtle persistent cell shading — for REGIONS this IS
  * the market convention (researched for the Sudoku X redesign: the same tools that draw diagonals
@@ -17,11 +17,15 @@
  * that lands a chosen CONTRAST STEP, and lets each theme's numbers fall out of that. The result is
  * a tint that reads the same amount of "quiet" everywhere.
  *
- * One thing is new versus the diagonal version: the checkerboard. Windoku windows straddle the
- * 3x3 blocks, so window cells sit on BOTH of the board's alternating backgrounds (`board.cell` and
- * `board.cellAlt`). The opacity is therefore computed per background — one alpha for each — so the
- * step above its own ground is the same for every window cell and the shading reads as one region,
- * not as two stripes of different loudness.
+ * ONE flat shade, on ONE ground (owner decision 2026-08-07, after the shipped version proved
+ * muddy in play). The first Windoku release blended a translucent tint over whatever colour a
+ * cell already had — the checkerboard's two grounds AND every interactive highlight — which
+ * multiplied into eight-plus meaningless greys. Now the board's background channel carries game
+ * state only, and structure is flat: on Windoku boards the checkerboard is suppressed (every cell
+ * sits on `board.cell`; the box lines already show the 3×3s), the shading is computed against that
+ * single ground, it is painted only on cells showing NO state look (any highlight replaces it
+ * outright, the way conflicts always did), and the window's shape is carried through highlight
+ * sweeps by a perimeter outline (see `windowEdgeFlags` in variantRules.ts).
  */
 
 /**
@@ -132,23 +136,10 @@ export function windowTintTargetRatio(board: { cell: string; peerCell: string })
 }
 
 /**
- * The pair of opacities a board needs: one for cells on `board.cell`, one for cells on
- * `board.cellAlt` (the checkerboard's alternate ground), both landing the SAME contrast step so a
- * window that straddles the checkerboard reads as one region. Computed once per theme by the grid
- * and handed down, so the 81 cells only do a lookup.
+ * The single opacity a board needs. Windoku boards suppress the checkerboard, so every window
+ * cell sits on the same `board.cell` ground and one calibrated alpha produces one flat shade.
+ * Computed once per theme by the grid and handed down, so the 81 cells only do a lookup.
  */
-export function windowTintOpacities(board: {
-  cell: string;
-  cellAlt: string;
-  boxSeparator: string;
-  peerCell: string;
-}): {
-  onCell: number;
-  onCellAlt: number;
-} {
-  const target = windowTintTargetRatio(board);
-  return {
-    onCell: windowTintOpacity(board.cell, board.boxSeparator, target),
-    onCellAlt: windowTintOpacity(board.cellAlt, board.boxSeparator, target),
-  };
+export function windowShadeOpacity(board: { cell: string; boxSeparator: string; peerCell: string }): number {
+  return windowTintOpacity(board.cell, board.boxSeparator, windowTintTargetRatio(board));
 }

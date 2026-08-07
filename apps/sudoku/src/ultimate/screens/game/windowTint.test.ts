@@ -5,7 +5,7 @@ import {
   contrastRatio,
   parseHexColor,
   relativeLuminance,
-  windowTintOpacities,
+  windowShadeOpacity,
   windowTintOpacity,
   windowTintTargetRatio,
 } from './windowTint';
@@ -13,13 +13,15 @@ import { shouldTintWindow } from './variantRules';
 
 const THEME_NAMES = ['default', 'light', 'dark', 'grayscale'] as const;
 
-/** The contrast step the window tint actually produces on a given theme ground. */
-function windowStep(themeName: (typeof THEME_NAMES)[number], ground: 'cell' | 'cellAlt'): number {
+/**
+ * The contrast step the window shade actually produces on a theme's ground. One ground only:
+ * Windoku boards flatten the checkerboard, so every window cell sits on `board.cell`.
+ */
+function windowStep(themeName: (typeof THEME_NAMES)[number]): number {
   const board = makeThemes[themeName].board;
-  const bg = parseHexColor(board[ground])!;
+  const bg = parseHexColor(board.cell)!;
   const tint = parseHexColor(board.boxSeparator)!;
-  const alphas = windowTintOpacities(board);
-  const alpha = ground === 'cell' ? alphas.onCell : alphas.onCellAlt;
+  const alpha = windowShadeOpacity(board);
   const composited: [number, number, number] = [
     bg[0] * (1 - alpha) + tint[0] * alpha,
     bg[1] * (1 - alpha) + tint[1] * alpha,
@@ -47,27 +49,19 @@ describe('colour helpers', () => {
   });
 });
 
-describe('the window shading is visible in every theme, on both checkerboard grounds', () => {
+describe('the window shading is visible in every theme', () => {
   it.each(THEME_NAMES)('%s: a window cell is distinguishable from a plain one', (themeName) => {
     const target = windowTintTargetRatio(makeThemes[themeName].board);
-    for (const ground of ['cell', 'cellAlt'] as const) {
-      const step = windowStep(themeName, ground);
-      // Comfortably above "no visible difference", which is what a fixed alpha risks on dark boards.
-      expect(step).toBeGreaterThan(1.05);
-      expect(step).toBeCloseTo(target, 2);
-    }
+    const step = windowStep(themeName);
+    // Comfortably above "no visible difference", which is what a fixed alpha risks on dark boards.
+    expect(step).toBeGreaterThan(1.05);
+    expect(step).toBeCloseTo(target, 2);
   });
 
   it.each(THEME_NAMES)('%s: the target is the ceiling unless the peer highlight is quieter', (themeName) => {
     const board = makeThemes[themeName].board;
     const peerStep = contrastRatio(parseHexColor(board.cell)!, parseHexColor(board.peerCell)!);
     expect(windowTintTargetRatio(board)).toBeCloseTo(Math.min(WINDOW_TARGET_RATIO, peerStep), 6);
-  });
-
-  it.each(THEME_NAMES)('%s: the two grounds land the SAME step, so a window reads as one region', (themeName) => {
-    // Windows straddle the 3x3 blocks, so their cells sit on both checkerboard grounds. If each
-    // ground did not get its own calibrated alpha, the window would render as two loudness stripes.
-    expect(windowStep(themeName, 'cell')).toBeCloseTo(windowStep(themeName, 'cellAlt'), 2);
   });
 });
 
@@ -78,30 +72,26 @@ describe('the window shading never fights the interactive highlighting', () => {
     // Selection is the thing the player just did; static scenery must not out-shout it. (This is
     // the check that caught the original flat-alpha diagonal tint reading LOUDER than selection on
     // the light theme.)
-    for (const ground of ['cell', 'cellAlt'] as const) {
-      expect(windowStep(themeName, ground)).toBeLessThan(selectionStep);
-    }
+    expect(windowStep(themeName)).toBeLessThan(selectionStep);
   });
 
   it.each(THEME_NAMES)('%s: stays at or below the peer highlight', (themeName) => {
     const board = makeThemes[themeName].board;
     const peerStep = contrastRatio(parseHexColor(board.cell)!, parseHexColor(board.peerCell)!);
-    for (const ground of ['cell', 'cellAlt'] as const) {
-      expect(windowStep(themeName, ground)).toBeLessThanOrEqual(peerStep);
-    }
+    expect(windowStep(themeName)).toBeLessThanOrEqual(peerStep);
   });
 
-  it('is not painted at all on a conflicting cell', () => {
-    // Deliberately NOT a contrast comparison against board.errorCell: the error look signals
-    // through hue (a red ground, and a red digit for the player's own wrong entry), and in the
-    // default and grayscale themes that red is almost the same LUMINANCE as a normal cell. So the
-    // guarantee is structural rather than numeric — the tint is suppressed outright, and cannot
-    // dilute the error state by any amount.
+  it('is not painted at all on a cell showing any game-state look', () => {
+    // Deliberately NOT a contrast comparison against the highlight tokens: state looks REPLACE
+    // the shade outright (selection, peer, same-digit, conflict, error alike). Blending was the
+    // original sin — a translucent shade over four different state colours multiplied into
+    // eight-plus meaningless greys — so the guarantee is structural rather than numeric: any
+    // state-showing cell suppresses the shade entirely.
     for (const w of [0, 1, 2, 3]) {
       expect(shouldTintWindow(w, true)).toBe(false);
       expect(shouldTintWindow(w, false)).toBe(true);
     }
-    // A cell outside every window is never tinted either way.
+    // A cell outside every window is never shaded either way.
     expect(shouldTintWindow(-1, false)).toBe(false);
     expect(shouldTintWindow(-1, true)).toBe(false);
   });
@@ -115,12 +105,9 @@ describe('windowTintOpacity degrades safely', () => {
 
   it('never returns a nonsensical opacity', () => {
     for (const themeName of THEME_NAMES) {
-      const board = makeThemes[themeName].board;
-      const { onCell, onCellAlt } = windowTintOpacities(board);
-      for (const alpha of [onCell, onCellAlt]) {
-        expect(alpha).toBeGreaterThan(0);
-        expect(alpha).toBeLessThanOrEqual(0.34);
-      }
+      const alpha = windowShadeOpacity(makeThemes[themeName].board);
+      expect(alpha).toBeGreaterThan(0);
+      expect(alpha).toBeLessThanOrEqual(0.34);
     }
   });
 

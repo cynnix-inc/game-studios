@@ -6,8 +6,11 @@ import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
 import { usePlayerStore } from '../../../state/usePlayerStore';
 import { announceForScreenReaders } from '../game/overlayAccessibility';
+import { normalizePlayVariant } from '../game/variantRules';
 import { coachController } from './coachControllerInstance';
 import { coachTipContent, type CoachTipId } from './coachModel';
+import { ruleCardHoldsHelp } from './ruleCardController';
+import { ruleCardController } from './ruleCardControllerInstance';
 
 type PlayerState = ReturnType<typeof usePlayerStore.getState>;
 
@@ -55,9 +58,20 @@ export function OnboardingCoachTip({ anchor }: { anchor: CoachTipId }) {
     coachController.getSnapshot,
   );
   const runStatus = usePlayerStore((s) => s.runStatus);
+  // One help window at a time: the variant rule card outranks the coach. Subscribing here (not
+  // just in VariantRuleCard) means the tip re-appears by itself the moment the card is dismissed.
+  const ruleCardSnapshot = React.useSyncExternalStore(
+    ruleCardController.subscribe,
+    ruleCardController.getSnapshot,
+    ruleCardController.getSnapshot,
+  );
+  const variant = usePlayerStore((s) => normalizePlayVariant(s.variantId));
 
   React.useEffect(() => {
     void coachController.init();
+    // Idempotent; guarantees the help-slot answer resolves even if the rule card mount is ever
+    // reordered — an unresolved snapshot on a variant board would hold the coach back forever.
+    void ruleCardController.init();
   }, []);
 
   const done = snapshot.done[anchor];
@@ -75,7 +89,7 @@ export function OnboardingCoachTip({ anchor }: { anchor: CoachTipId }) {
     return unsubscribe;
   }, [anchor, snapshot.ready, snapshot.suppressed, done]);
 
-  const active = coachController.activeTip() === anchor;
+  const active = coachController.activeTip() === anchor && !ruleCardHoldsHelp(ruleCardSnapshot, variant);
   const content = coachTipContent(anchor);
 
   React.useEffect(() => {

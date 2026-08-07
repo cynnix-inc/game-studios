@@ -255,16 +255,47 @@ export function windowBoxForCell(variant: PlayVariant, index: number): number {
 }
 
 /**
- * Whether a cell should actually be painted with the window tint.
+ * Whether a cell should actually be painted with the window shade.
  *
- * Suppressed on a conflicting cell, for exactly the reason the Sudoku X diagonal marking is: the
- * error look signals through HUE, and laying a neutral tint over it would dilute the one state on
- * the board that means "this is wrong" in order to show background structure. A player loses
- * nothing — the window is still announced to screen readers, and the other cells of the window
- * keep their tint, so the region stays legible.
+ * `cellShowsState` is true when the cell's background already carries a GAME-STATE look — error,
+ * conflict peer, selection, same-digit or row/column/box highlight. Any of those replaces the
+ * shade outright rather than blending with it: the first shipped version tinted THROUGH the
+ * highlights and every combination produced a new meaningless in-between grey (owner-raised,
+ * fixed 2026-08-07). A player loses nothing — the window is still announced to screen readers,
+ * its perimeter outline stays visible (see `windowEdgeFlags`), and the window's other cells keep
+ * their shade, so the region stays legible while a highlight sweeps across it.
  */
-export function shouldTintWindow(windowBox: number, hasConflict: boolean): boolean {
-  return windowBox >= 0 && !hasConflict;
+export function shouldTintWindow(windowBox: number, cellShowsState: boolean): boolean {
+  return windowBox >= 0 && !cellShowsState;
+}
+
+export type WindowEdgeFlags = {
+  top: boolean;
+  right: boolean;
+  bottom: boolean;
+  left: boolean;
+};
+
+/**
+ * Which sides of this cell lie on its window's perimeter — the outline that keeps a window's
+ * shape readable even while interactive highlights replace the shading of the cells they cross.
+ * A side is a perimeter side when the orthogonal neighbour is not in the same window; the four
+ * windows are disjoint and never touch the board edge, so that reduces to "the neighbour is in
+ * no window". Null when the cell is in no window (including every non-Windoku board).
+ */
+export function windowEdgeFlags(variant: PlayVariant, index: number): WindowEdgeFlags | null {
+  const own = windowBoxForCell(variant, index);
+  if (own < 0) return null;
+  const row = Math.floor(index / 9);
+  const col = index % 9;
+  const inSame = (r: number, c: number): boolean =>
+    r >= 0 && r <= 8 && c >= 0 && c <= 8 && windowBoxForCell(variant, r * 9 + c) === own;
+  return {
+    top: !inSame(row - 1, col),
+    right: !inSame(row, col + 1),
+    bottom: !inSame(row + 1, col),
+    left: !inSame(row, col - 1),
+  };
 }
 
 /**

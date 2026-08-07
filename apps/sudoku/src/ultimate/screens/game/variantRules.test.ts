@@ -30,6 +30,7 @@ import {
   subVariantIdForVariant,
   windowAccessibilityPhrase,
   windowBoxForCell,
+  windowEdgeFlags,
 } from './variantRules';
 
 /**
@@ -564,11 +565,58 @@ describe('window geometry and its screen-reader announcements', () => {
     expect(windowBoxForCell('windoku', 81)).toBe(-1);
   });
 
-  it('the tint is suppressed on a conflicting cell and absent off-window', () => {
+  it('the shade is suppressed on any state-showing cell and absent off-window', () => {
     expect(shouldTintWindow(0, false)).toBe(true);
     expect(shouldTintWindow(3, false)).toBe(true);
     expect(shouldTintWindow(0, true)).toBe(false);
     expect(shouldTintWindow(-1, false)).toBe(false);
+  });
+});
+
+describe('windowEdgeFlags: the perimeter outline that survives highlight sweeps', () => {
+  it('null off-window and on every non-Windoku board', () => {
+    expect(windowEdgeFlags('windoku', 0)).toBeNull(); // r0c0 is outside all four windows
+    expect(windowEdgeFlags('classic', 10)).toBeNull();
+    expect(windowEdgeFlags('sudoku-x', 10)).toBeNull();
+  });
+
+  it('corners carry two sides, edge cells one, the centre none (window 0 pinned)', () => {
+    // Window 0 spans rows 1-3 × cols 1-3 (0-indexed).
+    expect(windowEdgeFlags('windoku', 10)).toEqual({ top: true, right: false, bottom: false, left: true }); // r1c1
+    expect(windowEdgeFlags('windoku', 11)).toEqual({ top: true, right: false, bottom: false, left: false }); // r1c2
+    expect(windowEdgeFlags('windoku', 20)).toEqual({ top: false, right: false, bottom: false, left: false }); // r2c2 centre
+    expect(windowEdgeFlags('windoku', 30)).toEqual({ top: false, right: true, bottom: true, left: false }); // r3c3
+  });
+
+  it('every window contributes exactly 12 perimeter sides (4 windows × 4 sides × 3 cells)', () => {
+    let sides = 0;
+    for (let i = 0; i < 81; i++) {
+      const flags = windowEdgeFlags('windoku', i);
+      if (!flags) continue;
+      sides += Number(flags.top) + Number(flags.right) + Number(flags.bottom) + Number(flags.left);
+    }
+    expect(sides).toBe(48);
+  });
+
+  it('a side is a perimeter side exactly when the neighbour is in no window (derived from WBOX_OF)', () => {
+    for (let i = 0; i < 81; i++) {
+      const flags = windowEdgeFlags('windoku', i);
+      const own = windowBoxForCell('windoku', i);
+      if (own < 0) {
+        expect(flags).toBeNull();
+        continue;
+      }
+      const r = Math.floor(i / 9);
+      const c = i % 9;
+      const neighbour = (nr: number, nc: number) =>
+        nr >= 0 && nr <= 8 && nc >= 0 && nc <= 8 ? windowBoxForCell('windoku', nr * 9 + nc) : -1;
+      expect(flags).toEqual({
+        top: neighbour(r - 1, c) !== own,
+        right: neighbour(r, c + 1) !== own,
+        bottom: neighbour(r + 1, c) !== own,
+        left: neighbour(r, c - 1) !== own,
+      });
+    }
   });
 });
 

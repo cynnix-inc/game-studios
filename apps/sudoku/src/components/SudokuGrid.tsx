@@ -20,8 +20,10 @@ import {
   shouldTintWindow,
   windowAccessibilityPhrase,
   windowBoxForCell,
+  windowEdgeFlags,
   type CellDiagonal,
   type PlayVariant,
+  type WindowEdgeFlags,
 } from '../ultimate/screens/game/variantRules';
 import Svg, { Line } from 'react-native-svg';
 
@@ -30,20 +32,25 @@ import {
   diagonalSegments,
   segmentEndpoints,
 } from '../ultimate/screens/game/diagonalLine';
-import { windowTintOpacities } from '../ultimate/screens/game/windowTint';
+import { windowShadeOpacity } from '../ultimate/screens/game/windowTint';
 
 /**
  * Sudoku X diagonals are drawn as thin corner-to-corner line segments in the
  * `board.boxSeparator` token — see diagonalLine.ts for the design rationale
  * (owner decision 2026-08-05: lines, not shading; backgrounds belong to the player).
  *
- * Windoku's four extra boxes are the opposite case and are SHADED: for regions, cell shading is
- * the market convention (the same tools that draw diagonals as lines shade their windows), and a
- * 3x3 area has no single line to draw. The shading strength is calibrated per theme in
- * windowTint.ts so it stays quieter than every interactive highlight.
+ * Windoku's four extra boxes are SHADED (for regions, cell shading is the market convention — a
+ * 3x3 area has no single line to draw), but under the same "backgrounds belong to the player"
+ * rule (owner decision 2026-08-07): on Windoku boards the checkerboard is flattened and the shade
+ * is one flat colour that any state highlight REPLACES rather than blends with, so the board only
+ * ever shows two resting shades plus the normal highlight vocabulary. A perimeter outline in the
+ * structural token keeps the window's shape readable while highlights sweep across it.
  */
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+
+/** Window perimeter outline width — deliberately the diagonals' width: one structural family. */
+const WINDOW_OUTLINE_WIDTH = DIAGONAL_LINE_WIDTH;
 
 function Cell({
   i,
@@ -62,7 +69,9 @@ function Cell({
   diagonalPhrase,
   windowBox,
   windowPhrase,
+  windowEdges,
   windowOpacity,
+  checkerboard,
   cellSize,
   numberFontSize,
   noteFontSize,
@@ -91,8 +100,12 @@ function Cell({
   windowBox: number;
   /** Pre-built screen-reader phrase for `windowBox` (empty when there is nothing to announce). */
   windowPhrase: string;
-  /** Theme-calibrated tint strength for this cell's own checkerboard ground (see windowTint.ts). */
+  /** Which sides of this cell lie on its window's perimeter; null off-window (see variantRules.ts). */
+  windowEdges: WindowEdgeFlags | null;
+  /** Theme-calibrated flat shade strength for window cells (see windowTint.ts). */
   windowOpacity: number;
+  /** False on Windoku boards: the alternating 3×3 grounds are flattened so the only resting shade is the windows'. */
+  checkerboard: boolean;
   cellSize: number;
   numberFontSize: number;
   noteFontSize: number;
@@ -106,7 +119,10 @@ function Cell({
   const board = makeTheme.board;
 
   // Midnight Focus: cells are opaque; alternating 3×3 boxes form a subtle checkerboard.
-  const boxAlt = (Math.floor(r / 3) + Math.floor(c / 3)) % 2 === 1;
+  // Suppressed on Windoku boards (checkerboard=false): the box lines already show the 3×3s, and
+  // a second resting shade under the window shading is exactly the muddiness that got this
+  // redesigned.
+  const boxAlt = checkerboard && (Math.floor(r / 3) + Math.floor(c / 3)) % 2 === 1;
   const baseBg = boxAlt ? board.cellAlt : board.cell;
   const contrastFactor = Math.max(0, Math.min(2, highlightContrast / 100));
   const assist = highlightAssistance && contrastFactor > 0;
@@ -130,6 +146,11 @@ function Cell({
             : baseBg;
 
   const digitColor = isWrongEntry ? board.errorDigit : given ? board.digitGiven : board.digitUser;
+
+  // True when the background above carries a game-state look (error, conflict peer, selection,
+  // same-digit or peer highlight). Window shading is only ever painted on state-free cells —
+  // state REPLACES structure, never blends with it (see shouldTintWindow).
+  const cellShowsState = bg !== baseBg;
 
   return (
     <Pressable
@@ -179,15 +200,13 @@ function Cell({
         };
       }}
     >
-      {/* Windoku windows: a theme-calibrated shading UNDER the digit, the notes and the selection
-          ring, painted OVER whatever ground the cell chose — so it composes with the checkerboard
-          (each cell's alpha targets its own ground; see windowTint.ts), with selection, peer and
-          same-digit highlights (all louder than the tint by calibrated construction), and with the
-          wrong-entry flash and mistake-display marks (those route through hasConflict, which
-          suppresses the tint entirely: never dilute the one state that means "this is wrong").
-          Nothing animates, so reduced motion is identical. Screen readers get the window from the
-          label. */}
-      {shouldTintWindow(windowBox, hasConflict) ? (
+      {/* Windoku windows: ONE flat theme-calibrated shade UNDER the digit and notes, painted only
+          when the cell shows no game-state look — selection, peer, same-digit, conflict and error
+          grounds all REPLACE the shade outright rather than tinting through it (the first shipped
+          version blended, and every combination produced a new meaningless grey). The ground is
+          uniform here (checkerboard flattened on Windoku), so one alpha means one colour. Nothing
+          animates, so reduced motion is identical. Screen readers get the window from the label. */}
+      {shouldTintWindow(windowBox, cellShowsState) ? (
         <View
           pointerEvents="none"
           style={{
@@ -195,6 +214,24 @@ function Cell({
             inset: 0,
             backgroundColor: board.boxSeparator,
             opacity: windowOpacity,
+          }}
+        />
+      ) : null}
+      {/* Window perimeter outline in the structural token: carries the window's SHAPE through the
+          highlight sweeps that replace its shading. Straddled box gaps are painted in the same
+          token, so the outline reads continuous across them (the diagonals' trick). Suppressed on
+          a conflicting cell like every other structure mark; neighbours keep the outline legible. */}
+      {windowEdges && !hasConflict ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            borderColor: board.boxSeparator,
+            borderTopWidth: windowEdges.top ? WINDOW_OUTLINE_WIDTH : 0,
+            borderRightWidth: windowEdges.right ? WINDOW_OUTLINE_WIDTH : 0,
+            borderBottomWidth: windowEdges.bottom ? WINDOW_OUTLINE_WIDTH : 0,
+            borderLeftWidth: windowEdges.left ? WINDOW_OUTLINE_WIDTH : 0,
           }}
         />
       ) : null}
@@ -417,11 +454,11 @@ export function SudokuGrid({
     return conflictCellsForVariant(variant, puzzle as unknown as number[]);
   }, [puzzle, showConflicts, variant]);
 
-  // Windoku shading strength, once per theme (each of the 81 cells then just picks the alpha for
-  // its own checkerboard ground). Zeroes outside Windoku so the memo is free for classic/X.
-  const windowOpacities = useMemo(() => {
-    if (variant !== 'windoku') return { onCell: 0, onCellAlt: 0 };
-    return windowTintOpacities(makeTheme.board);
+  // Windoku shading strength, once per theme — one flat alpha (the ground is uniform: the
+  // checkerboard is flattened on Windoku boards). Zero outside Windoku so the memo is free.
+  const windowShade = useMemo(() => {
+    if (variant !== 'windoku') return 0;
+    return windowShadeOpacity(makeTheme.board);
   }, [variant, makeTheme]);
 
   const handleKey = useCallback(
@@ -599,11 +636,9 @@ export function SudokuGrid({
                             diagonalPhrase={diagonalAccessibilityPhrase(variant, i)}
                             windowBox={windowBoxForCell(variant, i)}
                             windowPhrase={windowAccessibilityPhrase(variant, i)}
-                            // majorRow/majorCol are floor(row/3)/floor(col/3), i.e. the cell's own
-                            // checkerboard parity — the same formula the Cell uses for its ground.
-                            windowOpacity={
-                              (majorRow + majorCol) % 2 === 1 ? windowOpacities.onCellAlt : windowOpacities.onCell
-                            }
+                            windowEdges={windowEdgeFlags(variant, i)}
+                            windowOpacity={windowShade}
+                            checkerboard={variant !== 'windoku'}
                             cellSize={cellSize}
                             numberFontSize={numberFontSize}
                             noteFontSize={noteFontSize}

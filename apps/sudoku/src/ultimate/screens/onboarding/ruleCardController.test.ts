@@ -1,5 +1,5 @@
 import { FLAGS_ALL_SEEN, FLAGS_NONE_SEEN, type OnboardingFlags } from './onboardingFlagsModel';
-import { createRuleCardController, type RuleCardControllerDeps } from './ruleCardController';
+import { createRuleCardController, ruleCardHoldsHelp, type RuleCardControllerDeps } from './ruleCardController';
 
 const ENV_PLAIN = { forceIntro: false, visualTest: false, e2e: false };
 
@@ -121,5 +121,40 @@ describe('markSeen', () => {
     });
     controller.markSeen('windoku');
     expect(notified).toBe(1);
+  });
+});
+
+describe('ruleCardHoldsHelp: only one help window at a time, the rule card outranks the coach', () => {
+  it('never holds the slot on a classic board, even before the flags resolve', async () => {
+    const { deps } = makeDeps();
+    const controller = createRuleCardController(deps);
+    expect(ruleCardHoldsHelp(controller.getSnapshot(), 'classic')).toBe(false);
+    await controller.init();
+    expect(ruleCardHoldsHelp(controller.getSnapshot(), 'classic')).toBe(false);
+  });
+
+  it('holds the slot on a variant board while the flags are still being read (no double bubble)', () => {
+    const { deps } = makeDeps();
+    const controller = createRuleCardController(deps);
+    expect(ruleCardHoldsHelp(controller.getSnapshot(), 'windoku')).toBe(true);
+    expect(ruleCardHoldsHelp(controller.getSnapshot(), 'sudoku-x')).toBe(true);
+  });
+
+  it('holds while the card is unseen, frees the slot the moment it is dismissed', async () => {
+    const { deps } = makeDeps();
+    const controller = createRuleCardController(deps);
+    await controller.init();
+    expect(ruleCardHoldsHelp(controller.getSnapshot(), 'windoku')).toBe(true);
+    controller.markSeen('windoku');
+    expect(ruleCardHoldsHelp(controller.getSnapshot(), 'windoku')).toBe(false);
+    // The other variant's card is untouched.
+    expect(ruleCardHoldsHelp(controller.getSnapshot(), 'sudoku-x')).toBe(true);
+  });
+
+  it('frees the slot under env suppression (the coach is env-gated on its own)', async () => {
+    const { deps } = makeDeps({ readEnv: () => ({ ...ENV_PLAIN, e2e: true }) });
+    const controller = createRuleCardController(deps);
+    await controller.init();
+    expect(ruleCardHoldsHelp(controller.getSnapshot(), 'windoku')).toBe(false);
   });
 });
