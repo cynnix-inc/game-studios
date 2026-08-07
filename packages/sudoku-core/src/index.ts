@@ -36,6 +36,15 @@ export * from './engine/variants/windokuSolve';
 export * from './engine/variants/windokuSingles';
 export * from './engine/variants/windokuGenerator';
 
+// Even/Odd (marked cells take even digits, unmarked take odd). Same four-file
+// shape as the variants above, but it adds no unit — it restricts which digits
+// a cell may hold, so the mark set travels as an argument beside the grid and
+// there is no technique rater for it yet (see evenOddGenerator.ts).
+export * from './engine/variants/evenOddConstraints';
+export * from './engine/variants/evenOddSolve';
+export * from './engine/variants/evenOddSingles';
+export * from './engine/variants/evenOddGenerator';
+
 
 
 
