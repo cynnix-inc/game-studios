@@ -61,9 +61,19 @@ const WINDOW_OUTLINE_WIDTH = DIAGONAL_LINE_WIDTH;
 /** Even/Odd parity ring width. Same structural family as the diagonals and window outlines. */
 const PARITY_RING_WIDTH = DIAGONAL_LINE_WIDTH;
 
-/** Killer cage outline: thinner than the structural marks, and inset so neighbouring cages part. */
+/**
+ * Killer cage outline.
+ *
+ * THE RULE THIS ENCODES (owner-raised 2026-08-07, after the first pass drew cages in the near-white
+ * `digitGiven` token and the board stopped reading as a Sudoku at all): the 3x3 box structure is the
+ * PRIMARY grid and must win; cages are an overlay on top of it. So the hierarchy is set two ways at
+ * once, exactly as the reference implementations do it — the box separators are solid, continuous
+ * and thicker, while the cage line is dashed, inset and drawn in a mid tone that is clearly quieter
+ * than a digit. Brightness alone was never going to work: cages cover the whole board, so a loud
+ * cage line is 81 loud cells.
+ */
 const CAGE_LINE_WIDTH = 1;
-const CAGE_INSET = 3;
+const CAGE_INSET = 2;
 
 function Cell({
   i,
@@ -262,7 +272,7 @@ function Cell({
             top: CAGE_INSET,
             right: CAGE_INSET,
             bottom: CAGE_INSET,
-            borderColor: board.digitGiven,
+            borderColor: board.note,
             borderStyle: 'dashed',
             borderTopWidth: cageEdges.top ? CAGE_LINE_WIDTH : 0,
             borderRightWidth: cageEdges.right ? CAGE_LINE_WIDTH : 0,
@@ -529,7 +539,9 @@ export function SudokuGrid({
   // Important: don't round the cell size; fractional px keeps the board perfectly “flush” inside its card.
   const cellSize = Math.max(20, Math.min(96, cellSizePx ?? 36));
   const outerPad = 2; // visible frame edge
-  const majorGap = 2; // 3×3 box separator thickness
+  // 3×3 box separator thickness. Widened on Killer: the dashed cage overlay covers every cell, so
+  // the box structure needs more weight to stay the thing the eye reads first.
+  const majorGap = variant === 'killer' ? 3 : 2;
   const blockSize = cellSize * 3;
   // Outer frame padding + 2 internal box-separator gaps.
   const boardSize = 9 * cellSize + 2 * outerPad + 2 * majorGap;
