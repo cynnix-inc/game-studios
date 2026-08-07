@@ -115,7 +115,12 @@ What the engine work settled, and what it changed about the plan:
   no given digits, checked by a cage-aware counter. Generation throws rather
   than returning a maybe-unique board, and a truncated search is discarded
   exactly like an ambiguous one.
-- **⚖ Killer needs pre-generated PACKS, not on-device generation.** Measured:
+- ~~**⚖ Killer needs pre-generated PACKS**~~ APPROVED and DONE 2026-08-07:
+  schema + quality contract in the engine, a build script mirroring the classic
+  pack builder (fails the build rather than shipping a short pack), 12 puzzles
+  per tier at 104KB total, and a gate test that re-proves every claim from the
+  shipped bytes. The ultimate tier took 154s to build — which is the whole
+  argument for packs. Measured:
   ~90ms per puzzle at cage sizes 2–4, ~3.5s at 3–4, ~6.7s at 3–5, and 4–5 was
   not generatable at all in the budget. Every other variant generates
   synchronously while the player waits; Killer cannot at the harder tiers. The
@@ -126,11 +131,13 @@ What the engine work settled, and what it changed about the plan:
   upward — no gradient at all. So the tiers are described by cage STRUCTURE
   (how large the cages get, how many one-cell giveaways remain), which is
   objective, rather than by a difficulty percentage the boards cannot support.
-- **Still to build:** the pack pipeline + gate test, cage rendering (dashed cage
-  borders and corner sums — the largest single piece of UI work in any variant
-  so far), the cage-aware notes UX, and the usual setup-screen/rule-card wiring.
-  There is no technique rater for Killer either, so the Logic hint will be
-  refused as it is for Even/Odd.
+- **Still to build (all app-side):** cage rendering (dashed cage borders and
+  corner sums — the largest single piece of UI work in any variant so far), a
+  pack-reading service, the cage-aware notes UX, and the usual
+  setup-screen/rule-card wiring. There is no technique rater for Killer either,
+  so the Logic hint will be refused as it is for Even/Odd.
+- **Shipping:** Even/Odd is built and waiting; the owner's call is that it goes
+  live TOGETHER with Killer, so neither deploys until the Killer app half lands.
 
 **Group C — line/dot constraint variants (Thermo, Arrow, Kropki, Renban,
 Palindrome; ~1.5–2.5 weeks each).** These need constraint-aware GENERATION
