@@ -74,12 +74,34 @@ Fully specced in `five-star-gap-analysis.md` §4 (VAPID keys, subscription table
 hidden behind `comingSoon` — correctly, per the no-vaporware rule. They are NOT
 equal-sized jobs. Grouped by what the engine work actually is:
 
-**Group A — extra-units variants (cheapest, the X work already paved the road).**
-Windoku (four extra shaded boxes) and Even/Odd (parity-marked cells) reuse the
-exact pattern Sudoku X proved: add units/constraints to the solver + counter,
-dig with per-removal uniqueness, render the marking, keep scores off the
-classic leaderboard. **~3–5 days each.** Even/Odd's shading is a REGION marking,
-so cell-tinting is actually the correct convention for it (unlike diagonals).
+**Group A — extra-units variants.** ~~Windoku~~ DONE, ~~Even/Odd~~ DONE
+2026-08-07. Both reused the pattern Sudoku X proved: constrain the solver +
+counter, dig with per-removal uniqueness, render the marking, keep scores off
+the classic leaderboard.
+
+Two things this group taught, both the opposite of what was written here:
+
+1. **Even/Odd is NOT an extra-units variant.** It adds no unit and no peer — it
+   restricts which digits a cell may hold. That made the mark set per-puzzle
+   DATA rather than fixed geometry (the uniqueness oracle takes it as a second
+   argument), and it means the technique rater cannot read these boards at all:
+   `rate.ts` is unit-and-peer shaped. The Logic hint is therefore refused on
+   Even/Odd, honestly and free of charge — rating with classic geometry would
+   let unique-rectangle logic fire on a board with many classic solutions and
+   teach a wrong move. A parity-aware rater is real future work.
+2. **Cell-tinting was the wrong call for it.** The note above said region
+   shading was the correct convention; shipping Windoku that way proved
+   backgrounds belong to game state, and parity is worse still — it is
+   per-cell, so a marking hidden under the selection highlight takes away the
+   one fact the player needs on the square they are working. Even/Odd draws an
+   inset circle instead, always visible, same structural token as the diagonals.
+
+Also worth recording: **the Even/Odd clue ladder separates less than the
+others.** Measured at 150 puzzles per tier, singles alone solve 99% of Novice
+boards and still 36% of Ultimate ones, where Windoku reaches 1% and Sudoku X
+0%. Parity makes naked singles abundant however few clues remain. The tiers are
+honest clue counts and the setup-screen copy says so plainly rather than
+implying a spread the boards do not have.
 
 **Group B — Killer Sudoku (the big prize, ~2–3 weeks).** Cage partitioning with
 unique-sum solvability, cage-sum rendering, its own notes UX, difficulty
@@ -104,8 +126,8 @@ mode via a small standalone engine (~1 week, pairs naturally with onboarding's
 "I'm new" path). 12×16 sizes mean >9 symbols and a full input redesign — leave
 out of the roadmap until something demands them.
 
-**Recommended variant order:** X technique rater → Windoku → Even/Odd → Killer
-→ one of Group C → reassess. Each must hit the Sudoku X bar: real generation
+**Recommended variant order:** ~~X technique rater~~ → ~~Windoku~~ →
+~~Even/Odd~~ → **Killer** → one of Group C → reassess. Each must hit the Sudoku X bar: real generation
 with uniqueness, rule enforcement, conflict highlighting, honest difficulty
 copy, tests, no chooser options that do not exist.
 
