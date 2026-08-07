@@ -83,7 +83,7 @@ const CAGE_INSET = 4;
  * the cell edge makes neighbouring segments overlap, so a cage reads as one continuous dashed
  * shape however it bends.
  */
-const CAGE_BRIDGE = 2;
+const CAGE_BRIDGE = CAGE_INSET + 1;
 
 function Cell({
   i,
@@ -200,6 +200,13 @@ function Cell({
   // state REPLACES structure, never blends with it (see shouldTintWindow).
   const cellShowsState = bg !== baseBg;
 
+  // Cage total metrics. The label straddles the cage's top-left corner, so the two lines meeting
+  // there are shortened by roughly its footprint — measured from the font size rather than the
+  // rendered text, which is not available at layout time.
+  const cageSumFontSize = Math.max(8, Math.round(cellSize * 0.26));
+  const cageNotchW = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.62 * String(cageSum).length) + 4;
+  const cageNotchH = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.95);
+
   return (
     <Pressable
       onPress={onPress}
@@ -280,7 +287,10 @@ function Cell({
               style={{
                 position: 'absolute',
                 top: CAGE_INSET,
-                left: cageEdges.left ? CAGE_INSET : -CAGE_BRIDGE,
+                // The cage total sits ON the corner and the dashes break around it, the way every
+                // reference implementation draws it — so the two lines that meet at this corner
+                // start past the label instead of running under it.
+                left: (cageEdges.left ? CAGE_INSET : -CAGE_BRIDGE) + cageNotchW,
                 right: cageEdges.right ? CAGE_INSET : -CAGE_BRIDGE,
                 borderTopWidth: CAGE_LINE_WIDTH,
                 borderStyle: 'dashed',
@@ -306,7 +316,7 @@ function Cell({
               style={{
                 position: 'absolute',
                 left: CAGE_INSET,
-                top: cageEdges.top ? CAGE_INSET : -CAGE_BRIDGE,
+                top: (cageEdges.top ? CAGE_INSET : -CAGE_BRIDGE) + cageNotchH,
                 bottom: cageEdges.bottom ? CAGE_INSET : -CAGE_BRIDGE,
                 borderLeftWidth: CAGE_LINE_WIDTH,
                 borderStyle: 'dashed',
@@ -335,15 +345,15 @@ function Cell({
       {cageSum != null ? (
         <View
           pointerEvents="none"
-          // Inside the dashed outline rather than straddling it: the line is at CAGE_INSET, so the
-          // label starts past it plus a hair of breathing room.
-          style={{ position: 'absolute', left: CAGE_INSET + CAGE_LINE_WIDTH + 2, top: CAGE_INSET + CAGE_LINE_WIDTH }}
+          // ON the corner: the dashes stop either side of it (see cageNotchW/H), so the number
+          // reads as part of the cage outline rather than as something floating inside the cell.
+          style={{ position: 'absolute', left: CAGE_INSET + 1, top: CAGE_INSET - 1 }}
         >
           <MakeText
             allowFontScaling={false}
             weight="semibold"
             style={{
-              fontSize: Math.max(8, Math.round(cellSize * 0.26)),
+              fontSize: cageSumFontSize,
               lineHeight: Math.max(9, Math.round(cellSize * 0.3)),
               color: makeTheme.text.secondary,
               fontVariant: ['tabular-nums'],
