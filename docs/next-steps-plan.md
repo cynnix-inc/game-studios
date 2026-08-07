@@ -103,11 +103,34 @@ boards and still 36% of Ultimate ones, where Windoku reaches 1% and Sudoku X
 honest clue counts and the setup-screen copy says so plainly rather than
 implying a spread the boards do not have.
 
-**Group B — Killer Sudoku (the big prize, ~2–3 weeks).** Cage partitioning with
-unique-sum solvability, cage-sum rendering, its own notes UX, difficulty
-handling. Also the variant with the most market pull by far — it is Sudoku.com's
-second pillar. Worth doing as its own dedicated release with the same
-certification rigor classic got.
+**Group B — Killer Sudoku (the big prize, ~2–3 weeks). ENGINE DONE 2026-08-07;
+app half still to do.** Cage partitioning with unique-sum solvability,
+cage-sum rendering, its own notes UX, difficulty handling. Also the variant with
+the most market pull by far — it is Sudoku.com's second pillar. Worth doing as
+its own dedicated release with the same certification rigor classic got.
+
+What the engine work settled, and what it changed about the plan:
+
+- **Uniqueness works and is guaranteed.** Cages alone pin down one solution with
+  no given digits, checked by a cage-aware counter. Generation throws rather
+  than returning a maybe-unique board, and a truncated search is discarded
+  exactly like an ambiguous one.
+- **⚖ Killer needs pre-generated PACKS, not on-device generation.** Measured:
+  ~90ms per puzzle at cage sizes 2–4, ~3.5s at 3–4, ~6.7s at 3–5, and 4–5 was
+  not generatable at all in the budget. Every other variant generates
+  synchronously while the player waits; Killer cannot at the harder tiers. The
+  classic Free Play pack pipeline is the existing pattern to copy, and building
+  packs at build time makes the 6.7s irrelevant.
+- **Killer tiers cannot be characterised the way the others were.** The singles
+  probe solves 100% of the easiest shape and 0% of everything from cage-size 2–3
+  upward — no gradient at all. So the tiers are described by cage STRUCTURE
+  (how large the cages get, how many one-cell giveaways remain), which is
+  objective, rather than by a difficulty percentage the boards cannot support.
+- **Still to build:** the pack pipeline + gate test, cage rendering (dashed cage
+  borders and corner sums — the largest single piece of UI work in any variant
+  so far), the cage-aware notes UX, and the usual setup-screen/rule-card wiring.
+  There is no technique rater for Killer either, so the Logic hint will be
+  refused as it is for Even/Odd.
 
 **Group C — line/dot constraint variants (Thermo, Arrow, Kropki, Renban,
 Palindrome; ~1.5–2.5 weeks each).** These need constraint-aware GENERATION
