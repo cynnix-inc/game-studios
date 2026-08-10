@@ -309,6 +309,7 @@ export function UltimateRoot() {
         username={state.username}
         gameType={state.gameType}
         onExitToMenu={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
+        onStartFreePlay={() => dispatch({ type: 'RESUME_FREE_PLAY' })}
       />
     );
   } else if (state.screen === 'dailyChallenges') {

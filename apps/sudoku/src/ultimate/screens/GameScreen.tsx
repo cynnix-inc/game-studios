@@ -487,11 +487,14 @@ function SwitchRow({
 export function UltimateGameScreen({
   gameType,
   onExitToMenu,
+  onStartFreePlay,
 }: {
   /** Kept for API compatibility; the redesigned header no longer shows the player name. */
   username: string;
   gameType: 'classic' | 'daily';
   onExitToMenu: () => void;
+  /** Flips the nav layer to a classic free-play game surface (the store is already dealt). */
+  onStartFreePlay: () => void;
 }) {
   const { width, height } = useWindowDimensions();
   const isMd = width >= 768;
@@ -1277,6 +1280,20 @@ export function UltimateGameScreen({
     else void usePlayerStore.getState().loadTodayDaily();
   };
 
+  // Deal a fresh free-play board at this run's difficulty and flip the nav layer to the
+  // classic game surface — "New Puzzle" on a daily's end-of-run card. newPuzzle already
+  // clears the daily state in the store; onStartFreePlay keeps the screen prop honest.
+  const startNewFreePlayRun = () => {
+    setLockedDigit(null);
+    setLockMode(false);
+    setHintCandidates(null);
+    setHintLogic(null);
+    setEscalateStep(0);
+    setAutoResumeNeeded(false);
+    newPuzzle(difficulty, { variantId: variant, subVariantId: subVariantIdForVariant(variant) });
+    onStartFreePlay();
+  };
+
   return (
     <MakeScreen scroll={false} style={{ padding: 0 }}>
       {/* Win / Lose modals (Make parity): show a blocking overlay when the run ends. */}
@@ -1499,45 +1516,6 @@ export function UltimateGameScreen({
                   </View>
                 ) : null}
 
-                {shareText ? (
-                  <View style={{ width: '100%', gap: 8 }}>
-                    {Platform.OS === 'web' ? (
-                      <MakeButton
-                        title={shareCopyState === 'copied' ? 'Copied' : shareCopyState === 'failed' ? 'Copy blocked' : 'Share result'}
-                        accessibilityLabel={
-                          shareCopyState === 'copied'
-                            ? 'Result copied'
-                            : shareCopyState === 'failed'
-                              ? 'Copy blocked, select the text below'
-                              : 'Share result'
-                        }
-                        variant="secondary"
-                        elevation="flat"
-                        radius={12}
-                        onPress={onSharePress}
-                        leftIcon={
-                          shareCopyState === 'copied' ? (
-                            <Check width={18} height={18} color={makeTheme.accentWarm} />
-                          ) : (
-                            <Copy width={18} height={18} color={makeTheme.text.primary} />
-                          )
-                        }
-                        contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18, borderColor: makeTheme.card.border }}
-                      />
-                    ) : null}
-                    {/* Off the web there is no clipboard to write to, and a blocked copy needs a
-                        manual route: show the block itself so it can be selected. */}
-                    {Platform.OS !== 'web' || shareCopyState === 'failed' ? (
-                      <MakeText selectable tone="secondary" style={{ fontSize: 12, lineHeight: 18, textAlign: 'center' }}>
-                        {shareText}
-                      </MakeText>
-                    ) : null}
-                    <MakeText tone="muted" style={{ fontSize: 11, textAlign: 'center', lineHeight: 15 }}>
-                      Spoiler-free: no digits, just how much of each block you filled in yourself.
-                    </MakeText>
-                  </View>
-                ) : null}
-
                 <View style={{ width: '100%', gap: 10, marginTop: 2 }}>
                   <Divider color={makeTheme.card.border} />
                   {gameType === 'classic' ? (
@@ -1561,17 +1539,18 @@ export function UltimateGameScreen({
                       contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
                     />
                   ) : isComplete ? (
-                    // A finished daily is done for the day: leaving is the main action,
-                    // replaying the puzzle you just solved is the unusual one.
+                    // A finished daily is done for the day: keep-playing is the main action,
+                    // and it deals a fresh free-play board rather than replaying today's puzzle.
                     <MakeButton
-                      title="Exit to Menu"
-                      accessibilityLabel="Exit to Menu"
-                      onPress={() => onExitToMenu()}
+                      title="New Puzzle"
+                      accessibilityLabel="New Puzzle"
+                      onPress={startNewFreePlayRun}
                       elevation="flat"
                       radius={12}
                       contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
                     />
                   ) : (
+                    // A failed daily: retrying today's puzzle is the main action.
                     <MakeButton
                       title="Restart"
                       accessibilityLabel="Restart"
@@ -1582,17 +1561,7 @@ export function UltimateGameScreen({
                     />
                   )}
 
-                  {gameType !== 'classic' && isComplete ? (
-                    <MakeButton
-                      title="Restart"
-                      accessibilityLabel="Restart"
-                      variant="ghost"
-                      elevation="flat"
-                      radius={12}
-                      onPress={restartDailyRun}
-                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-                    />
-                  ) : (
+                  {gameType === 'classic' ? (
                     <MakeButton
                       title="Exit to Menu"
                       accessibilityLabel="Exit to Menu"
@@ -1602,8 +1571,86 @@ export function UltimateGameScreen({
                       onPress={() => onExitToMenu()}
                       contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
                     />
+                  ) : (
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {isComplete ? (
+                        <MakeButton
+                          title="Restart"
+                          accessibilityLabel="Restart"
+                          variant="ghost"
+                          elevation="flat"
+                          radius={12}
+                          onPress={restartDailyRun}
+                          style={{ flex: 1 }}
+                          contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 12 }}
+                        />
+                      ) : (
+                        <MakeButton
+                          title="New Puzzle"
+                          accessibilityLabel="New Puzzle"
+                          variant="ghost"
+                          elevation="flat"
+                          radius={12}
+                          onPress={startNewFreePlayRun}
+                          style={{ flex: 1 }}
+                          contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 12 }}
+                        />
+                      )}
+                      <MakeButton
+                        title="Exit to Menu"
+                        accessibilityLabel="Exit to Menu"
+                        variant="ghost"
+                        elevation="flat"
+                        radius={12}
+                        onPress={() => onExitToMenu()}
+                        style={{ flex: 1 }}
+                        contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 12 }}
+                      />
+                    </View>
                   )}
                 </View>
+
+                {/* Share is an aside, not an action: a compact copy pill under the buttons. */}
+                {shareText ? (
+                  <View style={{ width: '100%', gap: 6, alignItems: 'center' }}>
+                    {Platform.OS === 'web' ? (
+                      <MakeButton
+                        title={shareCopyState === 'copied' ? 'Copied' : shareCopyState === 'failed' ? 'Copy blocked' : 'Share result'}
+                        accessibilityLabel={
+                          shareCopyState === 'copied'
+                            ? 'Result copied'
+                            : shareCopyState === 'failed'
+                              ? 'Copy blocked, select the text below'
+                              : 'Share result'
+                        }
+                        variant="secondary"
+                        elevation="flat"
+                        radius={999}
+                        onPress={onSharePress}
+                        contentGap={6}
+                        leftIcon={
+                          shareCopyState === 'copied' ? (
+                            <Check width={14} height={14} color={makeTheme.accentWarm} />
+                          ) : (
+                            <Copy width={14} height={14} color={makeTheme.text.secondary} />
+                          )
+                        }
+                        titleStyle={{ fontSize: 12 }}
+                        contentStyle={{ height: 32, paddingVertical: 0, paddingHorizontal: 14, borderColor: makeTheme.card.border }}
+                      />
+                    ) : null}
+                    {/* Off the web there is no clipboard to write to, and a blocked copy needs a
+                        manual route: show the block itself so it can be selected. */}
+                    {Platform.OS !== 'web' || shareCopyState === 'failed' ? (
+                      <MakeText selectable tone="secondary" style={{ fontSize: 12, lineHeight: 18, textAlign: 'center' }}>
+                        {shareText}
+                      </MakeText>
+                    ) : null}
+                    <MakeText tone="muted" style={{ fontSize: 10, textAlign: 'center', lineHeight: 14 }}>
+                      Spoiler-free: no digits, just how much of each block you filled in yourself.
+                    </MakeText>
+                  </View>
+                ) : null}
               </View>
             </MakeCard>
             </View>
