@@ -57,10 +57,13 @@ avoid dev jargon in anything he reads.
   and `players` tables exist with RLS behaving (anon reads return empty), both
   leaderboard views (`daily_leaderboard_score_v1`, `daily_leaderboard_raw_time_v1`)
   are readable, and both edge functions (`submit-score`, `upsert-save`) are
-  deployed. Everything is EMPTY because nobody has signed in yet, not because
-  anything is broken. Still unverified end to end: whether a magic-link email
-  actually delivers, and whether a real score submission lands — both need a
-  genuine sign-in, so they need Neil.
+  deployed. BUT: the daily leaderboard has ZERO rows across ALL dates, and the
+  read path is provably fine (the live screen renders "No scores yet today"
+  rather than an error), so the emptiness is real, not hidden by RLS. Neil says
+  he signed in and played last week, so this is unexplained and is the open
+  question: either those were Free Play games (which never submit — only ranked
+  DAILY completions do), or they predate this project, or score submission is
+  failing silently. Needs a signed-in daily completion to settle.
 - ~~Cloudflare Pages deploy~~ DONE 2026-08-04: LIVE at `sudoku.cynnix.com`
   (project `ultimate-sudoku`) and `stage.sudoku.cynnix.com`
   (`ultimate-sudoku-stage`), direct upload via `pnpm deploy:web` /
