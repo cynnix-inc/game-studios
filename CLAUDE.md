@@ -58,8 +58,11 @@ avoid dev jargon in anything he reads.
   every tab; scores sat safely in the local pending queue. Fixed in code
   (bounded lock wait + never-throw token read + win-card "score queued"
   notice) — see "Bugs found 2026-08-10" in `docs/PROGRESS-2026-08-07.md`.
-  Deploy pending; after deploy, a signed-in daily completion should put the
-  first row on the leaderboard.
+  Deployed to production 2026-08-10; the first leaderboard row exists.
+  NOTE: the Supabase project qrepdrrqycovpizbjvpj is NOT owned by the
+  Supabase account signed in on this machine's Chrome (CYNNIX / Tiger Tech
+  orgs) and the CLI token is dead — server-side SQL (e.g. migration 0006)
+  needs Neil to sign in with the owning account.
 - ~~Cloudflare Pages deploy~~ DONE 2026-08-04: LIVE at `sudoku.cynnix.com`
   (project `ultimate-sudoku`) and `stage.sudoku.cynnix.com`
   (`ultimate-sudoku-stage`), direct upload via `pnpm deploy:web` /
