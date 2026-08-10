@@ -209,6 +209,55 @@ Remaining nits, deliberately parked: symmetric clue patterns (aesthetics, not
 correctness) and the unreachable in-app generator fallback staying non-certified
 (documented; it cannot freeze the UI, which was the constraint that mattered).
 
+## 10. Teaching hints for every variant (engine project, owner-requested 2026-08-07)
+
+**The gap, stated plainly:** the Logic hint — the one that names a real technique
+and walks you through the next move, and our actual differentiator — works on
+Classic, Sudoku X and Windoku. It is REFUSED on Even/Odd and Killer, honestly and
+free of charge, because the trainer cannot read those boards. Every variant we
+add from here lands in the same state unless this is fixed.
+
+**Why it is refused rather than approximated.** The rating engine
+(`techniqueSolver/rate.ts`) is *unit-and-peer shaped*: a variant is described to
+it as EXTRA HOUSES (`RateGeometry` = units, peers, `sees`, cellUnits, diagonals,
+`urBarredCorner`, `countSolutionsUpTo2`). That is why X and Windoku slotted in —
+diagonals and windows are just more groups of nine. The two new variants are not:
+
+- **Even/Odd** adds no group at all; it restricts WHICH DIGITS a cell may hold.
+  Needs a per-cell allowed-digit mask threaded through candidate initialisation.
+  Note the trap: rating these boards with classic geometry is not merely weak, it
+  is UNSOUND — an Even/Odd puzzle has many *classic* solutions, so the
+  unique-rectangle family (which reasons from "this puzzle has one solution")
+  could eliminate a correct candidate and teach a wrong move in a paid hint.
+- **Killer** adds cage groups with SUM ARITHMETIC. The engine has no notion of a
+  cage, so on a Killer board it cannot see the constraint that makes the puzzle
+  solvable at all. It also needs cage-aware techniques to be worth anything
+  (innies/outies, the 45 rule, cage/house intersections) — those are the moves a
+  Killer player actually learns, and none of them exist in our technique set.
+
+**What the future variants need** (so this is designed once, not five times):
+Thermo/Renban/Palindrome/Arrow/Kropki each add yet another constraint KIND —
+ordering along a line, consecutive sets, mirrored equality, a sum in a circle,
+neighbour relations. The lesson from these two is that `RateGeometry` should stop
+being "units and peers" and become a constraint LIST the propagator consumes, so
+a new variant supplies its constraints rather than pretending to be extra houses.
+Jigsaw is the one easy case — irregular regions are still units — but its
+box/line and fish techniques need auditing per technique.
+
+**Scope, honestly:** this is a real engine project, comparable to the original
+20-technique rating solver, not a variant-sized job. Suggest sequencing it as:
+(1) generalise the geometry/constraint abstraction with Classic + X + Windoku
+still byte-identical, (2) Even/Odd (mask only, cheapest proof the abstraction
+works, and it kills the UR soundness trap), (3) Killer with its own technique
+family, (4) each new variant supplies constraints from then on.
+
+**Do not weaken the refusals to close this.** They cost the player nothing and
+say why; a hint that guesses is worse than no hint, and that is exactly what the
+UR trap above would produce.
+
+⚖ **Needs Neil:** whether this outranks Journey (item 8) as the next big
+engine push, since both are multi-week and both are marquee.
+
 ## Suggested order
 
 **Onboarding → achievements → archive cap** back-to-back (~5 days of work) forms a coherent "new players stay" release. Then technique rating for X as the next engine push. Native audio and push notifications stay parked until their prerequisites (store ambition / backend appetite) are real.
