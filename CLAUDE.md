@@ -51,19 +51,15 @@ avoid dev jargon in anything he reads.
   uniqueness on every generation path, string-seeded deterministic dailies
   (policyVersion v2, technique-certified), fast-check property tests, and a
   20-technique rating solver.
-- ~~Fresh Supabase project (all old ones are dead)~~ STALE — checked
-  2026-08-07 and the configured project is ALIVE and correctly wired: auth
-  responds, email magic-link sign-in is enabled with signups open, the `saves`
-  and `players` tables exist with RLS behaving (anon reads return empty), both
-  leaderboard views (`daily_leaderboard_score_v1`, `daily_leaderboard_raw_time_v1`)
-  are readable, and both edge functions (`submit-score`, `upsert-save`) are
-  deployed. BUT: the daily leaderboard has ZERO rows across ALL dates, and the
-  read path is provably fine (the live screen renders "No scores yet today"
-  rather than an error), so the emptiness is real, not hidden by RLS. Neil says
-  he signed in and played last week, so this is unexplained and is the open
-  question: either those were Free Play games (which never submit — only ranked
-  DAILY completions do), or they predate this project, or score submission is
-  failing silently. Needs a signed-in daily completion to settle.
+- ~~Fresh Supabase project (all old ones are dead)~~ The project is ALIVE and
+  correctly wired (verified 2026-08-07). The zero-rows leaderboard mystery was
+  SOLVED 2026-08-10: a wedged browser tab held supabase-js's cross-tab auth
+  Web Lock forever, silently blocking score submission (and sync/telemetry) in
+  every tab; scores sat safely in the local pending queue. Fixed in code
+  (bounded lock wait + never-throw token read + win-card "score queued"
+  notice) — see "Bugs found 2026-08-10" in `docs/PROGRESS-2026-08-07.md`.
+  Deploy pending; after deploy, a signed-in daily completion should put the
+  first row on the leaderboard.
 - ~~Cloudflare Pages deploy~~ DONE 2026-08-04: LIVE at `sudoku.cynnix.com`
   (project `ultimate-sudoku`) and `stage.sudoku.cynnix.com`
   (`ultimate-sudoku-stage`), direct upload via `pnpm deploy:web` /

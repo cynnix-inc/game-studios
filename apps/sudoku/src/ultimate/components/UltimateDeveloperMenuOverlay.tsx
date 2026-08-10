@@ -296,7 +296,7 @@ export function UltimateDeveloperMenuOverlay({
 
                 <View style={{ padding: 12, borderRadius: 12, borderWidth: 1, borderColor: makeTheme.card.border }}>
                   <MakeText tone="muted" style={{ fontSize: 12 }}>
-                    Tip: Press Ctrl+Shift+D to toggle this menu
+                    Tip: Press Ctrl+Alt+D to toggle this menu
                   </MakeText>
                 </View>
               </ScrollView>

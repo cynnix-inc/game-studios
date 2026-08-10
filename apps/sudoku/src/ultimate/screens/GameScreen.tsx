@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CircleX,
   Clock,
   Copy,
   Edit3,
@@ -71,6 +72,7 @@ import {
   enqueuePendingDailySubmission,
   flushPendingDailySubmissions,
   getDailyAroundYou,
+  isRankableUtcDate,
   isSupabaseConfigured,
 } from '../../services/leaderboard';
 import { trackEvent } from '../../services/telemetry';
@@ -110,6 +112,52 @@ function formatDailyHeaderDate(dateKey: string | null): string | null {
 
 function Divider({ color }: { color: string }) {
   return <View style={{ height: 1, backgroundColor: color, opacity: 0.9 }} />;
+}
+
+/**
+ * One stat on the end-of-run card (Time / Mistakes / Hints). Module scope like the other
+ * card pieces: the screen re-renders once a second while the timer runs.
+ */
+function ResultStatTile({
+  icon,
+  label,
+  value,
+  valueColor,
+  accessibilityLabel,
+  theme: makeTheme,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  valueColor: string;
+  accessibilityLabel: string;
+  theme: MakeTheme;
+}) {
+  return (
+    <View
+      accessible
+      accessibilityLabel={accessibilityLabel}
+      style={{
+        flex: 1,
+        alignItems: 'center',
+        gap: 4,
+        paddingVertical: 12,
+        paddingHorizontal: 4,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: makeTheme.card.border,
+        backgroundColor: makeTheme.input.background,
+      }}
+    >
+      {icon}
+      <MakeText weight="bold" style={{ fontSize: 20, color: valueColor, fontVariant: ['tabular-nums'] }}>
+        {value}
+      </MakeText>
+      <MakeText tone="muted" style={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' }}>
+        {label}
+      </MakeText>
+    </View>
+  );
 }
 
 /**
@@ -640,7 +688,7 @@ export function UltimateGameScreen({
   // completion via refreshAchievements (persisted + de-duplicated inside the
   // service, so a badge can only ever be "new" once). Fail-soft: an evaluation
   // failure just means no unlock line — the win card never depends on it.
-  const [unlockedNow, setUnlockedNow] = React.useState<ReadonlyArray<{ id: string; name: string }>>([]);
+  const [unlockedNow, setUnlockedNow] = React.useState<ReadonlyArray<{ id: string; name: string; earnedText: string }>>([]);
   const achievementsEvaluatedRef = React.useRef(false);
   React.useEffect(() => {
     if (!isComplete) {
@@ -662,10 +710,10 @@ export function UltimateGameScreen({
     void refreshAchievements({ runFacts: facts })
       .then((r) => {
         if (r.newlyUnlocked.length === 0) return;
-        const names = r.newlyUnlocked.map((u) => ({
-          id: u.id,
-          name: ACHIEVEMENT_DEFS.find((d) => d.id === u.id)?.name ?? u.id,
-        }));
+        const names = r.newlyUnlocked.map((u) => {
+          const def = ACHIEVEMENT_DEFS.find((d) => d.id === u.id);
+          return { id: u.id, name: def?.name ?? u.id, earnedText: def?.earnedText ?? '' };
+        });
         setUnlockedNow(names);
         announceForScreenReaders(
           names.length === 1
@@ -677,6 +725,16 @@ export function UltimateGameScreen({
   }, [isComplete, gameType, variant, difficulty, mistakes, hintsUsedCount, completedAtMs, nowMs, dailyDateKey]);
   const [shareCopyState, setShareCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
   const winTimings = celebrationTimings({ reducedMotion });
+
+  // Whether this run's ranked score actually reached the server, shown on the win card.
+  // 'queued' is the honest state that used to be silent: the score is safe on this device and
+  // will be retried, but it is NOT on the leaderboard yet — finishing a ranked daily and
+  // silently not counting is exactly what makes players stop trusting the game.
+  const [dailySubmitOutcome, setDailySubmitOutcome] = React.useState<'submitted' | 'queued' | null>(null);
+
+  React.useEffect(() => {
+    if (!isComplete) setDailySubmitOutcome(null);
+  }, [isComplete]);
 
   // Persist daily completion state for the redesigned Daily Challenges screen.
   const wroteCompletionRef = React.useRef(false);
@@ -740,6 +798,13 @@ export function UltimateGameScreen({
         completionAttemptsRef.current += 1;
         if (completionAttemptsRef.current < 3) wroteCompletionRef.current = false;
         return;
+      }
+
+      // Ranked-submission status for the win card. Replays and archive days are not ranked
+      // submissions at all, so they show nothing rather than a misleading "queued".
+      if (isRankableUtcDate(dailyDateKey)) {
+        if (outcome.status === 'submitted') setDailySubmitOutcome('submitted');
+        else if (outcome.status === 'queued') setDailySubmitOutcome('queued');
       }
 
       // daily_rank_resolved (owner ruling 2026-08-05): complete_puzzle said ranked=null because the
@@ -1198,6 +1263,20 @@ export function UltimateGameScreen({
   const menuHoverBgSoft = resolvedThemeType === 'light' ? 'rgba(15,23,42,0.035)' : 'rgba(255,255,255,0.05)';
 
 
+  // Reset transient run UI and deal the daily again — used by the end-of-run card in both
+  // endings (primary "Restart" after a loss, quiet option after a win).
+  const restartDailyRun = () => {
+    setLockedDigit(null);
+    setLockMode(false);
+    setHintCandidates(null);
+    setHintLogic(null);
+    setEscalateStep(0);
+    setAutoResumeNeeded(false);
+    const key = usePlayerStore.getState().dailyDateKey;
+    if (key) void usePlayerStore.getState().loadDaily(key);
+    else void usePlayerStore.getState().loadTodayDaily();
+  };
+
   return (
     <MakeScreen scroll={false} style={{ padding: 0 }}>
       {/* Win / Lose modals (Make parity): show a blocking overlay when the run ends. */}
@@ -1229,84 +1308,102 @@ export function UltimateGameScreen({
             style={{ width: '100%', maxHeight: Math.max(240, height - 32) }}
             contentContainerStyle={{ alignItems: 'center', justifyContent: 'center', flexGrow: 1 }}
           >
-            <View style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}>
+            <View style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}>
             <MakeCard
               style={{
-                borderRadius: 18,
-                padding: isMd ? 20 : 16,
+                borderRadius: 20,
+                padding: isMd ? 24 : 18,
                 // Winning takes the warm accent the theme reserves for celebration; losing keeps the
                 // destructive red. The two endings must never be mistakable for each other.
-                borderColor: isComplete ? makeTheme.accentWarm : makeTheme.destructive.border,
+                // (accentWarm is a 6-digit hex in every theme, so the alpha suffix is safe.)
+                borderColor: isComplete ? `${makeTheme.accentWarm}66` : makeTheme.destructive.border,
               }}
             >
-              <View style={{ alignItems: 'center', gap: 10 }}>
-                {isComplete ? (
-                  <CelebrationBadge size={isMd ? 44 : 36} color={makeTheme.accentWarm} timings={winTimings} />
-                ) : (
-                  <AlertTriangle width={isMd ? 48 : 40} height={isMd ? 48 : 40} color={makeTheme.board.errorDigit} />
-                )}
-                <MakeText
-                  weight="bold"
-                  style={{
-                    fontSize: isMd ? 26 : 21,
-                    textAlign: 'center',
-                    color: isComplete ? makeTheme.accentWarm : makeTheme.text.primary,
-                  }}
-                >
-                  {isComplete ? 'Puzzle Complete!' : 'Game Over'}
-                </MakeText>
-                <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center' }}>
-                  {isFailed ? 'You ran out of lives.' : zenModeEnabled ? headerTitle : `${headerTitle} · ${difficultyLabel}`}
-                </MakeText>
-
-                {zenModeEnabled ? null : isComplete ? (
+              <View style={{ alignItems: 'center', gap: 14 }}>
+                {/* Hero: badge, verdict, context chip. */}
+                <View style={{ alignItems: 'center', gap: 8 }}>
+                  {isComplete ? (
+                    <CelebrationBadge size={isMd ? 44 : 38} color={makeTheme.accentWarm} timings={winTimings} />
+                  ) : (
+                    <View
+                      style={{
+                        width: isMd ? 79 : 68,
+                        height: isMd ? 79 : 68,
+                        borderRadius: 999,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: makeTheme.destructive.background,
+                        borderWidth: 1,
+                        borderColor: makeTheme.destructive.border,
+                      }}
+                    >
+                      <AlertTriangle width={isMd ? 38 : 32} height={isMd ? 38 : 32} color={makeTheme.board.errorDigit} />
+                    </View>
+                  )}
+                  <MakeText
+                    weight="bold"
+                    style={{
+                      fontSize: isMd ? 28 : 23,
+                      textAlign: 'center',
+                      color: isComplete ? makeTheme.accentWarm : makeTheme.text.primary,
+                    }}
+                  >
+                    {isComplete ? 'Puzzle Complete!' : 'Game Over'}
+                  </MakeText>
                   <View
                     style={{
                       flexDirection: 'row',
-                      width: '100%',
-                      marginTop: 4,
-                      borderRadius: 12,
+                      alignItems: 'center',
+                      paddingHorizontal: 12,
+                      paddingVertical: 5,
+                      borderRadius: 999,
                       borderWidth: 1,
                       borderColor: makeTheme.card.border,
-                      paddingVertical: 10,
+                      backgroundColor: makeTheme.input.background,
                     }}
                   >
-                    <View accessible accessibilityLabel={`Time: ${timeLabel}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-                      <MakeText tone="muted" style={{ fontSize: 11 }}>
-                        Time
-                      </MakeText>
-                      <MakeText weight="bold" style={{ fontSize: 18, color: makeTheme.accentWarm, fontVariant: ['tabular-nums'] }}>
-                        {timeLabel}
-                      </MakeText>
-                    </View>
-                    <View accessible accessibilityLabel={`Mistakes: ${mistakes}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-                      <MakeText tone="muted" style={{ fontSize: 11 }}>
-                        Mistakes
-                      </MakeText>
-                      <MakeText
-                        weight="bold"
-                        style={{
-                          fontSize: 18,
-                          color: mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.primary,
-                          fontVariant: ['tabular-nums'],
-                        }}
-                      >
-                        {mistakes}
-                      </MakeText>
-                    </View>
-                    <View accessible accessibilityLabel={`Hints used: ${hintsUsedCount}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-                      <MakeText tone="muted" style={{ fontSize: 11 }}>
-                        Hints
-                      </MakeText>
-                      <MakeText weight="bold" style={{ fontSize: 18, fontVariant: ['tabular-nums'] }}>
-                        {hintsUsedCount}
-                      </MakeText>
-                    </View>
+                    <MakeText tone="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
+                      {zenModeEnabled ? headerTitle : `${headerTitle} · ${difficultyLabel}`}
+                    </MakeText>
                   </View>
-                ) : (
+                  {isFailed ? (
+                    <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center' }}>
+                      You ran out of lives.
+                    </MakeText>
+                  ) : null}
+                </View>
+
+                {zenModeEnabled ? (
                   <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
                     Mistakes: {mistakes} • Hints: {hintsUsedCount} • Time: {timeLabel}
                   </MakeText>
+                ) : (
+                  <View style={{ flexDirection: 'row', width: '100%', gap: 8 }}>
+                    <ResultStatTile
+                      theme={makeTheme}
+                      icon={<Clock width={15} height={15} color={makeTheme.text.muted} />}
+                      label="Time"
+                      value={timeLabel}
+                      valueColor={makeTheme.text.primary}
+                      accessibilityLabel={`Time: ${timeLabel}`}
+                    />
+                    <ResultStatTile
+                      theme={makeTheme}
+                      icon={<CircleX width={15} height={15} color={makeTheme.text.muted} />}
+                      label="Mistakes"
+                      value={String(mistakes)}
+                      valueColor={mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.primary}
+                      accessibilityLabel={`Mistakes: ${mistakes}`}
+                    />
+                    <ResultStatTile
+                      theme={makeTheme}
+                      icon={<Lightbulb width={15} height={15} color={makeTheme.text.muted} />}
+                      label="Hints"
+                      value={String(hintsUsedCount)}
+                      valueColor={makeTheme.text.primary}
+                      accessibilityLabel={`Hints used: ${hintsUsedCount}`}
+                    />
+                  </View>
                 )}
 
                 {/* Streak is only shown once it has been read back from the stored completion index,
@@ -1319,11 +1416,12 @@ export function UltimateGameScreen({
                       flexDirection: 'row',
                       alignItems: 'center',
                       gap: 6,
-                      paddingHorizontal: 12,
-                      paddingVertical: 6,
+                      paddingHorizontal: 14,
+                      paddingVertical: 7,
                       borderRadius: 999,
                       borderWidth: 1,
-                      borderColor: makeTheme.accentWarm,
+                      borderColor: `${makeTheme.accentWarm}66`,
+                      backgroundColor: `${makeTheme.accentWarm}1A`,
                     }}
                   >
                     <Flame width={14} height={14} color={makeTheme.accentWarm} />
@@ -1333,29 +1431,76 @@ export function UltimateGameScreen({
                   </View>
                 ) : null}
 
-                {/* Achievements this run earned. Static text in the celebration colour — the
-                    unlock is information, not decoration, so it renders identically under
-                    reduced motion. */}
+                {/* Ranked-submission status. The 'queued' line is the fix for the silent-failure
+                    gap: a score that has not reached the leaderboard must say so. */}
+                {isComplete && dailySubmitOutcome === 'queued' ? (
+                  <MakeText
+                    tone="secondary"
+                    accessibilityLiveRegion="polite"
+                    style={{ fontSize: 12, textAlign: 'center', lineHeight: 17 }}
+                  >
+                    Your score is saved on this device and hasn’t reached the leaderboard yet.
+                    It will be submitted automatically next time the game connects.
+                  </MakeText>
+                ) : null}
+
+                {/* Achievements this run earned, grouped in one section with each badge's
+                    plain-English deed. Static — the unlock is information, not decoration,
+                    so it renders identically under reduced motion. */}
                 {isComplete && unlockedNow.length > 0 ? (
-                  <View style={{ width: '100%', gap: 4, marginTop: 4 }}>
+                  <View
+                    style={{
+                      width: '100%',
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: makeTheme.card.border,
+                      backgroundColor: makeTheme.input.background,
+                      padding: 12,
+                      gap: 10,
+                    }}
+                  >
+                    <MakeText
+                      tone="muted"
+                      style={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase', textAlign: 'center' }}
+                    >
+                      {unlockedNow.length === 1 ? 'Achievement unlocked' : `${unlockedNow.length} achievements unlocked`}
+                    </MakeText>
                     {unlockedNow.map((u) => (
                       <View
                         key={u.id}
                         accessible
-                        accessibilityLabel={`Achievement unlocked: ${u.name}`}
-                        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                        accessibilityLabel={`Achievement unlocked: ${u.name}. ${u.earnedText}`}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
                       >
-                        <Trophy width={13} height={13} color={makeTheme.accentWarm} />
-                        <MakeText weight="semibold" style={{ fontSize: 12, color: makeTheme.accentWarm }}>
-                          Achievement unlocked — {u.name}
-                        </MakeText>
+                        <View
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 999,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: `${makeTheme.accentWarm}1F`,
+                          }}
+                        >
+                          <Trophy width={14} height={14} color={makeTheme.accentWarm} />
+                        </View>
+                        <View style={{ flex: 1, gap: 1 }}>
+                          <MakeText weight="semibold" style={{ fontSize: 13, color: makeTheme.text.primary }}>
+                            {u.name}
+                          </MakeText>
+                          {u.earnedText ? (
+                            <MakeText tone="muted" style={{ fontSize: 11, lineHeight: 15 }}>
+                              {u.earnedText}
+                            </MakeText>
+                          ) : null}
+                        </View>
                       </View>
                     ))}
                   </View>
                 ) : null}
 
                 {shareText ? (
-                  <View style={{ width: '100%', gap: 8, marginTop: 4 }}>
+                  <View style={{ width: '100%', gap: 8 }}>
                     {Platform.OS === 'web' ? (
                       <MakeButton
                         title={shareCopyState === 'copied' ? 'Copied' : shareCopyState === 'failed' ? 'Copy blocked' : 'Share result'}
@@ -1393,7 +1538,8 @@ export function UltimateGameScreen({
                   </View>
                 ) : null}
 
-                <View style={{ width: '100%', gap: 10, marginTop: 8 }}>
+                <View style={{ width: '100%', gap: 10, marginTop: 2 }}>
+                  <Divider color={makeTheme.card.border} />
                   {gameType === 'classic' ? (
                     <MakeButton
                       title={isFailed ? 'Try Again' : 'New Puzzle'}
@@ -1414,37 +1560,49 @@ export function UltimateGameScreen({
                       radius={12}
                       contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
                     />
+                  ) : isComplete ? (
+                    // A finished daily is done for the day: leaving is the main action,
+                    // replaying the puzzle you just solved is the unusual one.
+                    <MakeButton
+                      title="Exit to Menu"
+                      accessibilityLabel="Exit to Menu"
+                      onPress={() => onExitToMenu()}
+                      elevation="flat"
+                      radius={12}
+                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
+                    />
                   ) : (
                     <MakeButton
                       title="Restart"
                       accessibilityLabel="Restart"
-                      variant="secondary"
-                      onPress={() => {
-                        setLockedDigit(null);
-                        setLockMode(false);
-                        setHintCandidates(null);
-                        setHintLogic(null);
-                        setEscalateStep(0);
-                        setAutoResumeNeeded(false);
-                        const key = usePlayerStore.getState().dailyDateKey;
-                        if (key) void usePlayerStore.getState().loadDaily(key);
-                        else void usePlayerStore.getState().loadTodayDaily();
-                      }}
+                      onPress={restartDailyRun}
                       elevation="flat"
                       radius={12}
                       contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
                     />
                   )}
 
-                  <MakeButton
-                    title="Exit to Menu"
-                    accessibilityLabel="Exit to Menu"
-                    variant="ghost"
-                    elevation="flat"
-                    radius={12}
-                    onPress={() => onExitToMenu()}
-                    contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-                  />
+                  {gameType !== 'classic' && isComplete ? (
+                    <MakeButton
+                      title="Restart"
+                      accessibilityLabel="Restart"
+                      variant="ghost"
+                      elevation="flat"
+                      radius={12}
+                      onPress={restartDailyRun}
+                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
+                    />
+                  ) : (
+                    <MakeButton
+                      title="Exit to Menu"
+                      accessibilityLabel="Exit to Menu"
+                      variant="ghost"
+                      elevation="flat"
+                      radius={12}
+                      onPress={() => onExitToMenu()}
+                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
+                    />
+                  )}
                 </View>
               </View>
             </MakeCard>

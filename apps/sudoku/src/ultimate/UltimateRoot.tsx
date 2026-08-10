@@ -34,7 +34,8 @@ import { readOnboardingFlags, readOnboardingFlagsWebSync, writeOnboardingFlags }
  * not tab navigation. Individual screens will be ported into `src/ultimate/**`.
  */
 export function UltimateRoot() {
-  // Hidden Developer Menu toggle (Make parity): Ctrl+Shift+D (web only).
+  // Hidden Developer Menu toggle: Ctrl+Alt+D (web only). Was Ctrl+Shift+D (Make parity),
+  // but Chrome/Edge reserve that for "bookmark all tabs" and win over the page handler.
   React.useEffect(() => {
     if (Platform.OS !== 'web') return;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -44,7 +45,7 @@ export function UltimateRoot() {
     if (!isDevToolsAllowed()) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || !e.shiftKey) return;
+      if (!e.ctrlKey || !e.altKey) return;
       if (typeof e.key !== 'string') return;
       if (e.key.toLowerCase() !== 'd') return;
       e.preventDefault();

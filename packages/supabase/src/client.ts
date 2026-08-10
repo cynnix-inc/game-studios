@@ -24,6 +24,60 @@ function isReactNativeRuntime(): boolean {
   return nav?.product === 'ReactNative' && !isWebRuntime();
 }
 
+/**
+ * How long an auth call may wait for the cross-tab session lock before proceeding without it.
+ *
+ * supabase-js serializes every auth operation (getSession, token refresh, ...) through a
+ * navigator.locks Web Lock that is shared by ALL tabs of the site, and it waits for that lock
+ * with NO timeout. Found in production 2026-08-10: one wedged tab held the lock for hours, which
+ * silently blocked sign-in state, cloud sync, telemetry and daily score submission in every other
+ * tab — including fresh ones. The scores sat in the pending queue and the leaderboard stayed
+ * empty, with no error anywhere.
+ *
+ * Waiting briefly is still worthwhile (the lock prevents two tabs refreshing the same token at
+ * once), but a bounded wait turns "another tab is stuck" from a permanent, invisible outage into
+ * a few seconds' delay. Running without the lock risks at worst a redundant token refresh, which
+ * the auth server tolerates (refresh-token reuse window).
+ */
+export const AUTH_LOCK_ACQUIRE_TIMEOUT_MS = 5_000;
+
+type NavigatorLocksLike = {
+  request: (
+    name: string,
+    options: { mode: 'exclusive'; signal?: AbortSignal },
+    callback: () => Promise<unknown>,
+  ) => Promise<unknown>;
+};
+
+/**
+ * Bounded replacement for supabase-js's built-in navigator lock. Exported for tests.
+ *
+ * The `_acquireTimeout` supabase-js passes is -1 ("wait forever") on every call path; this
+ * implementation ignores it and applies its own bound instead.
+ */
+export async function boundedNavigatorLock<R>(name: string, _acquireTimeout: number, fn: () => Promise<R>): Promise<R> {
+  const locks = (globalThis as { navigator?: { locks?: NavigatorLocksLike } }).navigator?.locks;
+  // No Web Locks API (React Native, Node/Jest, old browsers): behave like supabase-js's own
+  // fallback and run the operation directly.
+  if (!locks || typeof locks.request !== 'function') return await fn();
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AUTH_LOCK_ACQUIRE_TIMEOUT_MS);
+  try {
+    return (await locks.request(name, { mode: 'exclusive', signal: controller.signal }, async () => await fn())) as R;
+  } catch (e) {
+    // Aborting only cancels a request that is still WAITING; once the lock is granted the abort
+    // is inert. So reaching here via our own abort means the lock never became available — run
+    // without it rather than hanging the app on a lock some other tab will never release.
+    if (controller.signal.aborted && e instanceof Error && e.name === 'AbortError') {
+      return await fn();
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createTypedSupabaseClient(env?: SupabasePublicEnv): TypedSupabaseClient {
   const { url, anonKey } = env ?? getSupabasePublicEnv();
   const shouldUseAsyncStorage = isReactNativeRuntime();
@@ -53,6 +107,8 @@ export function createTypedSupabaseClient(env?: SupabasePublicEnv): TypedSupabas
       autoRefreshToken: true,
       detectSessionInUrl: !shouldUseAsyncStorage,
       storage,
+      // Never wait forever on the cross-tab auth lock — see boundedNavigatorLock above.
+      lock: boundedNavigatorLock,
     },
   });
 }

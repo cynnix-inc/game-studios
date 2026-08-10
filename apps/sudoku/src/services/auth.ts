@@ -46,6 +46,13 @@ export async function signInGoogleWeb(redirectTo?: string) {
 
 export const MAGIC_LINK_TIMEOUT_MS = 15_000;
 
+/**
+ * Reading the session is normally instant (local storage), but it runs through supabase-js's
+ * cross-tab auth lock; generous enough for a healthy lock handoff plus the bounded lock wait
+ * (AUTH_LOCK_ACQUIRE_TIMEOUT_MS), tight enough that callers degrade instead of hanging.
+ */
+export const GET_SESSION_TIMEOUT_MS = 8_000;
+
 async function withTimeout<T>(work: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -105,9 +112,21 @@ export async function getAccessToken(): Promise<string | null> {
   if (e2e && e2e.length > 0) return e2e;
 
   if (!isSupabaseConfigured()) return null;
-  const supabase = getSupabase();
-  const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? null;
+  // "No token" (caller queues/skips and retries later) must be the worst case here: every
+  // networked feature awaits this on its way to the wire, so a throw or a hang would take
+  // telemetry, sync and score submission down with it. Bounded so even a misbehaving auth
+  // internals path (e.g. a lock wait) cannot strand callers.
+  try {
+    const supabase = getSupabase();
+    const { data } = await withTimeout(
+      supabase.auth.getSession(),
+      GET_SESSION_TIMEOUT_MS,
+      'Timed out reading the auth session',
+    );
+    return data.session?.access_token ?? null;
+  } catch {
+    return null;
+  }
 }
 
 

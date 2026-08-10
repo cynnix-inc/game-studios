@@ -195,7 +195,30 @@ async function writeLocalStats(next: SudokuStatsV3): Promise<void> {
   await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data: next });
 }
 
+/**
+ * All stats mutations run through this chain, one at a time.
+ *
+ * Recorders are fire-and-forget (`void recordRun*`), so two can be in flight at once — most
+ * notably when the first input of a resumed run also completes the puzzle: recordRunStarted and
+ * recordRunCompleted fire back-to-back. Without the chain both read the same stored snapshot and
+ * the second write erases the first increment. Reproduced in production 2026-08-10 as a
+ * "1 solved / 0 started" difficulty bucket on the Stats screen.
+ */
+let statsUpdateChain: Promise<unknown> = Promise.resolve();
+
 async function updateStats(mutator: (prev: SudokuStatsV3) => SudokuStatsV3): Promise<SudokuStatsV3> {
+  const run = statsUpdateChain.then(
+    () => updateStatsNow(mutator),
+    () => updateStatsNow(mutator),
+  );
+  statsUpdateChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function updateStatsNow(mutator: (prev: SudokuStatsV3) => SudokuStatsV3): Promise<SudokuStatsV3> {
   const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
   const prev = await loadLocalStats();
   const next = mutator(prev);
