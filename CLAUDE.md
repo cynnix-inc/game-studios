@@ -51,8 +51,16 @@ avoid dev jargon in anything he reads.
   uniqueness on every generation path, string-seeded deterministic dailies
   (policyVersion v2, technique-certified), fast-check property tests, and a
   20-technique rating solver.
-- Fresh Supabase project (all old ones are dead — Neil confirms in his
-  dashboard), then reconnect auth/sync/leaderboard vertically.
+- ~~Fresh Supabase project (all old ones are dead)~~ STALE — checked
+  2026-08-07 and the configured project is ALIVE and correctly wired: auth
+  responds, email magic-link sign-in is enabled with signups open, the `saves`
+  and `players` tables exist with RLS behaving (anon reads return empty), both
+  leaderboard views (`daily_leaderboard_score_v1`, `daily_leaderboard_raw_time_v1`)
+  are readable, and both edge functions (`submit-score`, `upsert-save`) are
+  deployed. Everything is EMPTY because nobody has signed in yet, not because
+  anything is broken. Still unverified end to end: whether a magic-link email
+  actually delivers, and whether a real score submission lands — both need a
+  genuine sign-in, so they need Neil.
 - ~~Cloudflare Pages deploy~~ DONE 2026-08-04: LIVE at `sudoku.cynnix.com`
   (project `ultimate-sudoku`) and `stage.sudoku.cynnix.com`
   (`ultimate-sudoku-stage`), direct upload via `pnpm deploy:web` /
