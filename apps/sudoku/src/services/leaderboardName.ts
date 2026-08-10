@@ -23,6 +23,46 @@ export const DISPLAY_NAME_MAX_LENGTH = 20;
 
 export type NormalizedDisplayName = { ok: true; value: string } | { ok: false; reason: 'too_short' | 'too_long' };
 
+/**
+ * True for names the server invented, not the player: the "Player-AB12" pseudonym stamped on
+ * first submission, and the bare "Player" fallback. These are safe to replace with a derived
+ * default; a name the player typed never matches and is never touched.
+ */
+export function isAutoAssignedName(name: string | null | undefined): boolean {
+  if (!name) return true;
+  return /^Player(-[A-Z0-9]{4})?$/.test(name);
+}
+
+/**
+ * Friendly default: "First L" from the account's full name (Google sign-in provides it), else
+ * a cleaned-up capitalization of the email's local part ("xluorg@gmail.com" -> "Xluorg").
+ * Returns null when nothing derivable fits the validation rules — callers then keep whatever
+ * name already exists.
+ */
+export function deriveDefaultLeaderboardName(identity: { fullName?: string | null; email?: string | null }): string | null {
+  const fullName = identity.fullName?.replace(/\s+/g, ' ').trim();
+  if (fullName) {
+    const parts = fullName.split(' ');
+    const candidate = parts.length >= 2 ? `${parts[0]} ${parts[parts.length - 1]!.slice(0, 1).toUpperCase()}` : parts[0]!;
+    const normalized = normalizeDisplayName(candidate);
+    if (normalized.ok) return normalized.value;
+  }
+  const localPart = identity.email?.split('@')[0];
+  if (localPart) {
+    // Strip a "+tag" suffix and turn separators into spaces: "neil.g+test" -> "Neil G".
+    const cleaned = localPart.split('+')[0]!.replace(/[._-]+/g, ' ').trim();
+    if (cleaned) {
+      const candidate = cleaned
+        .split(' ')
+        .map((w) => w.slice(0, 1).toUpperCase() + w.slice(1))
+        .join(' ');
+      const normalized = normalizeDisplayName(candidate);
+      if (normalized.ok) return normalized.value;
+    }
+  }
+  return null;
+}
+
 export function normalizeDisplayName(input: string): NormalizedDisplayName {
   // Collapse runs of whitespace (incl. newlines pasted in) and trim the ends; what remains is
   // what the leaderboard will show, so validate the cleaned value, not the raw input.
@@ -178,4 +218,35 @@ export async function setMyLeaderboardName(rawName: string): Promise<SetLeaderbo
   }
 
   return { ok: true, name: normalized.value, retroApplied };
+}
+
+/**
+ * If the player's leaderboard name is still the server-invented pseudonym, replace it with the
+ * derived default ("First L" / email-based). A name the player chose is never overwritten.
+ *
+ * Runs after a ranked submission (the moment the players row first exists) and when the Profile
+ * screen loads. Fail-soft everywhere: any error just means the pseudonym survives until the
+ * next opportunity.
+ */
+export async function ensureDefaultLeaderboardName(): Promise<
+  | { applied: true; name: string }
+  | { applied: false; reason: 'kept_custom' | 'no_player_row' | 'nothing_derivable' | 'error'; name?: string | null }
+> {
+  try {
+    const current = await getMyLeaderboardName();
+    if (!current.ok) return { applied: false, reason: 'error' };
+    if (!current.playerId) return { applied: false, reason: 'no_player_row' };
+    if (!isAutoAssignedName(current.name)) return { applied: false, reason: 'kept_custom', name: current.name };
+
+    const { getSessionIdentity } = await import('./auth');
+    const identity = await getSessionIdentity();
+    const derived = deriveDefaultLeaderboardName(identity ?? {});
+    if (!derived) return { applied: false, reason: 'nothing_derivable', name: current.name };
+
+    const res = await setMyLeaderboardName(derived);
+    if (!res.ok) return { applied: false, reason: 'error', name: current.name };
+    return { applied: true, name: res.name };
+  } catch {
+    return { applied: false, reason: 'error' };
+  }
 }

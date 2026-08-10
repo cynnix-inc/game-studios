@@ -17,20 +17,25 @@ jest.mock('../backendConfig', () => ({
 
 jest.mock('../auth', () => ({
   getAccessToken: jest.fn(async () => 'test-token'),
+  getSessionIdentity: jest.fn(async () => null),
 }));
 
 import { fetchWithTimeout } from '@cynnix-studios/game-foundation';
 
-import { getAccessToken } from '../auth';
+import { getAccessToken, getSessionIdentity } from '../auth';
 import {
   DISPLAY_NAME_MAX_LENGTH,
+  deriveDefaultLeaderboardName,
+  ensureDefaultLeaderboardName,
   getMyLeaderboardName,
+  isAutoAssignedName,
   normalizeDisplayName,
   setMyLeaderboardName,
 } from '../leaderboardName';
 
 const mockedFetch = fetchWithTimeout as unknown as jest.Mock;
 const mockedGetAccessToken = getAccessToken as unknown as jest.Mock;
+const mockedGetSessionIdentity = getSessionIdentity as unknown as jest.Mock;
 
 function jsonResponse(status: number, body: unknown) {
   return {
@@ -44,6 +49,36 @@ beforeEach(() => {
   mockedFetch.mockReset();
   mockedGetAccessToken.mockReset();
   mockedGetAccessToken.mockResolvedValue('test-token');
+  mockedGetSessionIdentity.mockReset();
+  mockedGetSessionIdentity.mockResolvedValue(null);
+});
+
+describe('isAutoAssignedName', () => {
+  test('server-invented names count as auto-assigned; chosen names do not', () => {
+    expect(isAutoAssignedName('Player-397A')).toBe(true);
+    expect(isAutoAssignedName('Player')).toBe(true);
+    expect(isAutoAssignedName(null)).toBe(true);
+    expect(isAutoAssignedName('Neil')).toBe(false);
+    expect(isAutoAssignedName('Player-neil')).toBe(false); // lowercase suffix = typed by a human
+  });
+});
+
+describe('deriveDefaultLeaderboardName', () => {
+  test('full name becomes "First L"', () => {
+    expect(deriveDefaultLeaderboardName({ fullName: 'Neil Groulx' })).toBe('Neil G');
+    expect(deriveDefaultLeaderboardName({ fullName: '  Ana  de la Cruz ' })).toBe('Ana C');
+    expect(deriveDefaultLeaderboardName({ fullName: 'Prince' })).toBe('Prince');
+  });
+
+  test('falls back to a prettified email local part', () => {
+    expect(deriveDefaultLeaderboardName({ email: 'xluorg@gmail.com' })).toBe('Xluorg');
+    expect(deriveDefaultLeaderboardName({ email: 'neil.g+test@cynnix.com' })).toBe('Neil G');
+  });
+
+  test('returns null when nothing derivable fits', () => {
+    expect(deriveDefaultLeaderboardName({})).toBeNull();
+    expect(deriveDefaultLeaderboardName({ email: 'x@y.z' })).toBeNull(); // "X" is too short
+  });
 });
 
 describe('normalizeDisplayName', () => {
@@ -144,5 +179,47 @@ describe('setMyLeaderboardName', () => {
     const res = await setMyLeaderboardName('Neil');
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error.code).toBe('http_500');
+  });
+});
+
+describe('ensureDefaultLeaderboardName', () => {
+  test('replaces a server pseudonym with the derived name', async () => {
+    mockedGetSessionIdentity.mockResolvedValue({ email: 'xluorg@gmail.com', fullName: null });
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'user-1' })) // get: /auth/v1/user
+      .mockResolvedValueOnce(jsonResponse(200, [{ id: 'player-1', display_name: 'Player-397A' }])) // get: players
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'user-1' })) // set: /auth/v1/user
+      .mockResolvedValueOnce(jsonResponse(200, [{ id: 'player-1', display_name: 'Player-397A' }])) // set: players re-read
+      .mockResolvedValueOnce(jsonResponse(200, [{ display_name: 'Xluorg' }])) // players PATCH
+      .mockResolvedValueOnce(jsonResponse(204, null)); // daily_runs PATCH
+    const res = await ensureDefaultLeaderboardName();
+    expect(res).toEqual({ applied: true, name: 'Xluorg' });
+  });
+
+  test('never overwrites a name the player chose', async () => {
+    mockedGetSessionIdentity.mockResolvedValue({ email: 'xluorg@gmail.com', fullName: 'Neil Groulx' });
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'user-1' }))
+      .mockResolvedValueOnce(jsonResponse(200, [{ id: 'player-1', display_name: 'SudokuShark' }]));
+    const res = await ensureDefaultLeaderboardName();
+    expect(res).toEqual({ applied: false, reason: 'kept_custom', name: 'SudokuShark' });
+    expect(mockedFetch).toHaveBeenCalledTimes(2); // no PATCH attempted
+  });
+
+  test('keeps the pseudonym when nothing is derivable', async () => {
+    mockedGetSessionIdentity.mockResolvedValue(null);
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'user-1' }))
+      .mockResolvedValueOnce(jsonResponse(200, [{ id: 'player-1', display_name: 'Player-397A' }]));
+    const res = await ensureDefaultLeaderboardName();
+    expect(res).toEqual({ applied: false, reason: 'nothing_derivable', name: 'Player-397A' });
+  });
+
+  test('no players row -> reported, nothing written', async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'user-1' }))
+      .mockResolvedValueOnce(jsonResponse(200, []));
+    const res = await ensureDefaultLeaderboardName();
+    expect(res).toEqual({ applied: false, reason: 'no_player_row' });
   });
 });

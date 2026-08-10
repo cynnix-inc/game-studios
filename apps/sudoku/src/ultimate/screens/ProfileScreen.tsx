@@ -17,7 +17,7 @@ import { signOutAll } from '../../services/auth';
 import { isSupabaseConfigured } from '../../services/backendConfig';
 import { clearLocalAccountScopedData } from '../../services/cloudSaveSync';
 import { clearStoredProfile } from '../../services/profileStorage';
-import { DISPLAY_NAME_MAX_LENGTH, getMyLeaderboardName, setMyLeaderboardName } from '../../services/leaderboardName';
+import { DISPLAY_NAME_MAX_LENGTH, ensureDefaultLeaderboardName, setMyLeaderboardName } from '../../services/leaderboardName';
 import { loadLocalStats } from '../../services/stats';
 import { summarizeStats, winRatePct, type StatsSummary } from '../../services/statsSummary';
 import { getSettingsToggles } from '../../services/settingsModel';
@@ -70,23 +70,44 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
   const [nameDraft, setNameDraft] = React.useState('');
   const [nameSaving, setNameSaving] = React.useState(false);
   const [nameNotice, setNameNotice] = React.useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  // Bumping this re-runs the load effect — the Retry button for the 'unavailable' state.
+  const [nameLoadNonce, setNameLoadNonce] = React.useState(0);
 
   React.useEffect(() => {
     if (!signedIn) return;
     let alive = true;
+    setLbName({ status: 'loading' });
     void (async () => {
-      const res = await getMyLeaderboardName();
+      // Also swaps a server-invented "Player-AB12" for a name derived from the account
+      // ("First L" from Google, else the email). A name the player typed is never touched.
+      // Hard-bounded: this screen must never sit on "…" forever, whatever the network does.
+      const res = await Promise.race([
+        ensureDefaultLeaderboardName(),
+        new Promise<{ applied: false; reason: 'error' }>((resolve) =>
+          setTimeout(() => resolve({ applied: false, reason: 'error' }), 12_000),
+        ),
+      ]);
       if (!alive) return;
-      if (!res.ok) {
+      if (res.applied) {
+        setLbName({ status: 'ready', name: res.name });
+        setNameNotice({ tone: 'ok', text: 'We picked this name from your account — change it any time.' });
+        return;
+      }
+      if (res.reason === 'no_player_row') {
+        setLbName({ status: 'none' });
+        return;
+      }
+      if (res.reason === 'error') {
         setLbName({ status: 'unavailable' });
         return;
       }
-      setLbName(res.playerId ? { status: 'ready', name: res.name } : { status: 'none' });
+      // kept_custom / nothing_derivable: show whatever the server currently has.
+      setLbName({ status: 'ready', name: res.name ?? null });
     })();
     return () => {
       alive = false;
     };
-  }, [signedIn]);
+  }, [signedIn, nameLoadNonce]);
 
   const saveLeaderboardName = React.useCallback(async () => {
     if (nameSaving) return;
@@ -197,9 +218,10 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
                   </View>
                 </View>
 
-                {/* Leaderboard name: what strangers see next to your scores. Hidden while it
-                    could not be loaded — never show an editable field we cannot save. */}
-                {lbName.status !== 'unavailable' ? (
+                {/* Leaderboard name: what strangers see next to your scores. Every state is
+                    visible — a load failure shows Retry rather than silently hiding the one
+                    place a player can change their public name. */}
+                {(
                   <View
                     style={{
                       marginTop: 14,
@@ -217,7 +239,19 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
                     </View>
 
                     {lbName.status === 'loading' ? (
-                      <MakeText tone="secondary">…</MakeText>
+                      <MakeText tone="secondary">Loading…</MakeText>
+                    ) : lbName.status === 'unavailable' ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <MakeText tone="secondary" style={{ fontSize: 13, flex: 1 }}>
+                          Couldn’t load your leaderboard name.
+                        </MakeText>
+                        <MakeButton
+                          title="Retry"
+                          variant="secondary"
+                          onPress={() => setNameLoadNonce((n) => n + 1)}
+                          contentStyle={{ paddingVertical: 8, paddingHorizontal: 14 }}
+                        />
+                      </View>
                     ) : lbName.status === 'none' ? (
                       <MakeText tone="secondary" style={{ fontSize: 13 }}>
                         Shown after your first ranked daily. You can pick your own name here then.
@@ -295,7 +329,7 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
                       </MakeText>
                     ) : null}
                   </View>
-                ) : null}
+                )}
               </View>
             </MakeCard>
 

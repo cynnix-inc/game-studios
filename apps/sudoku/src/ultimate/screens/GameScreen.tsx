@@ -75,6 +75,7 @@ import {
   isRankableUtcDate,
   isSupabaseConfigured,
 } from '../../services/leaderboard';
+import { ensureDefaultLeaderboardName } from '../../services/leaderboardName';
 import { trackEvent } from '../../services/telemetry';
 import { zenActiveFor } from '../../services/zenMode';
 import { MakeDigitPad } from '../components/MakeDigitPad';
@@ -809,6 +810,12 @@ export function UltimateGameScreen({
         if (outcome.status === 'submitted') setDailySubmitOutcome('submitted');
         else if (outcome.status === 'queued') setDailySubmitOutcome('queued');
       }
+
+      // A first-ever submission just created this player's leaderboard profile with a
+      // server-invented "Player-AB12". Swap it for a name derived from their account right
+      // away, so even their first row on the board reads like a person. Fail-soft; a name the
+      // player chose is never overwritten (see ensureDefaultLeaderboardName).
+      if (outcome.status === 'submitted') void ensureDefaultLeaderboardName();
 
       // daily_rank_resolved (owner ruling 2026-08-05): complete_puzzle said ranked=null because the
       // rank does not exist until the server accepts the score. Once the submission actually went

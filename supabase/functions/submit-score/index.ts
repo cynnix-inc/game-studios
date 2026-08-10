@@ -84,10 +84,39 @@ function computeHintsUsedCount(breakdown: Partial<Record<HintType, number>> | nu
 }
 
 function makePseudonymousDisplayName(): string {
-  // MVP: Not required to be unique. Avoid PII (do not derive from email).
-  // Example: Player-AB12
+  // Fallback when nothing derivable exists. Example: Player-AB12
   const token = (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).replace(/[^a-z0-9]/gi, '');
   return `Player-${token.slice(0, 4).toUpperCase()}`;
+}
+
+/**
+ * Friendly default (owner ruling 2026-08-10): "First L" from the account's full name (Google
+ * sign-in), else a cleaned-up capitalization of the email local part. The player can change it
+ * on the Profile screen at any time. MIRRORS apps/sudoku/src/services/leaderboardName.ts
+ * (deriveDefaultLeaderboardName) — keep the two in sync.
+ */
+function deriveDefaultDisplayName(user: { email?: string | null; user_metadata?: Record<string, unknown> | null }): string | null {
+  const fits = (v: string) => v.length >= 2 && v.length <= 20;
+  const meta = user.user_metadata ?? {};
+  const rawFullName =
+    typeof meta.full_name === 'string' && meta.full_name.trim() ? meta.full_name : typeof meta.name === 'string' && meta.name.trim() ? meta.name : null;
+  if (rawFullName) {
+    const parts = rawFullName.replace(/\s+/g, ' ').trim().split(' ');
+    const candidate = parts.length >= 2 ? `${parts[0]} ${parts[parts.length - 1].slice(0, 1).toUpperCase()}` : parts[0];
+    if (fits(candidate)) return candidate;
+  }
+  const localPart = user.email?.split('@')[0];
+  if (localPart) {
+    const cleaned = localPart.split('+')[0].replace(/[._-]+/g, ' ').trim();
+    if (cleaned) {
+      const candidate = cleaned
+        .split(' ')
+        .map((w) => w.slice(0, 1).toUpperCase() + w.slice(1))
+        .join(' ');
+      if (fits(candidate)) return candidate;
+    }
+  }
+  return null;
 }
 
 async function handler(req: Request): Promise<Response> {
@@ -279,7 +308,7 @@ async function handler(req: Request): Promise<Response> {
   let playerId = existingPlayer?.id as string | undefined;
   let displayName = (existingPlayer?.display_name as string | null | undefined) ?? null;
   if (!playerId) {
-    const newName = makePseudonymousDisplayName();
+    const newName = deriveDefaultDisplayName(userData.user) ?? makePseudonymousDisplayName();
     const { data: inserted, error: insertErr } = await supabase
       .from('players')
       .insert({ user_id: userId, display_name: newName })
@@ -302,7 +331,7 @@ async function handler(req: Request): Promise<Response> {
   }
 
   if (!displayName) {
-    const newName = makePseudonymousDisplayName();
+    const newName = deriveDefaultDisplayName(userData.user) ?? makePseudonymousDisplayName();
     const { error: updateErr } = await supabase.from('players').update({ display_name: newName }).eq('id', playerId);
     if (!updateErr) displayName = newName;
     else displayName = 'Player';

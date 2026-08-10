@@ -100,6 +100,30 @@ export async function getSessionUser(): Promise<SessionUserInfo | null> {
   return { id: session.user.id, email: session.user.email ?? null };
 }
 
+/**
+ * Identity fields for deriving a friendly default leaderboard name. `fullName` is only present
+ * for OAuth sign-ins (Google puts it in user_metadata); magic-link users have just the email.
+ * Never throws — a broken session read means "no identity", not a crashed caller.
+ */
+export async function getSessionIdentity(): Promise<{ email: string | null; fullName: string | null } | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const session = await withTimeout(getSession(getSupabase()), GET_SESSION_TIMEOUT_MS, 'Timed out reading the auth session');
+    const user = session?.user;
+    if (!user) return null;
+    const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+    const fullName =
+      typeof meta.full_name === 'string' && meta.full_name.trim().length > 0
+        ? meta.full_name
+        : typeof meta.name === 'string' && meta.name.trim().length > 0
+          ? meta.name
+          : null;
+    return { email: user.email ?? null, fullName };
+  } catch {
+    return null;
+  }
+}
+
 export function subscribeToAuthEvents(cb: (event: string) => void): () => void {
   if (!isSupabaseConfigured()) return () => {};
   return onAuthStateChange(getSupabase(), cb);
