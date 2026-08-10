@@ -1,6 +1,6 @@
 import React from 'react';
-import { View } from 'react-native';
-import { ArrowLeft, Clock, LogOut, Mail, Target, TrendingUp, User } from 'lucide-react-native';
+import { TextInput, View } from 'react-native';
+import { ArrowLeft, Clock, LogOut, Mail, Target, TrendingUp, Trophy, User } from 'lucide-react-native';
 
 import { theme } from '@cynnix-studios/ui';
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
@@ -17,6 +17,7 @@ import { signOutAll } from '../../services/auth';
 import { isSupabaseConfigured } from '../../services/backendConfig';
 import { clearLocalAccountScopedData } from '../../services/cloudSaveSync';
 import { clearStoredProfile } from '../../services/profileStorage';
+import { DISPLAY_NAME_MAX_LENGTH, getMyLeaderboardName, setMyLeaderboardName } from '../../services/leaderboardName';
 import { loadLocalStats } from '../../services/stats';
 import { summarizeStats, winRatePct, type StatsSummary } from '../../services/statsSummary';
 import { getSettingsToggles } from '../../services/settingsModel';
@@ -57,6 +58,53 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
   const [loading, setLoading] = React.useState(true);
   const [summary, setSummary] = React.useState<StatsSummary | null>(null);
   const [achievements, setAchievements] = React.useState<AchievementsStateV1 | null>(null);
+
+  // Public leaderboard name (players.display_name). Distinct from the account greeting above:
+  // this is the string strangers see next to scores. 'none' = no ranked daily submitted yet, so
+  // the server has not created a leaderboard profile to rename. 'unavailable' = could not load
+  // (offline etc.); the section hides rather than guessing.
+  const [lbName, setLbName] = React.useState<
+    { status: 'loading' } | { status: 'none' } | { status: 'ready'; name: string | null } | { status: 'unavailable' }
+  >({ status: 'loading' });
+  const [nameEditing, setNameEditing] = React.useState(false);
+  const [nameDraft, setNameDraft] = React.useState('');
+  const [nameSaving, setNameSaving] = React.useState(false);
+  const [nameNotice, setNameNotice] = React.useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  React.useEffect(() => {
+    if (!signedIn) return;
+    let alive = true;
+    void (async () => {
+      const res = await getMyLeaderboardName();
+      if (!alive) return;
+      if (!res.ok) {
+        setLbName({ status: 'unavailable' });
+        return;
+      }
+      setLbName(res.playerId ? { status: 'ready', name: res.name } : { status: 'none' });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [signedIn]);
+
+  const saveLeaderboardName = React.useCallback(async () => {
+    if (nameSaving) return;
+    setNameSaving(true);
+    setNameNotice(null);
+    const res = await setMyLeaderboardName(nameDraft);
+    setNameSaving(false);
+    if (!res.ok) {
+      setNameNotice({ tone: 'error', text: res.error.message });
+      return;
+    }
+    setLbName({ status: 'ready', name: res.name });
+    setNameEditing(false);
+    setNameNotice({
+      tone: 'ok',
+      text: res.retroApplied ? 'Saved — the leaderboard shows your new name.' : 'Saved — new scores will use this name.',
+    });
+  }, [nameDraft, nameSaving]);
 
   // Lazy achievements evaluation on Profile open: computes any newly-provable unlocks
   // from stats + daily history and persists them (fail-soft inside the service).
@@ -148,6 +196,106 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
                     </View>
                   </View>
                 </View>
+
+                {/* Leaderboard name: what strangers see next to your scores. Hidden while it
+                    could not be loaded — never show an editable field we cannot save. */}
+                {lbName.status !== 'unavailable' ? (
+                  <View
+                    style={{
+                      marginTop: 14,
+                      paddingTop: 14,
+                      borderTopWidth: 1,
+                      borderTopColor: makeTheme.card.border,
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Trophy width={14} height={14} color={makeTheme.text.muted} />
+                      <MakeText tone="muted" style={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' }}>
+                        Leaderboard name
+                      </MakeText>
+                    </View>
+
+                    {lbName.status === 'loading' ? (
+                      <MakeText tone="secondary">…</MakeText>
+                    ) : lbName.status === 'none' ? (
+                      <MakeText tone="secondary" style={{ fontSize: 13 }}>
+                        Shown after your first ranked daily. You can pick your own name here then.
+                      </MakeText>
+                    ) : nameEditing ? (
+                      <View style={{ gap: 8 }}>
+                        <TextInput
+                          accessibilityLabel="Leaderboard name"
+                          editable={!nameSaving}
+                          value={nameDraft}
+                          onChangeText={(t) => {
+                            setNameDraft(t);
+                            setNameNotice(null);
+                          }}
+                          onSubmitEditing={() => void saveLeaderboardName()}
+                          placeholder="e.g. Neil"
+                          placeholderTextColor={makeTheme.input.placeholder}
+                          maxLength={DISPLAY_NAME_MAX_LENGTH}
+                          autoCapitalize="words"
+                          autoCorrect={false}
+                          style={{
+                            height: 44,
+                            borderWidth: 1,
+                            borderColor: makeTheme.input.border,
+                            borderRadius: 10,
+                            paddingHorizontal: 12,
+                            color: makeTheme.text.primary,
+                            backgroundColor: makeTheme.input.background,
+                          }}
+                        />
+                        <View style={{ flexDirection: 'row', gap: 8 }}>
+                          <MakeButton
+                            title={nameSaving ? 'Saving…' : 'Save'}
+                            onPress={() => void saveLeaderboardName()}
+                            contentStyle={{ paddingVertical: 10, paddingHorizontal: 16 }}
+                          />
+                          <MakeButton
+                            title="Cancel"
+                            variant="secondary"
+                            onPress={() => {
+                              setNameEditing(false);
+                              setNameNotice(null);
+                            }}
+                            contentStyle={{ paddingVertical: 10, paddingHorizontal: 16 }}
+                          />
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <MakeText weight="semibold" style={{ fontSize: 16, flex: 1 }} numberOfLines={1}>
+                          {lbName.name ?? 'Not set'}
+                        </MakeText>
+                        <MakeButton
+                          title={lbName.name ? 'Change' : 'Set name'}
+                          variant="secondary"
+                          onPress={() => {
+                            setNameDraft(lbName.status === 'ready' ? (lbName.name ?? '') : '');
+                            setNameNotice(null);
+                            setNameEditing(true);
+                          }}
+                          contentStyle={{ paddingVertical: 8, paddingHorizontal: 14 }}
+                        />
+                      </View>
+                    )}
+
+                    {nameNotice ? (
+                      <MakeText
+                        accessibilityLiveRegion="polite"
+                        style={{
+                          fontSize: 12,
+                          color: nameNotice.tone === 'error' ? makeTheme.board.errorDigit : makeTheme.text.secondary,
+                        }}
+                      >
+                        {nameNotice.text}
+                      </MakeText>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
             </MakeCard>
 

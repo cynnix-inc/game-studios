@@ -1,0 +1,148 @@
+/**
+ * Leaderboard rename service. The name shown on public boards is the players.display_name row
+ * (copied into daily_runs on each submission); this service is the only client-side writer.
+ */
+
+jest.mock('@cynnix-studios/game-foundation', () => ({
+  fetchWithTimeout: jest.fn(),
+}));
+
+jest.mock('@cynnix-studios/supabase', () => ({
+  getSupabasePublicEnv: () => ({ url: 'https://example.supabase.co', anonKey: 'anon-key' }),
+}));
+
+jest.mock('../backendConfig', () => ({
+  isSupabaseConfigured: jest.fn(() => true),
+}));
+
+jest.mock('../auth', () => ({
+  getAccessToken: jest.fn(async () => 'test-token'),
+}));
+
+import { fetchWithTimeout } from '@cynnix-studios/game-foundation';
+
+import { getAccessToken } from '../auth';
+import {
+  DISPLAY_NAME_MAX_LENGTH,
+  getMyLeaderboardName,
+  normalizeDisplayName,
+  setMyLeaderboardName,
+} from '../leaderboardName';
+
+const mockedFetch = fetchWithTimeout as unknown as jest.Mock;
+const mockedGetAccessToken = getAccessToken as unknown as jest.Mock;
+
+function jsonResponse(status: number, body: unknown) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  };
+}
+
+beforeEach(() => {
+  mockedFetch.mockReset();
+  mockedGetAccessToken.mockReset();
+  mockedGetAccessToken.mockResolvedValue('test-token');
+});
+
+describe('normalizeDisplayName', () => {
+  test('trims and collapses whitespace', () => {
+    expect(normalizeDisplayName('  Neil   G  ')).toEqual({ ok: true, value: 'Neil G' });
+  });
+
+  test('rejects too-short and too-long names by their cleaned length', () => {
+    expect(normalizeDisplayName(' N ')).toEqual({ ok: false, reason: 'too_short' });
+    expect(normalizeDisplayName('x'.repeat(DISPLAY_NAME_MAX_LENGTH + 1))).toEqual({ ok: false, reason: 'too_long' });
+    // Whitespace padding does not rescue an over-long cleaned value, nor fail a fitting one.
+    expect(normalizeDisplayName(`  ${'x'.repeat(DISPLAY_NAME_MAX_LENGTH)}  `)).toEqual({
+      ok: true,
+      value: 'x'.repeat(DISPLAY_NAME_MAX_LENGTH),
+    });
+  });
+});
+
+describe('getMyLeaderboardName', () => {
+  test('signed out -> not_authenticated', async () => {
+    mockedGetAccessToken.mockResolvedValue(null);
+    const res = await getMyLeaderboardName();
+    expect(res).toEqual({ ok: false, error: expect.objectContaining({ code: 'not_authenticated' }) });
+  });
+
+  test('no players row -> playerId null (no ranked score submitted yet)', async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'user-1' })) // /auth/v1/user
+      .mockResolvedValueOnce(jsonResponse(200, [])); // players select
+    const res = await getMyLeaderboardName();
+    expect(res).toEqual({ ok: true, playerId: null, name: null });
+  });
+
+  test('existing row -> id and name', async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'user-1' }))
+      .mockResolvedValueOnce(jsonResponse(200, [{ id: 'player-1', display_name: 'Player-397A' }]));
+    const res = await getMyLeaderboardName();
+    expect(res).toEqual({ ok: true, playerId: 'player-1', name: 'Player-397A' });
+  });
+});
+
+describe('setMyLeaderboardName', () => {
+  function queueHappyPathUntilPlayersPatch() {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'user-1' })) // /auth/v1/user
+      .mockResolvedValueOnce(jsonResponse(200, [{ id: 'player-1', display_name: 'Player-397A' }])); // players select
+  }
+
+  test('rejects an invalid name before any network call', async () => {
+    const res = await setMyLeaderboardName(' x ');
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.code).toBe('too_short');
+    expect(mockedFetch).not.toHaveBeenCalled();
+  });
+
+  test('renames and reports retroApplied=true when the snapshot update is accepted', async () => {
+    queueHappyPathUntilPlayersPatch();
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, [{ display_name: 'Neil' }])) // players PATCH
+      .mockResolvedValueOnce(jsonResponse(204, null)); // daily_runs PATCH
+    const res = await setMyLeaderboardName('  Neil ');
+    expect(res).toEqual({ ok: true, name: 'Neil', retroApplied: true });
+
+    const patchCall = mockedFetch.mock.calls[2]!;
+    expect(String(patchCall[0])).toContain('/rest/v1/players');
+    expect(patchCall[1].method).toBe('PATCH');
+    expect(JSON.parse(patchCall[1].body as string)).toEqual({ display_name: 'Neil' });
+
+    const retroCall = mockedFetch.mock.calls[3]!;
+    expect(String(retroCall[0])).toContain('/rest/v1/daily_runs');
+    expect(String(retroCall[0])).toContain('player_id=eq.player-1');
+  });
+
+  test('rename still succeeds when the snapshot update is refused (migration 0006 not applied)', async () => {
+    queueHappyPathUntilPlayersPatch();
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, [{ display_name: 'Neil' }])) // players PATCH
+      .mockResolvedValueOnce(jsonResponse(403, { message: 'permission denied' })); // daily_runs PATCH refused
+    const res = await setMyLeaderboardName('Neil');
+    expect(res).toEqual({ ok: true, name: 'Neil', retroApplied: false });
+  });
+
+  test('refuses when there is no players row yet', async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'user-1' }))
+      .mockResolvedValueOnce(jsonResponse(200, []));
+    const res = await setMyLeaderboardName('Neil');
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.code).toBe('no_player_row');
+    // Never attempts the PATCHes without a row to rename.
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('a failed players PATCH is an error, not a silent success', async () => {
+    queueHappyPathUntilPlayersPatch();
+    mockedFetch.mockResolvedValueOnce(jsonResponse(500, { message: 'boom' }));
+    const res = await setMyLeaderboardName('Neil');
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.code).toBe('http_500');
+  });
+});
