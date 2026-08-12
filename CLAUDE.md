@@ -59,17 +59,17 @@ avoid dev jargon in anything he reads.
   (bounded lock wait + never-throw token read + win-card "score queued"
   notice) — see "Bugs found 2026-08-10" in `docs/PROGRESS-2026-08-07.md`.
   Deployed to production 2026-08-10; the first leaderboard row exists.
-  **Server-side SQL is currently un-runnable by an agent** (blocks migration
-  0006). The two browsers each have half of what is needed, verified
-  2026-08-10: the in-app Browser pane IS signed into the owning Supabase
-  account (`xluorg@gmail.com`) but the Studio dashboard boots and then renders
-  nothing there (scripts load, Studio logs its commit, `#__next` stays empty —
-  same in a fresh tab); the real Chrome renders Studio fine but is signed in as
-  `neil@cynnix.com` via GitHub, whose only orgs are CYNNIX (family-hub, South
-  Shore Home Guide) and Tiger Tech (Rexa) — no sudoku project, so every
-  project URL bounces to the org list. The CLI token is dead ("Unauthorized").
-  Unblock by signing Chrome into the `xluorg@gmail.com` Supabase account
-  (Continue with Google); an agent cannot do the sign-in itself.
+  **Server-side SQL works — through the IN-APP Browser pane only.** That pane
+  is signed into the owning account (`xluorg@gmail.com`); the project sits in
+  the **CYNNIX Studios** org (`tswxidvzyuemomgbqnur`). Migration 0006 was
+  applied and verified there on 2026-08-12 (rename policy present, broad
+  UPDATE grant revoked, only `display_name` updatable). Do NOT use the real
+  Chrome for Supabase — it is signed in as `neil@cynnix.com`, which cannot see
+  this project. The CLI token is dead ("Unauthorized"). SQL-editor mechanics:
+  set the query with `window.monaco.editor.getModels()[0].setValue(sql)` (typing
+  and `form_input` merge into the existing text and corrupt it), then click Run;
+  a "destructive operations" dialog appears for `revoke`/`drop` and also
+  false-positives on SELECTs containing the word "update".
 - ~~Cloudflare Pages deploy~~ DONE 2026-08-04: LIVE at `sudoku.cynnix.com`
   (project `ultimate-sudoku`) and `stage.sudoku.cynnix.com`
   (`ultimate-sudoku-stage`), direct upload via `pnpm deploy:web` /
