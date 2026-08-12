@@ -39,6 +39,7 @@ import {
   segmentEndpoints,
 } from '../ultimate/screens/game/diagonalLine';
 import { windowShadeOpacity } from '../ultimate/screens/game/windowTint';
+import { highlightFactor, scaledHighlightColors } from '../ultimate/screens/game/highlightStrength';
 
 /**
  * Sudoku X diagonals are drawn as thin corner-to-corner line segments in the
@@ -47,10 +48,10 @@ import { windowShadeOpacity } from '../ultimate/screens/game/windowTint';
  *
  * Windoku's four extra boxes are SHADED (for regions, cell shading is the market convention — a
  * 3x3 area has no single line to draw), but under the same "backgrounds belong to the player"
- * rule (owner decision 2026-08-07): on Windoku boards the checkerboard is flattened and the shade
- * is one flat colour that any state highlight REPLACES rather than blends with, so the board only
- * ever shows two resting shades plus the normal highlight vocabulary. A perimeter outline in the
- * structural token keeps the window's shape readable while highlights sweep across it.
+ * rule (owner decision 2026-08-07): the shade is one flat colour that any state highlight REPLACES
+ * rather than blends with, so the board only ever shows one resting shade plus the window shade
+ * plus the normal highlight vocabulary. A perimeter outline in the structural token keeps the
+ * window's shape readable while highlights sweep across it.
  */
 
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -109,13 +110,13 @@ function Cell({
   cageEdges,
   cageSum,
   cagePhrase,
-  checkerboard,
   cellSize,
   numberFontSize,
   noteFontSize,
   makeTheme,
   highlightContrast,
   highlightAssistance,
+  highlightColors,
   onPress,
 }: {
   i: number;
@@ -152,28 +153,31 @@ function Cell({
   cageSum: number | null;
   /** Pre-built screen-reader phrase for the cell's cage (empty outside Killer). */
   cagePhrase: string;
-  /** False on Windoku boards: the alternating 3×3 grounds are flattened so the only resting shade is the windows'. */
-  checkerboard: boolean;
   cellSize: number;
   numberFontSize: number;
   noteFontSize: number;
   makeTheme: MakeTheme;
   highlightContrast: number;
   highlightAssistance: boolean;
+  /**
+   * Peer and same-digit grounds already scaled by the Highlight setting (see highlightStrength.ts).
+   * Computed once per board rather than per cell, like `windowOpacity`.
+   */
+  highlightColors: { peerCell: string; sameDigitCell: string };
   onPress: () => void;
 }) {
-  const r = Math.floor(i / 9);
-  const c = i % 9;
   const board = makeTheme.board;
 
-  // Midnight Focus: cells are opaque; alternating 3×3 boxes form a subtle checkerboard.
-  // Suppressed on Windoku boards (checkerboard=false): the box lines already show the 3×3s, and
-  // a second resting shade under the window shading is exactly the muddiness that got this
-  // redesigned.
-  const boxAlt = checkerboard && (Math.floor(r / 3) + Math.floor(c / 3)) % 2 === 1;
-  const baseBg = boxAlt ? board.cellAlt : board.cell;
-  const contrastFactor = Math.max(0, Math.min(2, highlightContrast / 100));
-  const assist = highlightAssistance && contrastFactor > 0;
+  // ONE resting shade. The board used to tint alternating 3×3 boxes a half-step darker, which is
+  // not how sudoku is normally printed and which the owner removed on 2026-08-10. It also cost
+  // more than it looked: every state highlight had to stay legible against BOTH grounds, so the
+  // weaker of the two comparisons capped how strong any highlight could be — light mode's row
+  // highlight measured 9.2% against a plain cell but only 4.7% against a shaded one. With a single
+  // ground the box lines carry the 3×3 grouping on their own and highlights are measured once.
+  const baseBg = board.cell;
+  // The setting is a strength, not a switch: `highlightColors` already carries the scaled grounds,
+  // and the factor is re-derived here only to decide whether the assist is on at all.
+  const assist = highlightAssistance && highlightFactor(highlightContrast) > 0;
 
   // Error states are two DISTINCT looks:
   // - the wrong entry (user cell in conflict): error ground + error digit
@@ -188,9 +192,9 @@ function Cell({
       : selected
         ? board.selectedCell
         : assist && highlightSameValue
-          ? board.sameDigitCell
+          ? highlightColors.sameDigitCell
           : assist && (highlightRowCol || highlightBox)
-            ? board.peerCell
+            ? highlightColors.peerCell
             : baseBg;
 
   const digitColor = isWrongEntry ? board.errorDigit : given ? board.digitGiven : board.digitUser;
@@ -262,9 +266,9 @@ function Cell({
       {/* Windoku windows: ONE flat theme-calibrated shade UNDER the digit and notes, painted only
           when the cell shows no game-state look — selection, peer, same-digit, conflict and error
           grounds all REPLACE the shade outright rather than tinting through it (the first shipped
-          version blended, and every combination produced a new meaningless grey). The ground is
-          uniform here (checkerboard flattened on Windoku), so one alpha means one colour. Nothing
-          animates, so reduced motion is identical. Screen readers get the window from the label. */}
+          version blended, and every combination produced a new meaningless grey). Every cell rests
+          on the same ground, so one alpha means one colour. Nothing animates, so reduced motion is
+          identical. Screen readers get the window from the label. */}
       {shouldTintWindow(windowBox, cellShowsState) ? (
         <View
           pointerEvents="none"
@@ -625,6 +629,12 @@ export function SudokuGrid({
   const effectiveHighlightContrast = typeof highlightContrast === 'number' && Number.isFinite(highlightContrast) ? highlightContrast : 100;
   const effectiveHighlightAssistance = typeof highlightAssistance === 'boolean' ? highlightAssistance : effectiveHighlightContrast > 0;
 
+  // Scaled once per (theme, setting) and handed to all 81 cells, like windowOpacity below.
+  const highlightColors = useMemo(
+    () => scaledHighlightColors(makeTheme.board, effectiveHighlightContrast),
+    [makeTheme.board, effectiveHighlightContrast],
+  );
+
   const autoNotes = useMemo(() => {
     if (!autoCandidatesEnabled) return null;
     const out: Array<ReadonlySet<number>> = Array.from({ length: 81 }, () => new Set<number>());
@@ -833,13 +843,13 @@ export function SudokuGrid({
                             cageEdges={cageEdgeFlags(variant, cageOf, i)}
                             cageSum={cageSumLabelForCell(variant, cages, cageOf, i)}
                             cagePhrase={cageAccessibilityPhrase(variant, cages, cageOf, i)}
-                            checkerboard={variant !== 'windoku'}
                             cellSize={cellSize}
                             numberFontSize={numberFontSize}
                             noteFontSize={noteFontSize}
                             makeTheme={makeTheme}
                             highlightContrast={effectiveHighlightContrast}
                             highlightAssistance={effectiveHighlightAssistance}
+                            highlightColors={highlightColors}
                             onPress={() => {
                               setActive(true);
                               onSelectCell(i);

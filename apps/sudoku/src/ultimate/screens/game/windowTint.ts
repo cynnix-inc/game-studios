@@ -21,9 +21,9 @@
  * muddy in play). The first Windoku release blended a translucent tint over whatever colour a
  * cell already had — the checkerboard's two grounds AND every interactive highlight — which
  * multiplied into eight-plus meaningless greys. Now the board's background channel carries game
- * state only, and structure is flat: on Windoku boards the checkerboard is suppressed (every cell
- * sits on `board.cell`; the box lines already show the 3×3s), the shading is computed against that
- * single ground, it is painted only on cells showing NO state look (any highlight replaces it
+ * state only, and structure is flat: every cell rests on `board.cell` (the checkerboard was
+ * removed board-wide on 2026-08-10; the box lines carry the 3×3s), the shading is computed against
+ * that single ground, it is painted only on cells showing NO state look (any highlight replaces it
  * outright, the way conflicts always did), and the window's shape is carried through highlight
  * sweeps by a perimeter outline (see `windowEdgeFlags` in variantRules.ts).
  */
@@ -136,9 +136,9 @@ export function windowTintTargetRatio(board: { cell: string; peerCell: string })
 }
 
 /**
- * The single opacity a board needs. Windoku boards suppress the checkerboard, so every window
- * cell sits on the same `board.cell` ground and one calibrated alpha produces one flat shade.
- * Computed once per theme by the grid and handed down, so the 81 cells only do a lookup.
+ * The single opacity a board needs. Every cell sits on the same `board.cell` ground, so one
+ * calibrated alpha produces one flat shade. Computed once per theme by the grid and handed down,
+ * so the 81 cells only do a lookup.
  */
 export function windowShadeOpacity(board: { cell: string; boxSeparator: string; peerCell: string }): number {
   return windowTintOpacity(board.cell, board.boxSeparator, windowTintTargetRatio(board));
