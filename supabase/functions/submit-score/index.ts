@@ -101,13 +101,17 @@ function deriveDefaultDisplayName(user: { email?: string | null; user_metadata?:
   const rawFullName =
     typeof meta.full_name === 'string' && meta.full_name.trim() ? meta.full_name : typeof meta.name === 'string' && meta.name.trim() ? meta.name : null;
   if (rawFullName) {
-    const parts = rawFullName.replace(/\s+/g, ' ').trim().split(' ');
-    const candidate = parts.length >= 2 ? `${parts[0]} ${parts[parts.length - 1].slice(0, 1).toUpperCase()}` : parts[0];
+    // Every index read is guarded: this file is type-checked with noUncheckedIndexedAccess,
+    // where a list slot is `string | undefined` no matter what the length check says.
+    const parts = rawFullName.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+    const first = parts[0] ?? '';
+    const last = parts.length >= 2 ? parts[parts.length - 1] ?? '' : '';
+    const candidate = last ? `${first} ${last.slice(0, 1).toUpperCase()}` : first;
     if (fits(candidate)) return candidate;
   }
   const localPart = user.email?.split('@')[0];
   if (localPart) {
-    const cleaned = localPart.split('+')[0].replace(/[._-]+/g, ' ').trim();
+    const cleaned = (localPart.split('+')[0] ?? '').replace(/[._-]+/g, ' ').trim();
     if (cleaned) {
       const candidate = cleaned
         .split(' ')
