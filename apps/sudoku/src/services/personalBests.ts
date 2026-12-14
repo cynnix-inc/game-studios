@@ -2,6 +2,7 @@ import { createSaveService, type PlayerProfile } from '@cynnix-studios/game-foun
 import { DIFFICULTIES, type Difficulty } from '@cynnix-studios/sudoku-core';
 import { normalizePlayVariant, type PlayVariant } from '../ultimate/screens/game/variantRules';
 import { accountWritten } from './accountScope';
+import { saveOrRetain } from './recordRecovery';
 
 export type PersonalBest = {
   mode: 'daily' | 'free';
@@ -28,8 +29,7 @@ export type PersonalBestUpdate = {
 const storage = createSaveService({ strictReads: true }).local;
 const gameKey = 'sudoku';
 
-// These local records are separate from the shared V3 stats schema, which only
-// stores totals. Don't infer a best from an average or inherit another account's times.
+// Bests are separate from stats. Only eligible timed finishes qualify.
 function recordSlot(profile: PlayerProfile | null): string {
   const owner = profile?.mode === 'supabase'
     ? 'account:' + encodeURIComponent(profile.userId)
@@ -95,14 +95,23 @@ export async function readPersonalBests(profile: PlayerProfile | null): Promise<
 }
 
 /** Called for a real completed board. The Daily pipeline determines first attempts. */
-export function recordPersonalBest(run: FinishedRun): Promise<PersonalBestUpdate | null> {
-  const operation = pending.then(async (): Promise<PersonalBestUpdate | null> => {
-    if (run.zen || run.isReplay || !run.clientSubmissionId || run.completedAtMs == null) return null;
-    const { mode, variantId, difficulty, rawTimeMs, completedAtMs } = run;
-    const best = { mode, variantId, difficulty, rawTimeMs, completedAtMs };
-    if (!isRecord(best)) return null;
+export async function recordPersonalBest(run: FinishedRun, onSaved?: (update: PersonalBestUpdate) => void): Promise<PersonalBestUpdate | null> {
+  if (run.zen || run.isReplay || !run.clientSubmissionId || run.completedAtMs == null) return null;
+  const { mode, variantId, difficulty, rawTimeMs, completedAtMs } = run;
+  const best = { mode, variantId, difficulty, rawTimeMs, completedAtMs };
+  if (!isRecord(best)) return null;
+  const slot = recordSlot(run.profile);
+  const owner = run.profile?.mode === 'supabase' ? run.profile.userId : null;
+  return saveOrRetain(owner, 'best', async () => {
+    const update = await saveBest(slot, owner, best);
+    if (update) onSaved?.(update);
+    return update;
+  });
+}
 
-    const slot = recordSlot(run.profile);
+function saveBest(slot: string, owner: string | null, best: PersonalBest) {
+  const operation = pending.then(async (): Promise<PersonalBestUpdate | null> => {
+    const { rawTimeMs } = best;
     const records = await readRecords(slot, true);
     const key = category(best);
     const previous = records.get(key);
@@ -110,8 +119,8 @@ export function recordPersonalBest(run: FinishedRun): Promise<PersonalBestUpdate
 
     records.set(key, best);
     const saved = await storage.write({ gameKey, slot, data: { records: [...records.values()] } });
-    if (!saved.ok) return null;
-    if (run.profile?.mode === 'supabase') accountWritten(run.profile.userId);
+    if (!saved.ok) throw new Error('Could not save best time.');
+    accountWritten(owner);
     revision++;
     listeners.forEach((listener) => listener());
     return {
@@ -119,8 +128,8 @@ export function recordPersonalBest(run: FinishedRun): Promise<PersonalBestUpdate
       previousMs: previous?.rawTimeMs ?? null,
       rawTimeMs,
     };
-  }).catch(() => null);
-  pending = operation.then(() => undefined);
+  });
+  pending = operation.then(() => undefined, () => undefined);
   return operation;
 }
 

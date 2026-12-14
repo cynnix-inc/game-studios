@@ -400,6 +400,97 @@ async function solveLocalPuzzle(page: Page, solution: string) {
   await expect(page.getByRole('dialog', { name: 'Puzzle complete' })).toBeVisible();
 }
 
+test('Number Lock is one tap away and repeats a digit without shifting the keypad', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await choose(page, 'Classic Sudoku', 'Novice');
+  await expect(page.getByLabel('Mistakes: 0', { exact: true })).toBeVisible();
+  const solution = () => page.evaluate(() => JSON.parse(localStorage.getItem('cynnix.save.sudoku.main') || 'null')?.data?.serializedSolution ?? '');
+  await expect.poll(solution).toHaveLength(81);
+  const answers = await solution();
+  const blanks = (await board(page)).filter(label => label.includes(', empty')).map(label => {
+    const [, row, column] = label.match(/row (\d), column (\d)/)!;
+    return { position: label.split(', empty')[0]!, digit: answers[9 * (Number(row) - 1) + Number(column) - 1]! };
+  });
+  const first = blanks.find(a => blanks.some(b => a !== b && a.digit === b.digit))!;
+  const pair = blanks.filter(cell => cell.digit === first.digit).slice(0, 2);
+  expect(pair).toHaveLength(2);
+  const pad = page.getByTestId('digit-pad');
+  const initial = await pad.boundingBox();
+  await button(page, 'Lock mode off').click();
+  const key = pad.getByRole('button', { name: new RegExp('^Digit ' + first.digit + '(,|$)') });
+  await key.click();
+  await expect(button(page, 'Turn off lock mode')).toHaveText(first.digit);
+  for (const { position, digit } of pair) {
+    const target = page.getByRole('button', { name: new RegExp('^' + position + ',') });
+    await target.click();
+    await expect(target).toHaveAccessibleName(new RegExp('contains ' + digit + ', entered'));
+  }
+  await expect(page.getByLabel('Mistakes: 0', { exact: true })).toBeVisible();
+  await button(page, 'Undo').click();
+  // The newly blank square disables Erase. Retap the first entry to enable
+  // all six controls without changing it or discarding the pending redo.
+  await page.getByRole('button', { name: new RegExp('^' + first.position + ', contains ' + first.digit) }).click();
+  await expect(button(page, 'Erase')).toBeEnabled();
+  await expect(button(page, 'Redo')).toBeEnabled();
+  for (const size of [{ width: 320, height: 568 }, { width: 568, height: 320 }]) {
+    await page.setViewportSize(size);
+    await expect(async () => {
+      const tools = await page.getByTestId('play-tools').getByRole('button').evaluateAll(items =>
+        items.map(item => {
+          const box = item.getBoundingClientRect();
+          return box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= innerWidth &&
+            box.bottom <= innerHeight && item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        }));
+      expect(tools).toEqual(Array(6).fill(true));
+    }).toPass({ timeout: 5000 });
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  await button(page, 'Redo').click();
+  await expect.poll(() => pad.boundingBox()).toEqual(initial);
+  await leave(page);
+  await page.reload();
+  await button(page, 'Continue').click();
+  await button(page, 'Lock mode on').click();
+  await expect(button(page, 'Lock mode off')).toBeVisible();
+  await expect(button(page, 'Turn off lock mode')).toHaveCount(0);
+});
+
+test('guest solve survives a failed save and a retry restores the result without double counting', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await choose(page, 'Classic Sudoku', 'Novice');
+  const solution = () => page.evaluate(() => JSON.parse(localStorage.getItem('cynnix.save.sudoku.main') || 'null')?.data?.serializedSolution ?? '');
+  await expect.poll(solution).toHaveLength(81);
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'cynnix.save.sudoku.stats' || key.startsWith('cynnix.save.sudoku.personal_bests_v1:')) {
+        throw new DOMException('Out of space', 'QuotaExceededError');
+      }
+      return original.call(this, key, value);
+    };
+    window.addEventListener('restore-storage', () => { Storage.prototype.setItem = original; }, { once: true });
+  });
+  await solveLocalPuzzle(page, await solution());
+  const warning = page.getByTestId('record-save-warning');
+  await expect(warning).toContainText('Stats and best time unsaved');
+  await expect(page.getByText('First recorded time')).toHaveCount(0);
+  const canLeave = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  expect(await canLeave()).toBe(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('restore-storage')));
+  await page.getByTestId('retry-record-save').click();
+  await expect(warning).toHaveCount(0);
+  await expect(page.getByText('First recorded time')).toBeVisible();
+  expect(await canLeave()).toBe(true);
+  await button(page, 'Exit to Menu').click();
+  await expect(home(page)).toBeVisible();
+  await page.reload();
+  await button(page, 'Progress').click();
+  await expect(page.getByText('puzzle solved', { exact: true })).toBeVisible();
+  await button(page, 'By difficulty').click();
+  await expect(page.getByText('1 of 1 solved · 100%')).toBeVisible();
+  await expect(page.getByText('Classic · Novice', { exact: true })).toBeVisible();
+});
+
 test('the first new timed solve sets a record and survives reload', async ({ page }) => {
   await choose(page, 'Classic Sudoku', 'Novice');
   const solution = () => page.evaluate(() => JSON.parse(localStorage.getItem('cynnix.save.sudoku.main') || 'null')?.data?.serializedSolution ?? '');

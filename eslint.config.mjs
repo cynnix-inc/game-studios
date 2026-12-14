@@ -39,6 +39,7 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/dist/**',
       '**/dist-e2e/**',
+      '**/public/puzzle-worker.js',
       '**/build/**',
       '**/lib/**',
       '**/.turbo/**',

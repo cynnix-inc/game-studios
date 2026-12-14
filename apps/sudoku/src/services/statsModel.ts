@@ -74,15 +74,86 @@ export type SudokuStatsV2 = {
   devices: Record<string, SudokuStatsDeviceV2>;
 };
 
-export type SudokuStatsV3 = {
-  schemaVersion: 3;
+export type SudokuStatsV3 = CurrentStats & { schemaVersion: 3; runs?: never };
+
+export type CurrentStats = {
+  // v4 is used only once individual attempts exist. Older clients reject
+  // that record instead of silently merging away the per-attempt data.
+  schemaVersion: 3 | 4;
   kind: 'sudoku_stats';
   updatedAtMs: number;
   updatedByDeviceId: string;
   devices: Record<string, SudokuStatsDeviceV3>;
+  // Account boards can move between devices. Keep these attempts separate
+  // from old, anonymous totals; a restart of the same puzzle gets a new ID.
+  runs?: Record<string, RunRecord>;
 };
 
-export type SudokuStats = SudokuStatsV1 | SudokuStatsV2 | SudokuStatsV3;
+export type RunRecord = {
+  bucket: string;
+  started: boolean;
+  result?: {
+    outcome: 'completed' | 'abandoned';
+    at: number;
+    counts: [ms: number, sets: number, clears: number, added: number, removed: number, mistakes: number, hints: number];
+    breakdown: RunAggV3['hintBreakdown'];
+  };
+};
+
+export function emptyBucketAgg(): BucketAggV3 {
+  const empty = (): RunAggV3 => ({
+    totalTimeMs: 0, totalSetCount: 0, totalClearCount: 0, totalNoteAddCount: 0, totalNoteRemoveCount: 0,
+    totalMistakesCount: 0, totalHintsUsedCount: 0, hintBreakdown: {},
+  });
+  return { startedCount: 0, completedCount: 0, abandonedCount: 0, completed: empty(), abandoned: empty() };
+}
+
+export function addRun(bucket: BucketAggV3, run: RunRecord) {
+  if (run.started) bucket.startedCount++;
+  if (!run.result) return;
+  const { outcome, counts, breakdown } = run.result;
+  if (outcome === 'completed') bucket.completedCount++;
+  else bucket.abandonedCount++;
+  const totals = bucket[outcome];
+  totals.totalTimeMs += counts[0];
+  totals.totalSetCount += counts[1];
+  totals.totalClearCount += counts[2];
+  totals.totalNoteAddCount += counts[3];
+  totals.totalNoteRemoveCount += counts[4];
+  totals.totalMistakesCount += counts[5];
+  totals.totalHintsUsedCount += counts[6];
+  for (const key of Object.keys(breakdown) as HintType[]) {
+    totals.hintBreakdown[key] = (totals.hintBreakdown[key] ?? 0) + Math.max(0, breakdown[key] ?? 0);
+  }
+}
+
+// Project only for display. Persisting this projection as a device would
+// double-count every attempt on the next sync.
+export function runTotals(stats: CurrentStats) {
+  const buckets: Record<string, BucketAggV3> = {};
+  for (const run of Object.values(stats.runs ?? {})) addRun(buckets[run.bucket] ??= emptyBucketAgg(), run);
+  return { buckets };
+}
+
+// Keep the first successful finish, including just that finish's time, errors
+// and hints. A disconnected device may report a loss or a different finish.
+export function mergeRun(a: RunRecord | undefined, b: RunRecord): RunRecord {
+  if (!a) return b;
+  const x = a.result;
+  const y = b.result;
+  let winner: RunRecord;
+  if (!x || !y) winner = x ? a : y ? b : a.bucket <= b.bucket ? a : b;
+  else if (x.outcome !== y.outcome) winner = x.outcome === 'completed' ? a : b;
+  else if (x.at !== y.at) winner = x.at < y.at ? a : b;
+  else {
+    // Stable even when the server reorders JSON object keys.
+    const key = (r: RunRecord) => JSON.stringify([r.bucket, r.result?.counts, Object.entries(r.result?.breakdown ?? {}).sort()]);
+    winner = key(a) <= key(b) ? a : b;
+  }
+  return { ...winner, started: a.started || b.started };
+}
+
+export type SudokuStats = SudokuStatsV1 | SudokuStatsV2 | CurrentStats;
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -207,14 +278,32 @@ function isSudokuStatsDeviceV3(v: unknown): v is SudokuStatsDeviceV3 {
 }
 
 export function isSudokuStatsV3(v: unknown): v is SudokuStatsV3 {
+  return isCurrentStats(v) && v.schemaVersion === 3;
+}
+
+export function isCurrentStats(v: unknown): v is CurrentStats {
   if (!isObject(v)) return false;
-  if (v.schemaVersion !== 3) return false;
+  if (v.schemaVersion !== 3 && v.schemaVersion !== 4) return false;
+  if ((v.schemaVersion === 4) !== (v.runs !== undefined)) return false;
   if (v.kind !== 'sudoku_stats') return false;
   if (typeof v.updatedAtMs !== 'number' || !Number.isFinite(v.updatedAtMs)) return false;
   if (typeof v.updatedByDeviceId !== 'string' || v.updatedByDeviceId.length === 0) return false;
   if (!isObject(v.devices)) return false;
   for (const dev of Object.values(v.devices)) {
     if (!isSudokuStatsDeviceV3(dev)) return false;
+  }
+  if (v.runs !== undefined) {
+    if (!isObject(v.runs) || Array.isArray(v.runs)) return false;
+    for (const [id, run] of Object.entries(v.runs)) {
+      if (!id.startsWith('run:') || !isObject(run) || typeof run.started !== 'boolean' ||
+          typeof run.bucket !== 'string' || run.bucket.split('::').length !== 5) return false;
+      const result = run.result;
+      if (result === undefined && run.started) continue;
+      if (!isObject(result) || (result.outcome !== 'completed' && result.outcome !== 'abandoned') ||
+          !isFiniteNonNegativeNumber(result.at) || !Array.isArray(result.counts) || result.counts.length !== 7 ||
+          !isFiniteNonNegativeNumber(result.counts[0]) || !result.counts.slice(1).every(isFiniteNonNegativeInt) ||
+          !isHintBreakdown(result.breakdown)) return false;
+    }
   }
   return true;
 }
@@ -225,8 +314,11 @@ export function isSudokuStatsV3(v: unknown): v is SudokuStatsV3 {
  * `mergeStatsV3` always allocates a new object, so identity checks (`merged === local`) can never
  * decide this — using one meant cloud stats froze at the first-ever synced snapshot.
  */
-export function statsV3NeedsPush(merged: SudokuStatsV3, remote: SudokuStatsV3): boolean {
+export function statsV3NeedsPush(merged: CurrentStats, remote: CurrentStats): boolean {
   if (merged.updatedAtMs > remote.updatedAtMs) return true;
+  for (const [id, run] of Object.entries(merged.runs ?? {})) {
+    if (JSON.stringify(run) !== JSON.stringify(remote.runs?.[id])) return true;
+  }
   for (const [deviceId, dev] of Object.entries(merged.devices)) {
     const remoteDev = remote.devices[deviceId];
     if (!remoteDev) return true;
@@ -235,7 +327,7 @@ export function statsV3NeedsPush(merged: SudokuStatsV3, remote: SudokuStatsV3): 
   return false;
 }
 
-export function mergeStatsV3(local: SudokuStatsV3, remote: SudokuStatsV3): SudokuStatsV3 {
+export function mergeStatsV3(local: CurrentStats, remote: CurrentStats): CurrentStats {
   const devices: Record<string, SudokuStatsDeviceV3> = { ...local.devices };
   for (const [deviceId, remoteDev] of Object.entries(remote.devices)) {
     const localDev = devices[deviceId];
@@ -250,14 +342,19 @@ export function mergeStatsV3(local: SudokuStatsV3, remote: SudokuStatsV3): Sudok
   }
 
   const updatedAtMs = Math.max(local.updatedAtMs, remote.updatedAtMs);
-  const updatedByDeviceId = remote.updatedAtMs > local.updatedAtMs ? remote.updatedByDeviceId : local.updatedByDeviceId;
+  const updatedByDeviceId = remote.updatedAtMs === local.updatedAtMs
+    ? [local.updatedByDeviceId, remote.updatedByDeviceId].sort()[0]!
+    : remote.updatedAtMs > local.updatedAtMs ? remote.updatedByDeviceId : local.updatedByDeviceId;
+  const runs = { ...local.runs };
+  for (const [id, run] of Object.entries(remote.runs ?? {})) runs[id] = mergeRun(runs[id], run);
 
   return {
-    schemaVersion: 3,
+    schemaVersion: local.runs || remote.runs ? 4 : 3,
     kind: 'sudoku_stats',
     updatedAtMs,
     updatedByDeviceId,
     devices,
+    ...(local.runs || remote.runs ? { runs } : {}),
   };
 }
 

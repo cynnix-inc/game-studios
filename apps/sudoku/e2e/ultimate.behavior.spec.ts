@@ -170,11 +170,9 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await page.getByRole('button', { name: 'Start puzzle' }).click();
     await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
-    // Enable lock mode.
-    await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await page.getByRole('button', { name: 'Gameplay Assists' }).click();
-    await page.getByRole('switch', { name: 'Lock mode', exact: true }).click();
-    await page.getByRole('button', { name: 'Resume' }).first().click();
+    // Number Lock must be accessible directly from the board, before selecting a cell.
+    await page.getByTestId('play-tools').getByRole('button', { name: 'Lock mode off' }).click();
+    await expect(page.getByRole('button', { name: 'Lock mode on', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Turn off lock mode' })).toBeVisible();
 
     // Choose a locked digit (should not require a selected cell).

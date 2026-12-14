@@ -91,6 +91,30 @@ test('large digits, notes and counts fit through Why and Next without moving the
   await expect(page.getByLabel('Hints used: 1')).toBeVisible();
 });
 
+test('arrow keys move focus and selection across boxes without placing a locked digit', async ({ page }) => {
+  await button(page, 'Start puzzle').click();
+  const cell = (row: number, col: number) =>
+    page.getByRole('button', { name: new RegExp('^Cell row ' + row + ', column ' + col + ',') });
+  await cell(1, 3).click();
+  await button(page, 'Lock mode off').click();
+  const digit = page.getByRole('button', { name: /^Digit [1-9]/, disabled: false }).first();
+  const chosen = (await digit.getAttribute('aria-label'))!.match(/^Digit (\d)/)![1]!;
+  await digit.click();
+  await expect(button(page, 'Turn off lock mode')).toHaveText(chosen);
+
+  for (const [key, row, col] of [
+    ['ArrowRight', 1, 4], ['ArrowDown', 2, 4], ['ArrowDown', 3, 4], ['ArrowDown', 4, 4],
+    ['ArrowLeft', 4, 3], ['ArrowUp', 3, 3],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(cell(row, col)).toBeFocused();
+    await expect(cell(row, col)).toHaveAttribute('aria-label', /, selected/);
+  }
+  await expect(button(page, 'Turn off lock mode')).toHaveText(chosen);
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await expect(page.getByRole('button', { name: /, entered/ })).toHaveCount(0);
+});
+
 test('a Zen puzzle stays untimed across settings, cancelled restart and resume', async ({ page }) => {
   await page.getByRole('switch', { name: 'Zen mode' }).click();
   await button(page, 'Start puzzle').click();

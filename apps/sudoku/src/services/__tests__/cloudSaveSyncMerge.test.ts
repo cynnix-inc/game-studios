@@ -176,6 +176,16 @@ describe('pending daily-submission queue merge', () => {
 });
 
 describe('account separation and verified upgrade', () => {
+  test('a shared legacy save with no run ID opens as the same attempt on every device', async () => {
+    cloud.legacy = { main: { ...board(), runId: undefined } };
+    await sync();
+    const first = (await readFreePlayGames())[0]?.runId;
+    expect(first).toBeTruthy();
+    storage.clear();
+    await sync();
+    expect((await readFreePlayGames())[0]?.runId).toBe(first);
+  });
+
   test('guest and account retries stay on their own device even after switching accounts and signing out', async () => {
     const guest = { byUtcDate: { [TODAY]: { utc_date: TODAY, client_submission_id: 'guest-score' } } };
     const queued = { byUtcDate: { [playerA + ':' + TODAY]: { utc_date: TODAY, client_submission_id: 'account-score' } } };

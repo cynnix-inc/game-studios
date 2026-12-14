@@ -72,7 +72,10 @@ test('pwa: service worker registers and activates', async ({ page }) => {
   expect(new URL(active.scope).pathname).toBe('/');
 });
 
-test('pwa: app shell still renders after going offline', async ({ page, context }) => {
+test('pwa: first offline reload works with the Pages index redirect', async ({ page, context }) => {
+  const index = await page.request.get('/index.html', { maxRedirects: 0 });
+  expect(index.status()).toBe(308);
+  expect(new URL(index.headers().location!, index.url()).pathname).toBe('/');
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
 
@@ -81,7 +84,9 @@ test('pwa: app shell still renders after going offline', async ({ page, context 
 
   await context.setOffline(true);
   try {
-    await page.reload();
+    const offline = await page.reload();
+    expect(offline?.fromServiceWorker()).toBe(true);
+    expect(offline?.status()).toBe(200);
     await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'New Game' })).toBeVisible();
   } finally {

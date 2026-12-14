@@ -8,6 +8,7 @@ import { syncBoards } from './accountBoardSync';
 import { saveService } from './saves';
 import { mergeDailyResults } from './dailyCompletion';
 import { mergePersonalBests } from './personalBests';
+import { observeRecordSaves, retryRecordSaves, unsavedRecords } from './recordRecovery';
 import { syncAccountStats, verifiedLegacyStats } from './stats';
 import { getAccountProgress, importAccountHistory, mergeAccountProgress } from './progression';
 
@@ -19,7 +20,11 @@ let task: Promise<void> | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const observers = new Set<() => void>();
 
-export function accountSyncState() { return syncState; }
+export function accountSyncState() {
+  if (syncState === 'confirmed' && unsavedRecords(activeAccountId())) return 'pending';
+  return syncState;
+}
+observeRecordSaves(() => { observers.forEach(listener => listener()); });
 export function observeAccountSync(listener: () => void) {
   observers.add(listener);
   return () => { observers.delete(listener); };
@@ -83,10 +88,11 @@ async function reconcile(owner: string) {
 }
 
 export async function syncSignedInSaveSlotsOnce(owner: string, opts?: { force?: boolean }): Promise<void> {
+  if (opts?.force && activeAccountId() === owner) await retryRecordSaves(owner);
   if (activeAccountId() !== owner) return;
   if (task) {
     await task;
-    if (activeAccountId() !== owner || !opts?.force || syncState === 'confirmed') return;
+    if (activeAccountId() !== owner || !opts?.force || accountSyncState() === 'confirmed') return;
     if (task) return task;
   }
   clearTimeout(timer);
@@ -95,7 +101,7 @@ export async function syncSignedInSaveSlotsOnce(owner: string, opts?: { force?: 
   setState('saving');
   task = reconcile(owner).then((ready) => {
     if (scope !== epoch) return;
-    setState(ready && start === changes ? 'confirmed' : 'pending');
+    setState(ready && start === changes && !unsavedRecords(owner) ? 'confirmed' : 'pending');
   }, () => {
     if (scope === epoch) setState('unavailable');
   }).finally(() => {

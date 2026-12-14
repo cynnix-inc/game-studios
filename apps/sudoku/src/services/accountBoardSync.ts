@@ -24,8 +24,9 @@ function checkedRemote(snapshot: AccountSnapshot, key: string): RemoteBoard | un
 // The v1 server row is bound to this account. Unidentified device records
 // never enter this path. Import only before a first successful v2 save.
 function migrateMain(snapshot: AccountSnapshot, key: string, local?: LocalBoard) {
-  const legacy = parseSavedBoard(snapshot.legacy.main);
-  if (!legacy || !validBoard(key, legacy)) return local;
+  const board = parseSavedBoard(snapshot.legacy.main);
+  if (!board || !validBoard(key, board)) return local;
+  const legacy = board.runId ? board : { ...board, runId: 'legacy:' + key + ':' + board.runTimer.startedAtMs };
   if (!local) return editBoard(undefined, legacy);
   if (local.revision || local.document.backup || local.document.head.runId === legacy.runId) return local;
   return { ...local, document: { ...local.document, backup: legacy, needsChoice: true } };

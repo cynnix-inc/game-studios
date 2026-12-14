@@ -1,4 +1,9 @@
 const mockSlots = new Map<string, object>();
+let mockStatsBlocked = false;
+const mockStatsRead = jest.fn(async () => {
+  if (mockStatsBlocked) throw new Error('Guest statistics unavailable');
+  return mockSlots.has('stats') ? { data: mockSlots.get('stats') } : null;
+});
 const mockWrite = jest.fn(async ({ slot, data }: { slot: string; data: object }) => {
   mockSlots.set(slot, data);
   return { ok: true };
@@ -6,16 +11,17 @@ const mockWrite = jest.fn(async ({ slot, data }: { slot: string; data: object })
 jest.mock('@cynnix-studios/game-foundation', () => ({
   createSaveService: () => ({
     local: {
-      read: async (_key: string, slot: string) => mockSlots.has(slot) ? { data: mockSlots.get(slot) } : null,
+      read: async (_key: string, slot: string) => slot === 'stats' ? mockStatsRead() :
+        mockSlots.has(slot) ? { data: mockSlots.get(slot) } : null,
       write: mockWrite,
     },
   }),
 }));
-const mockLoadLocalStats = jest.fn();
-jest.mock('../stats', () => ({ loadLocalStats: () => mockLoadLocalStats() }));
+jest.mock('../../state/usePlayerStore', () => ({ usePlayerStore: { getState: () => ({ deviceId: 'device' }) } }));
 
 import { setAccountOwner } from '../accountScope';
 import { refreshAchievements } from '../achievements';
+import { loadLocalStats, recordRunAbandoned, recordRunCompleted } from '../stats';
 import {
   changeScene, getAccountProgress, hasSolvedFreePlay, importAccountHistory, mergeAccountProgress,
   readProgressData, saveSkill, subscribeProgress,
@@ -48,13 +54,13 @@ function legacyKiller(completedCount: number) {
 afterEach(() => {
   setAccountOwner(null);
   mockSlots.clear();
-  mockLoadLocalStats.mockReset();
+  mockStatsRead.mockClear();
+  mockStatsBlocked = false;
 });
 
 test('an initially absent guest stats slot cannot double-credit a fresh win after a reload', async () => {
-  mockLoadLocalStats.mockResolvedValueOnce(null);
   expect(progressCounts((await refreshAchievements()).progress, now).total).toBe(0);
-  mockLoadLocalStats.mockResolvedValue(legacyKiller(1));
+  mockSlots.set('stats', legacyKiller(1));
   const result = await refreshAchievements({ runFacts: goodRun });
   expect(result.saved).toBe(true);
   expect(result.progress.guestBaseline).toBe(true);
@@ -62,7 +68,35 @@ test('an initially absent guest stats slot cannot double-credit a fresh win afte
   expect(reload.progress.prior).toEqual({});
   expect(reload.newlyUnlocked).toEqual([]);
   expect(progressCounts(reload.progress, now)).toMatchObject({ total: 1, byType: { killer: 1 } });
-  expect(mockLoadLocalStats).toHaveBeenCalledTimes(1);
+  expect(mockStatsRead).toHaveBeenCalledTimes(1);
+});
+
+test('a blocked guest history read keeps independent rewards and retries without double-crediting a new win', async () => {
+  mockSlots.set('stats', legacyKiller(24));
+  mockSlots.set('achievements_v1', { v: 1, unlocked: { streak_30: { unlockedAtMs: 123 } } });
+  mockStatsBlocked = true;
+  const first = await refreshAchievements();
+  expect(first.progress.guestBaseline).toBeUndefined();
+  expect(first.state.unlocked.streak_30).toBeDefined();
+  const next = await refreshAchievements({ runFacts: goodRun });
+  expect(next.progress.guestBaseline).toBeUndefined();
+  expect(progressCounts(next.progress, now).total).toBe(1);
+  expect(next.state.unlocked.first_win).toBeDefined();
+
+  // Storage recovers for the pending counters before Progress next refreshes.
+  mockStatsBlocked = false;
+  const run = { ...goodRun, zen: false, playTimeMs: 4000, setCount: 12, clearCount: 0,
+    noteAddCount: 0, noteRemoveCount: 0, hintBreakdown: {} };
+  await recordRunCompleted(run);
+  await recordRunAbandoned(run);
+  expect((await loadLocalStats()).devices.device?.buckets['free::killer::none::novice::0']?.completedCount).toBe(25);
+  const retry = await refreshAchievements();
+  expect(retry.progress.guestBaseline).toBe(true);
+  expect(retry.progress.prior).toEqual({ 'device:killer': 24 });
+  expect(retry.state.unlocked.specialist_killer).toBeDefined();
+  expect(progressCounts((await refreshAchievements()).progress, now).total).toBe(25);
+  setAccountOwner('other-player');
+  expect(progressCounts((await refreshAchievements()).progress, now).total).toBe(0);
 });
 
 test('guest badges cannot be claimed by either account. Only verified old wins count once', async () => {

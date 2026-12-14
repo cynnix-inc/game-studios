@@ -1,17 +1,18 @@
 import React from 'react';
 import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { Check, Share2 } from 'lucide-react-native';
-import type { Difficulty } from '@cynnix-studios/sudoku-core';
+import { DIFFICULTIES, type Difficulty } from '@cynnix-studios/sudoku-core';
 
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { boardVersion, subscribeToBoards, unfinishedDailyKeys } from '../../services/boardSlots';
-import { loadDailyByDateKey } from '../../services/daily';
+import { isSupabaseConfigured } from '../../services/backendConfig';
 import { addMonths, buildDailyCalendarMonth, monthFromUtcDateKey } from '../../services/dailyCalendarModel';
 import { readDailyCompletionIndex, type DailyCompletionIndexV1 } from '../../services/dailyCompletion';
 import { isRankableUtcDate } from '../../services/leaderboard';
 import { readLocalInProgressSave, saveService, type InProgressSaveV1 } from '../../services/saves';
+import { usePlayerStore } from '../../state/usePlayerStore';
 import { PendingScore } from './daily/PendingScore';
 import { browserClipboardEnv, copyTextToClipboard } from './game/clipboard';
 import { DAILY_SHARE_URL } from './game/dailyShareText';
@@ -19,6 +20,7 @@ import { DailyFrame, useDailySelection } from './daily/DailyFrame';
 import { formatRunTime, latestDayInMonth, nextDailyCountdown, penaltyLabel, runDetails } from './daily/competitionModel';
 import { derivePlayButton, MONTH_NAMES } from './daily/daySelectionModel';
 import { computeDailyStreak } from './daily/streakModel';
+import { useDailyDifficulties } from './daily/useDailyDifficulties';
 import { freePlayPreview } from './menuModel';
 
 type DailyProps = {
@@ -30,6 +32,26 @@ type DailyProps = {
 };
 
 type Completion = DailyCompletionIndexV1['byDateKey'][string];
+
+function levelName(level: Difficulty) {
+  return level.charAt(0).toUpperCase() + level.slice(1);
+}
+
+// The number of solid bars follows the six levels in the picker. Keeping
+// the same footprint avoids moving the date when the level becomes known.
+function LevelBars({ level, color }: { level: Difficulty; color: string }) {
+  const highest = DIFFICULTIES.indexOf(level);
+  return (
+    <View testID="daily-level-bars" style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 1.5 }}>
+      {DIFFICULTIES.map((key, index) => (
+        <View key={key} style={{
+          width: 2.5, height: 3 + index, borderRadius: 1,
+          backgroundColor: color, opacity: index <= highest ? 1 : 0.18,
+        }} />
+      ))}
+    </View>
+  );
+}
 
 function FirstResult({ result }: { result: Completion }) {
   const details = runDetails(result.mistakesCount, result.hintsUsedCount);
@@ -65,20 +87,21 @@ function FirstResult({ result }: { result: Completion }) {
   );
 }
 
-function SelectedDay({ dateKey, todayKey, now, result, savesVersion, onPlayDaily, onOpenRankings }:
+function SelectedDay({ dateKey, todayKey, now, result, savesVersion, difficulty, onPlayDaily, onOpenRankings }:
   Pick<DailyProps, 'onPlayDaily' | 'onOpenRankings'> & {
     dateKey: string;
     todayKey: string;
     now: number;
     result?: Completion;
     savesVersion: number;
+    difficulty?: Difficulty;
   }) {
   const { theme } = useMakeTheme();
   const [saved, setSaved] = React.useState<InProgressSaveV1 | null>(null);
-  const [difficulty, setDifficulty] = React.useState<Difficulty | null>(null);
   const [share, setShare] = React.useState<'copied' | 'manual' | null>(null);
   const url = DAILY_SHARE_URL + '/?daily=' + dateKey;
   const [launching, setLaunching] = React.useState(false);
+  const signedIn = usePlayerStore(s => s.profile?.mode === 'supabase');
 
   React.useEffect(() => {
     let active = true;
@@ -88,27 +111,16 @@ function SelectedDay({ dateKey, todayKey, now, result, savesVersion, onPlayDaily
     return () => { active = false; };
   }, [dateKey, savesVersion]);
 
-  React.useEffect(() => {
-    // Check just the selected puzzle. Reading every date in view used to download a month of games.
-    if ((globalThis as { __VISUAL_TEST__?: boolean }).__VISUAL_TEST__) return;
-    let active = true;
-    void loadDailyByDateKey(dateKey).then((daily) => {
-      if (active && daily.ok) setDifficulty(daily.payload.difficulty);
-    }).catch(() => {
-      // Local results and saved puzzles are still useful offline.
-    });
-    return () => { active = false; };
-  }, [dateKey]);
-
   const level = saved?.difficulty ?? difficulty;
   const progress = saved && freePlayPreview(saved.serializedPuzzle, saved.givensMask);
   const play = derivePlayButton({ selectedDateKey: dateKey, todayKey, completed: !!result, inProgress: !!saved });
+  const guestNote = isSupabaseConfigured() ? 'Sign in before playing to rank' : 'Local play only';
   const note = play.showCountdown
-    ? (result ? 'Practice replay' : 'Ranked') + ' · Next puzzle in ' + nextDailyCountdown(now)
+    ? (result ? 'Practice replay' : signedIn ? 'Ranked' : guestNote) + ' · Next puzzle in ' + nextDailyCountdown(now)
     : result
       ? 'Replays keep your first result and streak.'
       : isRankableUtcDate(dateKey, now)
-        ? 'Eligible for rankings · No streak change'
+        ? (signedIn ? 'Eligible for rankings' : guestNote) + ' · No streak change'
         : 'Practice only · No rank or streak change';
 
   const showRankingsFirst = !!result && !saved && !!onOpenRankings;
@@ -147,9 +159,10 @@ function SelectedDay({ dateKey, todayKey, now, result, savesVersion, onPlayDaily
           {play.isToday ? 'Today, ' + play.dateLabel : play.dateLabel}
         </MakeText>
         {level ? (
-          <MakeText tone="secondary" weight="medium" style={{ fontSize: 15 }}>
-            {level.charAt(0).toUpperCase() + level.slice(1)}
-          </MakeText>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <LevelBars level={level} color={theme.accent} />
+            <MakeText tone="secondary" weight="medium" style={{ fontSize: 15 }}>{levelName(level)}</MakeText>
+          </View>
         ) : null}
       </View>
       {result ? <><FirstResult result={result} /><PendingScore day={dateKey} /></> : null}
@@ -187,6 +200,7 @@ export function UltimateDailyChallengesScreen({ onBack, onPlayDaily, onOpenRanki
   const { width, height } = useWindowDimensions();
   const { theme } = useMakeTheme();
   const { now, selectedDateKey, todayKey, availableDateKeys, selectDate } = useDailySelection(initialDateKey);
+  const difficultyByDateKey = useDailyDifficulties(todayKey, selectedDateKey);
   const savesVersion = React.useSyncExternalStore(subscribeToBoards, boardVersion, boardVersion);
   const [history, setHistory] = React.useState<DailyCompletionIndexV1['byDateKey']>({});
   const [unfinished, setUnfinished] = React.useState<readonly string[]>([]);
@@ -211,11 +225,12 @@ export function UltimateDailyChallengesScreen({ onBack, onPlayDaily, onOpenRanki
     todayKey,
     availableDateKeys,
     completedDateKeys: new Set(Object.keys(history)),
-    difficultyByDateKey: {},
+    difficultyByDateKey,
   });
   const cells = calendar.cells.slice();
   while (cells.length && cells.slice(-7).every((cell) => cell.kind === 'empty')) cells.splice(-7);
   const playable = cells.filter((cell) => cell.kind === 'day' && cell.selectable);
+  const hasLevels = playable.some(cell => cell.kind === 'day' && cell.difficulty);
   const completed = playable.filter((cell) => cell.kind === 'day' && cell.completion === 'completed').length;
   const streak = computeDailyStreak({ todayKey, byDateKey: history });
   const compact = height < 740;
@@ -253,7 +268,9 @@ export function UltimateDailyChallengesScreen({ onBack, onPlayDaily, onOpenRanki
           const today = cell.dateKey === todayKey;
           const solved = cell.completion === 'completed';
           const paused = unfinished.includes(cell.dateKey);
-          const markColor = selected ? theme.button.textOnPrimary : theme.accent;
+          const level = cell.selectable ? cell.difficulty : null;
+          const hint = [level && levelName(level) + ' difficulty', paused && 'In progress'].filter(Boolean).join(', ');
+          const hintId = 'day-details-' + cell.dateKey;
           const label = `Day ${cell.day}${today ? ', today' : ''}${solved ? ', completed' : ''}${cell.selectable ? '' : ', locked'}`;
           return (
             <Pressable
@@ -261,8 +278,8 @@ export function UltimateDailyChallengesScreen({ onBack, onPlayDaily, onOpenRanki
               accessibilityRole="button"
               accessibilityLabel={label}
               accessibilityState={{ selected, disabled: !cell.selectable }}
-              accessibilityHint={paused ? 'In progress' : undefined}
-              {...(Platform.OS === 'web' ? { 'aria-pressed': selected } : null)}
+              accessibilityHint={hint || undefined}
+              {...(Platform.OS === 'web' ? { 'aria-pressed': selected, 'aria-describedby': hint ? hintId : undefined } : null)}
               disabled={!cell.selectable}
               onPress={() => selectDate(cell.dateKey)}
               style={{ width: '14.28%', minHeight: compact ? 44 : 50, alignItems: 'center', justifyContent: 'center' }}
@@ -286,16 +303,29 @@ export function UltimateDailyChallengesScreen({ onBack, onPlayDaily, onOpenRanki
                     weight={selected || today ? 'bold' : 'medium'}
                     style={{
                       fontSize: 16,
+                      lineHeight: 19,
                       color: selected ? theme.button.textOnPrimary : cell.selectable ? theme.text.primary : theme.text.muted,
                       opacity: cell.selectable ? 1 : 0.55,
                     }}
                   >
                     {cell.day}
                   </MakeText>
-                  {solved ? (
-                    <Check size={10} strokeWidth={3} color={markColor} style={{ position: 'absolute', bottom: 0 }} />
-                  ) : paused ? (
-                    <View style={{ position: 'absolute', bottom: 3, height: 4, width: 4, borderRadius: 2, backgroundColor: markColor }} />
+                  {hasLevels ? (
+                    <View style={{ height: 8 }}>
+                      {level ? <LevelBars level={level} color={selected ? theme.button.textOnPrimary : theme.accent} /> : null}
+                    </View>
+                  ) : null}
+                  {solved || paused ? (
+                    <View style={{
+                      position: 'absolute', top: -2, right: -2, width: 13, height: 13, borderRadius: 7,
+                      alignItems: 'center', justifyContent: 'center', backgroundColor: theme.backgroundGradient[1],
+                    }}>
+                      {solved ? <Check size={12} strokeWidth={3} color={theme.accent} /> :
+                        <View style={{ height: 6, width: 6, borderRadius: 3, backgroundColor: theme.accent }} />}
+                    </View>
+                  ) : null}
+                  {Platform.OS === 'web' && hint ? (
+                    <MakeText nativeID={hintId} style={{ display: 'none' }}>{hint}</MakeText>
                   ) : null}
                 </View>
               )}
@@ -303,7 +333,13 @@ export function UltimateDailyChallengesScreen({ onBack, onPlayDaily, onOpenRanki
           );
         })}
       </View>
-      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 16, paddingVertical: compact ? 8 : 14 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 16, paddingVertical: compact ? 8 : 14 }}>
+        {hasLevels ? (
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+            <LevelBars level="ultimate" color={theme.accent} />
+            <MakeText tone="secondary" style={{ fontSize: 13 }}>Difficulty</MakeText>
+          </View>
+        ) : null}
         <View style={{ flexDirection: 'row', gap: 5, alignItems: 'center' }}>
           <Check color={theme.accent} size={14} />
           <MakeText tone="secondary" style={{ fontSize: 13 }}>Solved</MakeText>
@@ -320,6 +356,7 @@ export function UltimateDailyChallengesScreen({ onBack, onPlayDaily, onOpenRanki
         todayKey={todayKey}
         now={now}
         savesVersion={savesVersion}
+        difficulty={difficultyByDateKey[selectedDateKey]}
         result={history[selectedDateKey]}
         onPlayDaily={onPlayDaily}
         onOpenRankings={onOpenRankings}

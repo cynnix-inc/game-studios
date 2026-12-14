@@ -16,10 +16,11 @@ import type { AchievementsStateV1 } from '../../services/achievementsModel';
 import { activeAccountId } from '../../services/accountScope';
 import { progressVersion, subscribeProgress } from '../../services/progression';
 import { AccountSavePanel } from '../components/AccountSavePanel';
+import { useUnsavedRecords } from '../components/RecordSaveWarning';
 import { isSupabaseConfigured } from '../../services/backendConfig';
 
 import { DISPLAY_NAME_MAX_LENGTH, ensureDefaultLeaderboardName, setMyLeaderboardName } from '../../services/leaderboardName';
-import { loadLocalStats } from '../../services/stats';
+import { loadLocalStats, observeStats, statsVersion } from '../../services/stats';
 import { summarizeStats, winRatePct, type StatsSummary } from '../../services/statsSummary';
 import { getSettingsToggles } from '../../services/settingsModel';
 import { useSettingsStore } from '../../state/useSettingsStore';
@@ -58,6 +59,8 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
 
   const [loading, setLoading] = React.useState(true);
   const [summary, setSummary] = React.useState<StatsSummary | null>(null);
+  const statsRevision = React.useSyncExternalStore(observeStats, statsVersion, statsVersion);
+  const unsaved = useUnsavedRecords();
   const progressRevision = React.useSyncExternalStore(subscribeProgress, progressVersion, progressVersion);
   const [collection, setCollection] = React.useState<{ owner: string | null; state: AchievementsStateV1 }>();
   const achievements = owner === activeAccountId() && collection?.owner === owner ? collection.state : null;
@@ -157,7 +160,7 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
     return () => {
       alive = false;
     };
-  }, [signedIn, owner, progressRevision]);
+  }, [signedIn, owner, progressRevision, statsRevision]);
 
   // Zen Mode hides time-pressure numbers (parity with the in-game HUD and Stats screen).
   const statTiles = [
@@ -382,7 +385,7 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
                 <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center', maxWidth: 420 }}>
                   {isSupabaseConfigured()
                     ? 'Sign in from the main menu to keep your progress and stats in sync across devices.'
-                    : 'Your progress and stats are saved on this device.'}
+                    : unsaved ? 'Some records are waiting to save on this device.' : 'Your progress and stats are saved on this device.'}
                 </MakeText>
               </View>
             </MakeCard>

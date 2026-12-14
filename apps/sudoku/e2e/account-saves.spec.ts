@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import novice from '../src/freeplayPacks/bundled/novice.json';
 
 // Only local synthetic sessions, in brand-new browser profiles. Every account
 // endpoint is intercepted here. Never contact a hosted account or leaderboard.
@@ -95,6 +96,135 @@ async function enterNote(page: Page, digit: string) {
   await page.keyboard.press(digit);
   await expect(page.getByRole('button', { name: new RegExp('notes .*' + digit) }).first()).toBeVisible();
   await button(page, 'Notes on').click();
+}
+
+// Both devices open this same run before either makes its first move. Keep
+// two digits free so the wrong entry is available even with digit counts on.
+const solution = novice.puzzles[0]!.solution.join('');
+function sharedRun() {
+  const pausedAtMs = Date.now();
+  const head = {
+    v: 1, mode: 'free', variantId: 'classic', difficulty: 'novice', runId: 'shared-classic',
+    serializedPuzzle: '..' + solution.slice(2), serializedSolution: solution,
+    givensMask: Array.from({ length: 81 }, (_, index) => index >= 2),
+    runStatus: 'paused', statsStartedCounted: false, zenModeAtStart: false,
+    runTimer: { startedAtMs: pausedAtMs - 120_000, totalPausedMs: 0, pausedAtMs },
+    mistakes: 0, hintsUsedCount: 0, hintBreakdown: {},
+  };
+  return new Map<string, Record<string, Slot>>([
+    [first, { 'free:classic': { revision: 1, value: { version: 'shared-start', head } } }],
+    [second, {}],
+  ]);
+}
+
+async function finishSharedRun(page: Page) {
+  await button(page, 'Continue').click();
+  await expect(cells(page)).toHaveCount(81);
+  await cells(page).nth(0).click();
+  await page.keyboard.press(solution[1]!);
+  await expect(page.getByLabel('Mistakes: 1', { exact: true })).toBeVisible();
+  for (const index of [0, 1]) {
+    await cells(page).nth(index).click();
+    await page.keyboard.press(solution[index]!);
+  }
+  await expect(page.getByRole('dialog', { name: 'Puzzle complete' })).toBeVisible();
+}
+
+async function checkSharedResult(page: Page) {
+  await button(page, 'Progress').click();
+  await expect(page.getByText('puzzle solved', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Average solve 02:\d\d\s+·\s+Play time 2m/)).toBeVisible();
+  await expect(page.getByLabel(/^Classic · Novice, .+, 02:\d\d$/)).toBeVisible();
+  await button(page, 'By difficulty').click();
+  await expect(page.getByText('1 of 1 solved · 100%')).toBeVisible();
+  await button(page, 'Play details').click();
+  await expect(page.getByLabel('Puzzles started, 1', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Ended unsolved, 0', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Mistakes, 1', { exact: true })).toBeVisible();
+}
+
+// A clean profile can only see what actually reached the account.
+async function checkAccountResult(browser: Browser, baseURL: string, accounts: Map<string, Record<string, Slot>>) {
+  const fresh = await device(browser, baseURL, accounts, false);
+  try {
+    await button(fresh.page, email(first)).click();
+    await expect(fresh.page.getByText('Saved to account')).toBeVisible();
+    await button(fresh.page, 'Back').click();
+    await checkSharedResult(fresh.page);
+  } finally {
+    await fresh.context.close();
+  }
+}
+
+test('two offline completions of the same run count once after both devices sync', async ({ browser, baseURL }) => {
+  const accounts = sharedRun();
+  const phone = await device(browser, baseURL!, accounts, true);
+  let desktop: Awaited<ReturnType<typeof device>> | undefined;
+  try {
+    desktop = await device(browser, baseURL!, accounts, false);
+    const copies = [phone, desktop];
+    for (const copy of copies) {
+      await expect(button(copy.page, 'Continue')).toBeVisible();
+      copy.disconnect();
+      await finishSharedRun(copy.page);
+      await expect(copy.page.getByText('First recorded time')).toBeVisible();
+      await button(copy.page, 'Exit to Menu').click();
+      await button(copy.page, email(first)).click();
+      await expect(copy.page.getByText('Account save unavailable')).toBeVisible();
+    }
+    for (const copy of copies) {
+      await copy.reconnect();
+      await expect(copy.page.getByText('Saved to account')).toBeVisible();
+      await button(copy.page, 'Back').click();
+      await checkSharedResult(copy.page);
+    }
+    await checkAccountResult(browser, baseURL!, accounts);
+  } finally {
+    await desktop?.context.close();
+    await phone.context.close();
+  }
+});
+
+for (const slot of ['stats', 'personal_bests_v1']) {
+  test('a failed ' + slot + ' write stays visible until retry and saves the result once', async ({ browser, baseURL }) => {
+    const accounts = sharedRun();
+    const phone = await device(browser, baseURL!, accounts, true);
+    const { page } = phone;
+    try {
+      await expect(button(page, 'Continue')).toBeVisible();
+      await page.evaluate((blocked) => {
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key === blocked) throw new DOMException('Full device', 'QuotaExceededError');
+          return write.call(this, key, value);
+        };
+        window.addEventListener('free-space', () => { Storage.prototype.setItem = write; }, { once: true });
+      }, 'cynnix.save.sudoku.' + slot + ':account:' + first);
+      await finishSharedRun(page);
+      const warning = page.getByTestId('record-save-warning');
+      const retry = page.getByTestId('retry-record-save');
+      await expect(warning).toBeVisible();
+      await button(page, 'Exit to Menu').click();
+      await button(page, email(first)).click();
+      await expect(warning).toBeVisible();
+      await button(page, 'Sign Out').click();
+      await expect(button(page, 'Sign out anyway')).toBeVisible();
+      await expect(page.getByText('Saved to account')).toHaveCount(0);
+      await button(page, 'Cancel').click();
+      await retry.click();
+      await expect(warning).toBeVisible();
+      await page.evaluate(() => window.dispatchEvent(new Event('free-space')));
+      await retry.click();
+      await expect(warning).toHaveCount(0);
+      await expect(page.getByText('Saved to account')).toBeVisible();
+      await page.reload();
+      await expect(button(page, email(first))).toBeVisible();
+      await checkSharedResult(page);
+      await checkAccountResult(browser, baseURL!, accounts);
+    } finally {
+      await phone.context.close();
+    }
+  });
 }
 
 test('offline phone and desktop keep two playable Killer copies without touching Classic', async ({ browser, baseURL }) => {

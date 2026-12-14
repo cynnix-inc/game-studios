@@ -227,6 +227,13 @@ function startStaticServer() {
   const server = createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://localhost');
     const cleanPath = decodeURIComponent(u.pathname);
+    // Mirror the canonical URL on Cloudflare Pages so offline tests catch
+    // service workers that cache a redirected document during installation.
+    if (cleanPath === '/index.html') {
+      res.writeHead(308, { Location: '/' + u.search });
+      res.end();
+      return;
+    }
     const rel = cleanPath === '/' ? '/index.html' : cleanPath;
     const filePath = path.join(distDir, rel);
     const safePath = path.resolve(filePath);

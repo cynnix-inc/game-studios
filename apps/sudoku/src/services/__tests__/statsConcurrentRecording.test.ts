@@ -10,11 +10,13 @@
  */
 
 const storage = new Map<string, string>();
+let mockFailure: 'read' | 'write' | null = null;
 
 jest.mock('@cynnix-studios/game-foundation', () => ({
   createSaveService: () => ({
     local: {
       read: async (gameKey: string, slot = 'main') => {
+        if (mockFailure === 'read') throw new Error('Blocked');
         // Yield once so overlapping recorders really do read before either writes,
         // like the async storage layer in the app.
         await Promise.resolve();
@@ -27,6 +29,7 @@ jest.mock('@cynnix-studios/game-foundation', () => ({
         }
       },
       write: async (save: { gameKey: string; slot: string; data: unknown }) => {
+        if (mockFailure === 'write') return { ok: false };
         await Promise.resolve();
         storage.set(`cynnix.save.${save.gameKey}.${save.slot}`, JSON.stringify({ ...save, updatedAtMs: 1 }));
         return { ok: true, updatedAtMs: 1 };
@@ -44,7 +47,11 @@ jest.mock('../sync', () => ({
   pushSave: async () => undefined,
 }));
 
-import { loadLocalStats, makeRunBucketKey, recordRunCompleted, recordRunStarted } from '../stats';
+import { loadLocalStats, makeRunBucketKey, recordRunCompleted, recordRunAbandoned, recordRunStarted } from '../stats';
+import { setAccountOwner, onAccountWrite } from '../accountScope';
+import { retryRecordSaves, unsavedRecords } from '../recordRecovery';
+import { isCurrentStats, mergeStatsV3, runTotals, statsV3NeedsPush } from '../statsModel';
+import { summarizeStats } from '../statsSummary';
 import { usePlayerStore } from '../../state/usePlayerStore';
 
 const BUCKET_ARGS = {
@@ -68,6 +75,8 @@ const COMPLETION_ARGS = {
 };
 
 beforeEach(() => {
+  setAccountOwner(null);
+  mockFailure = null;
   storage.clear();
   usePlayerStore.setState({ deviceId: 'device-1' } as never);
 });
@@ -98,4 +107,89 @@ test('many overlapping recorders lose nothing', async () => {
   const bucket = stats.devices['device-1']?.buckets[makeRunBucketKey(BUCKET_ARGS)];
   expect(bucket!.startedCount).toBe(3);
   expect(bucket!.completedCount).toBe(2);
+});
+
+test('a shared attempt contributes one finish in either sync order, while a restart contributes another', async () => {
+  setAccountOwner('phone');
+  const run = { ...COMPLETION_ARGS, runId: 'shared', completedAtMs: 10, hintsUsedCount: 1, hintBreakdown: { explain_technique: 1 } };
+  await recordRunStarted(run);
+  await recordRunCompleted(run);
+  const first = await loadLocalStats();
+  setAccountOwner('desktop');
+  await recordRunStarted(run);
+  await recordRunCompleted({ ...run, completedAtMs: 11, mistakesCount: 9, playTimeMs: 60 });
+  const second = await loadLocalStats();
+  const merged = mergeStatsV3(first, second);
+  expect(merged).toEqual(mergeStatsV3(second, first));
+  expect(mergeStatsV3(merged, second)).toEqual(merged);
+  expect(isCurrentStats(merged)).toBe(true);
+  expect(merged.schemaVersion).toBe(4);
+  expect(isCurrentStats({ ...merged, schemaVersion: 3 })).toBe(false);
+  expect(isCurrentStats({ ...merged, runs: { 'run:shared': { started: true, bucket: 'invalid' } } })).toBe(false);
+  expect(statsV3NeedsPush(merged, second)).toBe(true);
+  expect(summarizeStats(merged, { includeZen: true })).toMatchObject({
+    startedCount: 1, completedCount: 1, mistakesCount: 4, playTimeMs: run.playTimeMs, hintsUsedCount: 1,
+  });
+  expect(runTotals(merged).buckets[makeRunBucketKey(run)]?.completed.hintBreakdown).toEqual(run.hintBreakdown);
+  setAccountOwner('third');
+  await recordRunAbandoned(run);
+  const restart = { ...run, runId: 'same-puzzle-restarted' };
+  await recordRunStarted(restart);
+  await recordRunCompleted(restart);
+  const final = mergeStatsV3(await loadLocalStats(), merged);
+  expect(summarizeStats(final, { includeZen: true })).toMatchObject({ startedCount: 2, completedCount: 2, abandonedCount: 0 });
+});
+
+test('a legacy start and a transferred finish do not manufacture a second start', async () => {
+  setAccountOwner('old');
+  await recordRunStarted(BUCKET_ARGS);
+  const initial = await loadLocalStats();
+  setAccountOwner('new');
+  await recordRunCompleted({ ...COMPLETION_ARGS, runId: 'transferred' });
+  const merged = mergeStatsV3(initial, await loadLocalStats());
+  expect(summarizeStats(merged, { includeZen: true })).toMatchObject({ startedCount: 1, completedCount: 1 });
+});
+
+test('a new board replacing a lost start still counts one start after delayed sync', async () => {
+  const run = { ...COMPLETION_ARGS, runId: 'run_v2_shared' };
+  setAccountOwner('desktop');
+  await recordRunCompleted(run);
+  const finished = await loadLocalStats();
+  expect(summarizeStats(finished, { includeZen: true }).startedCount).toBe(1);
+  setAccountOwner('phone');
+  await recordRunStarted(run);
+  const merged = mergeStatsV3(finished, await loadLocalStats());
+  expect(summarizeStats(merged, { includeZen: true })).toMatchObject({ startedCount: 1, completedCount: 1 });
+});
+
+test.each(['read', 'write'] as const)('a blocked guest %s can be retried once without losing the old totals', async failure => {
+  await recordRunStarted(BUCKET_ARGS);
+  mockFailure = failure;
+  await recordRunCompleted(COMPLETION_ARGS);
+  expect(unsavedRecords(null)).toBeTruthy();
+  await retryRecordSaves(null);
+  expect(unsavedRecords(null)).toBeTruthy();
+  mockFailure = null;
+  await Promise.all([retryRecordSaves(null), retryRecordSaves(null)]);
+  expect(unsavedRecords(null)).toBe('');
+  expect(summarizeStats(await loadLocalStats(), { includeZen: true })).toMatchObject({ startedCount: 1, completedCount: 1 });
+});
+
+test('failed changes stay with their owner and only a successful write announces a sync', async () => {
+  const notify = jest.fn();
+  const stop = onAccountWrite(notify);
+  setAccountOwner('one');
+  mockFailure = 'write';
+  await recordRunStarted({ ...BUCKET_ARGS, runId: 'only-one' });
+  expect(notify).not.toHaveBeenCalled();
+  setAccountOwner('two');
+  mockFailure = null;
+  await retryRecordSaves('two');
+  expect(unsavedRecords('two')).toBe('');
+  expect(summarizeStats(await loadLocalStats(), { includeZen: true }).startedCount).toBe(0);
+  setAccountOwner('one');
+  await retryRecordSaves('one');
+  expect(notify).toHaveBeenCalledWith('one');
+  expect(summarizeStats(await loadLocalStats(), { includeZen: true }).startedCount).toBe(1);
+  stop();
 });

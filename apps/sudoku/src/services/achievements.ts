@@ -6,7 +6,7 @@ import {
 import { readDailyCompletionIndex } from './dailyCompletion';
 import { readProgressData, retainUnsavedRun, updateProgress } from './progression';
 import { emptyProgress, includeCalendar, includePriorStats, includeRun, rewardMessage, type ProgressData } from './progressionModel';
-import { loadLocalStats } from './stats';
+import { readGuestStatsForMigration } from './stats';
 
 export async function readAchievementsState(): Promise<AchievementsStateV1> {
   try {
@@ -36,15 +36,13 @@ export async function refreshAchievements(opts?: {
   try {
     const { before, after, saved } = await updateProgress(owner, async data => {
       // Account history is imported separately, from pre-upgrade server evidence only.
-      // Snapshot the old guest totals once, before fresh v2 completions increase them.
+      // An absent slot is a verified empty history. A failed read must retry
+      // later without delaying this game's awards or independent Daily badges.
       if (!owner && !data.guestBaseline) {
-        if (run) data.guestBaseline = true;
-        else {
-          const stats = await loadLocalStats(null).catch(() => null);
-          if (stats) {
-            includePriorStats(data, stats, nowMs);
-            data.guestBaseline = true;
-          }
+        const stats = await readGuestStatsForMigration().catch(() => undefined);
+        if (stats !== undefined) {
+          includePriorStats(data, stats, nowMs);
+          data.guestBaseline = true;
         }
       }
       const calendar = await readDailyCompletionIndex(owner).catch(() => null);

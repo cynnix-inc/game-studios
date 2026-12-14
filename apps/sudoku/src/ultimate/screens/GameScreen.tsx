@@ -90,6 +90,7 @@ import { writeLocalSave } from '../../services/saves';
 import { OnboardingCoachTip } from './onboarding/OnboardingCoachTip';
 import { VariantRuleCard } from './onboarding/VariantRuleCard';
 import { recordPersonalBest, type PersonalBestUpdate } from '../../services/personalBests';
+import { RecordSaveWarning, useUnsavedRecords } from '../components/RecordSaveWarning';
 import { DailyResult } from './game/DailyResult';
 import { runDailyCompletion, type DailyCompletionOutcome } from './game/dailyCompletionPipeline';
 import { resolveDailyRankAfterCompletion } from './game/dailyRankResolution';
@@ -537,7 +538,8 @@ export function UltimateGameScreen({
   const settings = useSettingsStore((s) => s.settings);
   const toggles = settings ? getSettingsToggles(settings) : null;
   const sizing = settings ? getUiSizingSettings(settings) : null;
-  const layout = playLayout(width, height, sizing?.gridSizePct, toggles?.compactKeypad);
+  const pendingRecords = useUnsavedRecords();
+  const layout = playLayout(width, height - (pendingRecords ? 62 : 0), sizing?.gridSizePct, toggles?.compactKeypad);
   const headerHeight = layout.header;
   // Make-like centering: tablet feels like max-w-xl; desktop feels like max-w-2xl.
   const difficulty = usePlayerStore((s) => s.difficulty);
@@ -858,7 +860,7 @@ export function UltimateGameScreen({
         profile, mode, variantId: variant, difficulty, rawTimeMs, completedAtMs,
         clientSubmissionId: completionClientSubmissionId, isReplay,
         zen: mode === 'free' && zenModeEnabled,
-      }).then((update) => { if (current()) setBest(update); });
+      }, (update) => { if (current()) setBest(update); });
     };
     if (gameType === 'classic') {
       recordTime('free');
@@ -1230,11 +1232,16 @@ export function UltimateGameScreen({
   const canErase = selectedIndex != null && !givensMask[selectedIndex] &&
     (!!puzzle[selectedIndex] || !!notes[selectedIndex]?.size);
   const showingHint = hint.action === 'logic' && !!hintLogic?.prompt;
+  const keypadRows = Math.ceil(9 / layout.columns);
+  const controlsHeight = layout.prompt + layout.tools + layout.toolGap +
+    keypadRows * layout.keyHeight + (keypadRows - 1) * layout.keyGap;
+  const showShortcuts = Platform.OS === 'web' && width >= 900 && layout.board >= controlsHeight + 88;
   const playTools = [
     { text: 'Undo', icon: Undo2, disabled: !canUndo, onPress: undo },
     ...(canRedo ? [{ text: 'Redo', icon: Redo2, onPress: redo }] : []),
     { text: 'Erase', icon: Eraser, disabled: !canErase, onPress: clearCell },
     { text: 'Notes', icon: Edit3, label: notesMode ? 'Notes on' : 'Notes off', active: notesMode, onPress: toggleNotesMode },
+    { text: 'Lock', icon: Lock, label: lockMode ? 'Lock mode on' : 'Lock mode off', active: lockMode, onPress: toggleLock },
     { id: 'hint', text: showingHint ? 'Hide hint' : hintLabel, icon: Lightbulb, disabled: hintDisabled, active: showingHint,
       onPress: showingHint ? () => setHintLogic(null) : onHintPress },
   ];
@@ -1341,6 +1348,7 @@ export function UltimateGameScreen({
                   {result.headline}
                 </MakeText>
                 {isFailed ? <MakeText tone="secondary" style={{ fontSize: 16 }}>Out of lives. Try this puzzle again.</MakeText> : null}
+                <RecordSaveWarning />
                 <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 5 }}>
                   <MakeText accessibilityLabel={`Mistakes: ${mistakes}`} tone="secondary" style={{ fontSize: 16 }}>
                     {result.mistakes}
@@ -1508,18 +1516,23 @@ export function UltimateGameScreen({
               {lockedDigit ? <MakeText weight="semibold" style={{ color: makeTheme.accent }}>{lockedDigit}</MakeText> : null}
             </Pressable>
           ) : null}
-          {!zenModeEnabled && !livesInfinite ? (
-            <View accessible accessibilityLabel={`Lives: ${livesRemaining} of ${livesLimit} remaining`}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Heart size={15} fill={makeTheme.accentWarm} color={makeTheme.accentWarm} />
-              <MakeText>{livesRemaining}</MakeText>
+          {!zenModeEnabled && !paused && !result ? (
+            <View style={{ flexDirection: width < 400 && lockMode ? 'column-reverse' : 'row',
+              alignItems: 'center', gap: width < 400 && lockMode ? 1 : 10 }}>
+              {!livesInfinite || mistakeDisplay !== 'finished' ? (
+                <View accessible accessibilityLabel={livesInfinite ? `Mistakes: ${mistakes}` : `Lives: ${livesRemaining} of ${livesLimit} remaining`}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  {livesInfinite
+                    ? <AlertTriangle size={15} color={mistakes ? makeTheme.feedback.errorText : makeTheme.text.secondary} />
+                    : <Heart size={15} fill={makeTheme.accentWarm} color={makeTheme.accentWarm} />}
+                  <MakeText tone="secondary" style={{ fontSize: 14 }}>{livesInfinite ? mistakes : livesRemaining}</MakeText>
+                </View>
+              ) : null}
+              <MakeText accessibilityLabel={`Time: ${timeLabel}`} weight="semibold"
+                style={{ fontSize: isMd ? 20 : 17, color: makeTheme.text.secondary, fontVariant: ['tabular-nums'] }}>
+                {timeLabel}
+              </MakeText>
             </View>
-          ) : null}
-          {!zenModeEnabled ? (
-            <MakeText accessibilityLabel={`Time: ${timeLabel}`} weight="semibold"
-              style={{ fontSize: isMd ? 20 : 17, color: makeTheme.text.secondary, fontVariant: ['tabular-nums'] }}>
-              {timeLabel}
-            </MakeText>
           ) : null}
           <Pressable
             accessibilityRole="button"
@@ -1560,6 +1573,7 @@ export function UltimateGameScreen({
                   <X size={22} color={makeTheme.text.secondary} />
                 </Pressable>
               </View>
+              <RecordSaveWarning />
               {confirmRestart ? (
                 <View style={{ gap: 18, paddingTop: 20 }}>
                   <MakeText accessibilityRole="header" weight="semibold" style={{ fontSize: 23 }}>Restart this puzzle?</MakeText>
@@ -1825,6 +1839,7 @@ export function UltimateGameScreen({
       ) : null}
 
       <View style={{ flex: 1, paddingTop: headerHeight, display: paused || result ? 'none' : 'flex' }}>
+        {!paused && !result ? <RecordSaveWarning /> : null}
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={{ paddingBottom: layout.bottom, alignItems: 'center' }}
@@ -1963,9 +1978,12 @@ export function UltimateGameScreen({
                 <OnboardingCoachTip anchor="hint" hidden={hideCoach} />
               </View>
 
-              <View style={{ flexDirection: 'row', marginBottom: layout.toolGap }}>
+              <View testID="play-tools" style={{ flexDirection: 'row', marginBottom: layout.toolGap }}>
                 {playTools.map(({ id, text, label, icon: Icon, active, disabled, onPress }) => {
                   const inactive = disabled || isComplete || isFailed;
+                  // Keep the Daily time cost legible when Redo joins the row on a narrow screen.
+                  const longHint = id === 'hint' && text.length >= 8;
+                  const stackLabel = longHint && layout.panel / playTools.length < 58;
                   const color = active ? (id === 'hint' && resolvedThemeType !== 'light' ? makeTheme.accentWarm : makeTheme.accent)
                     : makeTheme.text.secondary;
                   return (
@@ -1977,15 +1995,15 @@ export function UltimateGameScreen({
                       disabled={inactive}
                       onPress={onPress}
                       style={(state) => ({
-                        flex: id === 'hint' && text.length >= 8 ? 1.35 : 1, height: layout.tools, borderRadius: 10, gap: 3,
+                        flex: longHint && !stackLabel ? 1.35 : 1, minWidth: 44, height: layout.tools, borderRadius: 10, gap: 3,
                         alignItems: 'center', justifyContent: 'center',
                         backgroundColor: active || state.pressed || ('hovered' in state && state.hovered) ? menuHoverBg : 'transparent',
                         opacity: inactive ? 0.5 : state.pressed ? 0.7 : 1,
                       })}
                     >
-                      <Icon size={layout.tools < 50 ? 19 : 22} color={color} />
+                      {!stackLabel ? <Icon size={layout.tools < 50 ? 19 : 22} color={color} /> : null}
                       <MakeText weight="semibold" style={{ color, fontSize: text.length > 8 ? 11 : 13, lineHeight: 16, textAlign: 'center' }}>
-                        {text}
+                        {stackLabel ? text.replace(' ', '\n') : text}
                       </MakeText>
                     </Pressable>
                   );
@@ -2013,6 +2031,12 @@ export function UltimateGameScreen({
                   inputDigitWithFeedback(d);
                 }}
               />
+              {showShortcuts ? (
+                <MakeText tone="secondary" style={{ position: 'absolute', top: '100%', width: '100%', paddingTop: 16,
+                  textAlign: 'center', fontSize: 12, lineHeight: 18 }}>
+                  N Notes · U Undo · R Redo · Del Erase · Esc Pause
+                </MakeText>
+              ) : null}
             </View>
           </View>
           {solution.length === 0 ? <MakeText tone="muted">Loading puzzle…</MakeText> : null}

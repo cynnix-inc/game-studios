@@ -14,6 +14,7 @@ import { getSessionUser, signOutAll } from '../../services/auth';
 import { clearLastSignedInUser } from '../../bootstrap/lastSignedInUser';
 import { readStoredGuestProfile } from '../../services/profileStorage';
 import { usePlayerStore } from '../../state/usePlayerStore';
+import { useUnsavedRecords } from './RecordSaveWarning';
 
 const labels = {
   local: 'On this device',
@@ -25,6 +26,7 @@ const labels = {
 
 export function AccountSavePanel({ owner }: { owner: string }) {
   const { theme } = useMakeTheme();
+  const unsaved = useUnsavedRecords();
   const observed = React.useSyncExternalStore(observeAccountSync, accountSyncState, accountSyncState);
   const status = observed === 'confirmed' && hasUnsavedProgress(owner) ? 'pending' : observed;
   const [scores, setScores] = React.useState<number | null>(null);
@@ -91,7 +93,8 @@ export function AccountSavePanel({ owner }: { owner: string }) {
           </MakeText>
           {confirm ? (
             <MakeText weight="medium" accessibilityRole="alert">
-              Some changes are unconfirmed. Sign back in to this account on this device to retry. Clearing device storage could erase them.
+              {unsaved ? 'Your records are still unsaved. Retry before signing out. Closing the game could erase them.'
+                : 'Some changes are unconfirmed. Sign back in to this account on this device to retry. Clearing device storage could erase them.'}
             </MakeText>
           ) : null}
           {confirm || status === 'pending' || status === 'unavailable' || !!scores ? (

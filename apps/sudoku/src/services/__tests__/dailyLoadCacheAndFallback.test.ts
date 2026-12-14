@@ -95,7 +95,49 @@ describe('loadDailyByDateKey', () => {
     delete process.env.EXPO_PUBLIC_SUDOKU_DAILY_BASE_URL;
   });
 
-  // F22: the Daily screen asks for every visible day; a cached day must not go back to the network.
+  test('one index provides the level of every released puzzle without downloading boards', async () => {
+    process.env.EXPO_PUBLIC_SUDOKU_DAILY_BASE_URL = 'https://cdn.test/daily';
+    mockedManifest.mockResolvedValue({
+      ok: true,
+      json: { schema_version: 1, entries: [
+        { date_key: '2025-10-01', url: 'archive.json', difficulty: 'fiendish' },
+        { date_key: DATE_KEY, url: 'today.json', difficulty: 'skilled' },
+        { date_key: '2025-12-24', url: 'future.json', difficulty: 'ultimate' },
+      ] },
+    });
+    const daily = await loadDailyModule();
+    expect(await daily.loadDailyDifficulties(DATE_KEY)).toEqual({ '2025-10-01': 'fiendish', [DATE_KEY]: 'skilled' });
+    expect(mockedManifest).toHaveBeenCalledTimes(1);
+    expect(mockedFetch).not.toHaveBeenCalled();
+  });
+
+  test('cached levels survive offline, and an unrecognized label never becomes an indicator', async () => {
+    process.env.EXPO_PUBLIC_SUDOKU_DAILY_BASE_URL = 'https://cdn.test/daily';
+    mockStore.set('sudoku:daily:manifest', {
+      etag: 'saved',
+      json: { schema_version: 1, entries: [
+        { date_key: '2025-12-20', url: 'unknown.json', difficulty: 'oops' },
+        { date_key: '2025-12-21', url: 'legacy.json' },
+        { date_key: '2025-12-22', url: 'yesterday.json', difficulty: 'ultimate' },
+        { date_key: DATE_KEY, url: 'today.json', difficulty: 'advanced' },
+      ] },
+    });
+    const daily = await loadDailyModule();
+    expect(await daily.loadDailyDifficulties(DATE_KEY)).toEqual({ '2025-12-22': 'ultimate', [DATE_KEY]: 'advanced' });
+    expect(mockedManifest).not.toHaveBeenCalled();
+    expect(mockedFetch).not.toHaveBeenCalled();
+  });
+
+  test('an unavailable index can still show today’s locally cached level', async () => {
+    process.env.EXPO_PUBLIC_SUDOKU_DAILY_BASE_URL = 'https://cdn.test/daily';
+    mockedManifest.mockResolvedValue({ ok: false, error: { code: 'NETWORK_ERROR' } });
+    mockStore.set(`sudoku:daily:${DATE_KEY}`, payloadFor(DATE_KEY));
+    const daily = await loadDailyModule();
+    expect(await daily.loadDailyDifficulties(DATE_KEY)).toEqual({ [DATE_KEY]: 'novice' });
+    expect(mockedFetch).not.toHaveBeenCalled();
+  });
+
+  // F22: a cached day must not go back to the network.
   test('a cached day is served from cache without touching the network', async () => {
     mockStore.set(`sudoku:daily:${DATE_KEY}`, payloadFor(DATE_KEY));
     const daily = await loadDailyModule();

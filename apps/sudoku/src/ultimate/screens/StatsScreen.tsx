@@ -18,7 +18,7 @@ import { sceneCollection } from '../../services/progressionModel';
 import { boardVersion, subscribeToBoards, unfinishedDailyKeys } from '../../services/boardSlots';
 import { personalBestVersion, readPersonalBests, subscribeToPersonalBests, type PersonalBest } from '../../services/personalBests';
 import { readFreePlayGames, saveService } from '../../services/saves';
-import { loadLocalStats } from '../../services/stats';
+import { loadLocalStats, observeStats, statsVersion } from '../../services/stats';
 import { summarizeStats, winRatePct, type StatsDifficultyRow } from '../../services/statsSummary';
 import { AwardsScreen } from './progress/AwardsScreen';
 import { sceneArt } from '../components/sceneArt';
@@ -174,6 +174,7 @@ export function UltimateStatsScreen({
   const version = React.useSyncExternalStore(subscribeToBoards, boardVersion, boardVersion);
   const collectionVersion = React.useSyncExternalStore(subscribeProgress, progressVersion, progressVersion);
   const bestVersion = React.useSyncExternalStore(subscribeToPersonalBests, personalBestVersion, personalBestVersion);
+  const statsRevision = React.useSyncExternalStore(observeStats, statsVersion, statsVersion);
   const [mode, setMode] = React.useState<Mode>('all');
   const [includeZen, setIncludeZen] = React.useState(false);
   const [page, setPage] = React.useState<'home' | 'weekly' | 'journey' | 'awards'>('home');
@@ -188,7 +189,7 @@ export function UltimateStatsScreen({
       if (alive) setProgress(data);
     });
     return () => { alive = false; };
-  }, [profile, version, bestVersion, collectionVersion, retry, owner]);
+  }, [profile, version, bestVersion, collectionVersion, retry, owner, statsRevision]);
 
   const data = progress?.profile === profile && activeAccountId() === owner ? progress : null;
   const stats = data && summarizeStats(data.stats, { includeZen, mode: mode === 'all' ? undefined : mode });
@@ -310,7 +311,9 @@ export function UltimateStatsScreen({
                     <Detail
                       key={row.difficulty}
                       label={difficultyLabel(row.difficulty)}
-                      subtitle={row.completedCount + (row.startedCount >= row.completedCount ? ' of ' + row.startedCount : '') + ' solved'}
+                      subtitle={row.startedCount > 0 && row.startedCount >= row.completedCount
+                        ? `${row.completedCount} of ${row.startedCount} solved · ${winRatePct(row)}%`
+                        : `${row.completedCount} solved`}
                       value={'Avg. ' + average(row)}
                     />
                   ))}

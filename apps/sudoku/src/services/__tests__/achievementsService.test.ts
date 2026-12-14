@@ -17,7 +17,7 @@ jest.mock('@cynnix-studios/game-foundation', () => ({
 
 const loadLocalStatsMock = jest.fn();
 jest.mock('../stats', () => ({
-  loadLocalStats: (...args: unknown[]) => loadLocalStatsMock(...args),
+  readGuestStatsForMigration: () => loadLocalStatsMock(),
 }));
 
 const readDailyCompletionIndexMock = jest.fn();

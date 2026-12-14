@@ -6,6 +6,7 @@ import {
   getLastNUtcDateKeys,
   type DailyManifestV1,
   type DailyPayloadV1,
+  type Difficulty,
 } from '@cynnix-studios/sudoku-core';
 
 import { upsertDailyIndexForDateKey, warmDailyCacheAndEvict } from './dailyCache';
@@ -161,8 +162,34 @@ export async function fetchDailyManifest(): Promise<DailyManifestV1> {
   return await fetchDailyManifestForBase(base);
 }
 
-// The Daily screen asks for many days at once; without this every one of them would fetch its
-// own copy of the same manifest. Concurrent callers share one request per base.
+// Released daily puzzles are immutable. Reuse their last checked index offline
+// and on repeat visits, without requesting a board for every date on screen.
+export async function loadDailyDifficulties(todayKey: string): Promise<Record<string, Difficulty>> {
+  const levels: Record<string, Difficulty> = {};
+  function addLevels(manifest: DailyManifestV1) {
+    for (const entry of manifest.entries) {
+      if (entry.difficulty && entry.date_key <= todayKey) levels[entry.date_key] = entry.difficulty;
+    }
+  }
+  try {
+    const cached = await makeManifestCache().get(DAILY_MANIFEST_SLOT);
+    if (cached) addLevels(assertDailyManifest(cached.json));
+  } catch {
+    // A damaged local index can still be replaced by the normal network read.
+  }
+  if (levels[todayKey]) return levels;
+
+  const latest = await fetchDailyManifest().catch(() => null);
+  if (latest) addLevels(latest);
+  if (!levels[todayKey]) {
+    // An older manifest may still have a matching playable puzzle on disk.
+    const cached = await readCachedDaily(todayKey).catch(() => null);
+    if (cached) levels[todayKey] = cached.difficulty;
+  }
+  return levels;
+}
+
+// The calendar, Home and offline warm-up share one request per base.
 const manifestInFlightByBase = new Map<string, Promise<DailyManifestV1>>();
 
 function fetchDailyManifestForBase(base: string): Promise<DailyManifestV1> {

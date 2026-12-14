@@ -18,7 +18,9 @@ import { sceneArt } from '../components/sceneArt';
 import { Sheet } from '../components/Sheet';
 import { RecoveryList } from '../components/SaveRecovery';
 import type { UltimateScreen } from '../navigation/UltimateNavState';
-import { dailyCardStatus, freePlayPreview, shouldShowSignInButton, variantShortLabel } from './menuModel';
+import { dailyCardStatus, dailyStreakChipValue, freePlayPreview, shouldShowSignInButton, variantShortLabel } from './menuModel';
+import { nextDailyCountdown } from './daily/competitionModel';
+import { useDailyDifficulties } from './daily/useDailyDifficulties';
 import { UltimateFreePlaySetupScreen } from './FreePlaySetupScreen';
 import { normalizePlayVariant } from './game/variantRules';
 
@@ -30,15 +32,29 @@ const footer = [
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 async function readHome(todayKey: string) {
+  // A damaged Daily index must not hide unrelated Free Play saves. Keep the
+  // underlying reads strict so an unreadable record is never replaced.
   const [games, daily, completion, lastSetup] = await Promise.all([
-    readFreePlayGames(), readLocalInProgressSave('daily', todayKey),
-    readDailyCompletionIndex(), readLastFreePlaySetup().catch(() => null),
+    readFreePlayGames().catch(() => null),
+    readLocalInProgressSave('daily', todayKey).catch(() => undefined),
+    readDailyCompletionIndex().then(({ byDateKey }) => ({
+      completedToday: Boolean(byDateKey[todayKey]),
+      streak: dailyStreakChipValue({ status: 'ready', todayKey, byDateKey }),
+    })).catch(() => null),
+    readLastFreePlaySetup().catch(() => null),
   ]);
-  const latest = games[0];
+  const latest = games?.[0];
   return {
-    games, lastSetup,
+    games: games ?? [], lastSetup,
+    warning: !games || daily === undefined ? 'Couldn’t read saved puzzles.'
+      : !completion ? 'Couldn’t read Daily results.' : null,
     preview: latest ? freePlayPreview(latest.serializedPuzzle, latest.givensMask) : null,
-    dailyStatus: dailyCardStatus({ todayKey, completedToday: Boolean(completion.byDateKey[todayKey]), saved: daily }),
+    daily: {
+      todayKey,
+      status: dailyCardStatus({ todayKey, completedToday: completion?.completedToday ?? false, saved: daily ?? null }),
+      difficulty: daily?.difficulty,
+      streak: completion?.streak,
+    },
   };
 }
 
@@ -64,28 +80,37 @@ export function UltimateMenuScreen({
   const { active } = useSceneCollection();
   const signedIn = profile?.mode === 'supabase';
   const todayKey = nowUtcDateKey(nowMs);
+  const dailyLevels = useDailyDifficulties(todayKey);
   const savesVersion = React.useSyncExternalStore(subscribeToBoards, boardVersion, boardVersion);
   const [home, setHome] = React.useState<Awaited<ReturnType<typeof readHome>> | null>(null);
   const [ready, setReady] = React.useState(false);
   const [expanded, setExpanded] = React.useState(false);
   const [pending, setPending] = React.useState(false);
+  const [retry, setRetry] = React.useState(0);
   React.useEffect(() => {
     let cancelled = false;
     void readHome(todayKey).then((state) => {
       if (!cancelled) setHome(state);
     }).catch(() => { if (!cancelled) setHome(null); }).finally(() => { if (!cancelled) setReady(true); });
     return () => { cancelled = true; };
-  }, [todayKey, profile, savesVersion]);
+  }, [todayKey, profile, savesVersion, retry]);
 
   const latest = home?.games[0];
   const setup = latest ?? home?.lastSetup;
-  const status = home?.dailyStatus ?? 'play';
+  // At UTC rollover the previous result must not open the Archive for the new day.
+  const today = home?.daily.todayKey === todayKey ? home.daily : null;
+  const status = today?.status ?? 'play';
+  const difficulty = today?.difficulty ?? dailyLevels[todayKey];
+  const dailySummary = [
+    'Daily', difficulty && capitalize(difficulty),
+    today?.streak && today.streak + '-day streak', 'Next in ' + nextDailyCountdown(nowMs),
+  ].filter(Boolean).join(' · ');
   const preview = home?.preview;
   const subtitle = !setup ? 'Choose a puzzle to begin.' : [
     capitalize(setup.difficulty), latest?.zenModeAtStart ? 'Zen' : '',
     preview ? preview.filled + ' of ' + preview.blankCount + ' filled' : latest ? '' : 'Last played',
   ].filter(Boolean).join(' · ');
-  const artHeight = wide ? height : Math.round(Math.min(width * 1.08, height * (compact ? 0.4 : 0.47)));
+  const artHeight = wide ? height : Math.round(Math.min(width * 1.08, height * (height < 600 ? 0.34 : compact ? 0.4 : 0.47)));
   const actionSize = narrow ? 14 : 16;
   const headerColor = wide ? theme.text.primary : '#F6FAF9';
   const header = (
@@ -168,6 +193,17 @@ export function UltimateMenuScreen({
               <MakeText tone="secondary" weight="medium">Saved games{home?.games.length ? ' · ' + home.games.length : ''}</MakeText>
               <ChevronRight size={15} color={theme.text.secondary} />
             </Pressable>
+          ) : null}
+          <MakeText testID="home-daily-summary" tone="secondary" style={{
+            marginTop: hasSaves ? 4 : compact ? 12 : 18, textAlign: 'center',
+            fontSize: narrow ? 13 : 14, lineHeight: 20, fontVariant: ['tabular-nums'],
+          }}>{dailySummary}</MakeText>
+          {home?.warning ? (
+            <View style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <MakeText accessibilityRole="alert" style={{ flex: 1, fontSize: 14 }}>{home.warning}</MakeText>
+              <MakeButton title="Retry" variant="ghost" contentStyle={{ minHeight: 44 }}
+                onPress={() => setRetry((attempt) => attempt + 1)} />
+            </View>
           ) : null}
         </View>
         <View style={{ maxWidth: 500, width: '100%', flexDirection: 'row', paddingTop: 8, paddingBottom: compact ? 12 : 26 }}>

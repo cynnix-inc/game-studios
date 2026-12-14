@@ -133,7 +133,10 @@ export async function readBoards(local: Storage) {
   if (owner) {
     const boards = await accountBoards(local, owner);
     if (owner !== activeAccountId()) return [];
-    return Object.values(boards).map((board) => board.document.head)
+    // Legacy saves may lack an attempt ID. Both devices must derive the
+    // same one on first open without modifying the immutable cloud version.
+    return Object.values(boards).map(({ document: { head, version } }) =>
+      head.runId ? head : { ...head, runId: 'import:' + version })
       .sort((a, b) => (b.clientUpdatedAtMs ?? 0) - (a.clientUpdatedAtMs ?? 0));
   }
   await pending;

@@ -4,17 +4,22 @@ import { usePlayerStore } from '../state/usePlayerStore';
 import {
   isSudokuStatsV1,
   isSudokuStatsV2,
-  isSudokuStatsV3,
+  isCurrentStats,
   mergeStatsV3,
+  addRun,
+  emptyBucketAgg,
+  mergeRun,
+  type RunRecord,
   type BucketAggV3,
   type RunAggV3,
   type RunModeKey,
   type SudokuStatsDeviceV3,
   type SudokuStatsV1,
   type SudokuStatsV2,
-  type SudokuStatsV3,
+  type CurrentStats,
 } from './statsModel';
 import { accountSlot, accountWritten, activeAccountId } from './accountScope';
+import { saveOrRetain } from './recordRecovery';
 import { sameValue, type AccountTransport, type StoredValue } from './accountSyncTransport';
 
 const GAME_KEY = 'sudoku';
@@ -22,21 +27,8 @@ const SLOT = 'stats';
 
 const saveService = createSaveService({ strictReads: true });
 
-function emptyBucketAgg(): BucketAggV3 {
-  const emptyRun: RunAggV3 = {
-    totalTimeMs: 0,
-    totalSetCount: 0,
-    totalClearCount: 0,
-    totalNoteAddCount: 0,
-    totalNoteRemoveCount: 0,
-    totalMistakesCount: 0,
-    totalHintsUsedCount: 0,
-    hintBreakdown: {},
-  };
-  return { startedCount: 0, completedCount: 0, abandonedCount: 0, completed: { ...emptyRun }, abandoned: { ...emptyRun } };
-}
 
-function defaultStatsV3(deviceId: string): SudokuStatsV3 {
+function defaultStatsV3(deviceId: string): CurrentStats {
   return {
     schemaVersion: 3,
     kind: 'sudoku_stats',
@@ -52,7 +44,7 @@ function defaultStatsV3(deviceId: string): SudokuStatsV3 {
   };
 }
 
-function ensureDevice(stats: SudokuStatsV3, deviceId: string): SudokuStatsDeviceV3 {
+function ensureDevice(stats: CurrentStats, deviceId: string): SudokuStatsDeviceV3 {
   const existing = stats.devices[deviceId];
   if (existing) return existing;
   const created: SudokuStatsDeviceV3 = { updatedAtMs: 0, buckets: {}, daily: { rankedCount: 0, replayCount: 0 } };
@@ -79,7 +71,7 @@ export function makeRunBucketKey(args: {
   return `${mode}::${variantId}::${sub}::${difficulty}::${zen}`;
 }
 
-function migrateV1ToV3(v1: SudokuStatsV1, deviceId: string): SudokuStatsV3 {
+function migrateV1ToV3(v1: SudokuStatsV1, deviceId: string): CurrentStats {
   // We can't backfill per-difficulty/variant from V1, so we preserve counts into a single legacy bucket.
   const legacyBucket = makeRunBucketKey({ mode: 'free', variantId: 'legacy', subVariantId: null, difficulty: 'unknown', zen: false });
   const dev: SudokuStatsDeviceV3 = {
@@ -104,7 +96,7 @@ function migrateV1ToV3(v1: SudokuStatsV1, deviceId: string): SudokuStatsV3 {
   };
 }
 
-function migrateV2ToV3(v2: SudokuStatsV2): SudokuStatsV3 {
+function migrateV2ToV3(v2: SudokuStatsV2): CurrentStats {
   const devices: Record<string, SudokuStatsDeviceV3> = {};
   for (const [deviceId, dev] of Object.entries(v2.devices)) {
     const buckets: Record<string, BucketAggV3> = {};
@@ -143,17 +135,21 @@ function migrateV2ToV3(v2: SudokuStatsV2): SudokuStatsV3 {
   };
 }
 
-async function bestEffortWriteStats(data: SudokuStatsV3, owner: string | null): Promise<void> {
-  try {
-    await saveService.local.write({ gameKey: GAME_KEY, slot: accountSlot(SLOT, owner), data });
-  } catch {
-    // Storage full/blocked: keep the in-memory value rather than failing the caller.
-    // Boot, run recording and the Stats screen must all survive an unwritable device.
-  }
+const observers = new Set<() => void>();
+let version = 0;
+export function statsVersion() { return version; }
+export function observeStats(listener: () => void) {
+  observers.add(listener);
+  return () => { observers.delete(listener); };
+}
+function statsChanged() {
+  version++;
+  observers.forEach(listener => listener());
 }
 
 // A display fallback must never become the basis of an upload or a local write.
-export async function loadLocalStats(owner = activeAccountId()): Promise<SudokuStatsV3> {
+export async function loadLocalStats(owner = activeAccountId()): Promise<CurrentStats> {
+  await statsUpdateChain;
   try {
     return await readStoredStats(owner);
   } catch {
@@ -161,26 +157,39 @@ export async function loadLocalStats(owner = activeAccountId()): Promise<SudokuS
   }
 }
 
-async function readStoredStats(owner: string | null): Promise<SudokuStatsV3> {
+// A guest may play while the first read of their old statistics is blocked.
+// Freeze each bucket's original count when v2 first increments it. A delayed
+// import can then credit only the old wins, even after a reload.
+type GuestBucket = BucketAggV3 & { guestPriorCompletedCount?: number };
+
+export async function readGuestStatsForMigration(): Promise<CurrentStats | null> {
+  const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
+  if (!saved) return null;
+  const stats = verifiedLegacyStats(saved.data);
+  if (!stats) throw new Error('Cannot read guest statistics.');
+  const devices: CurrentStats['devices'] = {};
+  for (const [id, device] of Object.entries(stats.devices)) {
+    const buckets: SudokuStatsDeviceV3['buckets'] = {};
+    for (const [key, value] of Object.entries(device.buckets)) {
+      const prior = (value as GuestBucket).guestPriorCompletedCount ?? value.completedCount;
+      if (!Number.isSafeInteger(prior) || prior < 0 || prior > value.completedCount)
+        throw new Error('Cannot read guest solve count.');
+      buckets[key] = { ...value, completedCount: prior };
+    }
+    devices[id] = { ...device, buckets };
+  }
+  return { ...stats, devices };
+}
+
+async function readStoredStats(owner: string | null): Promise<CurrentStats> {
   const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
   const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, accountSlot(SLOT, owner));
   const parsed = saved?.data;
-  if (isSudokuStatsV3(parsed)) return parsed;
-  if (isSudokuStatsV2(parsed)) {
-    const migrated = migrateV2ToV3(parsed);
-    await bestEffortWriteStats(migrated, owner);
-    return migrated;
-  }
-  if (isSudokuStatsV1(parsed)) {
-    const migrated = migrateV1ToV3(parsed, deviceId);
-    await bestEffortWriteStats(migrated, owner);
-    return migrated;
-  }
-
+  if (isCurrentStats(parsed)) return parsed;
+  if (isSudokuStatsV2(parsed)) return migrateV2ToV3(parsed);
+  if (isSudokuStatsV1(parsed)) return migrateV1ToV3(parsed, deviceId);
   if (saved) throw new Error('Cannot read game statistics.');
-  const created = defaultStatsV3(deviceId);
-  await bestEffortWriteStats(created, owner);
-  return created;
+  return defaultStatsV3(deviceId);
 }
 
 /**
@@ -201,34 +210,23 @@ export async function clearLocalStats(): Promise<void> {
  */
 let statsUpdateChain: Promise<unknown> = Promise.resolve();
 
-async function updateStats(mutator: (prev: SudokuStatsV3) => SudokuStatsV3): Promise<SudokuStatsV3> {
+async function updateStats(mutator: (prev: CurrentStats, deviceId: string) => void): Promise<void> {
   const owner = activeAccountId();
-  const run = statsUpdateChain.then(
-    () => updateStatsNow(mutator, owner),
-    () => updateStatsNow(mutator, owner),
-  );
-  statsUpdateChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
-
-async function updateStatsNow(mutator: (prev: SudokuStatsV3) => SudokuStatsV3, owner: string | null): Promise<SudokuStatsV3> {
   const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
-  const prev = await readStoredStats(owner).catch(() => null);
-  if (!prev) return defaultStatsV3(deviceId);
-  const next = mutator(prev);
-  const stamped: SudokuStatsV3 = {
-    ...next,
-    updatedAtMs: Date.now(),
-    updatedByDeviceId: deviceId,
-  };
-  // Recorders are fire-and-forget from the game screens: never turn an unwritable device into
-  // an unhandled rejection.
-  await bestEffortWriteStats(stamped, owner);
-  accountWritten(owner);
-  return stamped;
+  await saveOrRetain(owner, 'stats', () => {
+    const operation = statsUpdateChain.then(async () => {
+      const data = await readStoredStats(owner);
+      mutator(data, deviceId);
+      data.updatedAtMs = Math.max(Date.now(), data.updatedAtMs);
+      data.updatedByDeviceId = deviceId;
+      const saved = await saveService.local.write({ gameKey: GAME_KEY, slot: accountSlot(SLOT, owner), data });
+      if (!saved.ok) throw new Error('Could not save statistics.');
+      accountWritten(owner);
+      statsChanged();
+    });
+    statsUpdateChain = operation.catch(() => undefined);
+    return operation;
+  });
 }
 
 // Backward-compatible helpers (used by older call sites).
@@ -268,32 +266,9 @@ export async function recordDailyCompleted(): Promise<void> {
   });
 }
 
-export async function recordRunStarted(args: {
-  mode: RunModeKey;
-  variantId: string;
-  subVariantId?: string | null;
-  difficulty?: string | null;
-  zen: boolean;
-}): Promise<void> {
-  await updateStats((s) => {
-    const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
-    const next: SudokuStatsV3 = { ...s, devices: { ...s.devices } };
-    const dev = ensureDevice(next, deviceId);
-    const bucketKey = makeRunBucketKey(args);
-    const bucket = dev.buckets[bucketKey] ?? emptyBucketAgg();
-    dev.buckets = { ...dev.buckets, [bucketKey]: { ...bucket, startedCount: bucket.startedCount + 1 } };
-    dev.updatedAtMs = Date.now();
-    next.devices[deviceId] = dev;
-    return next;
-  });
-}
-
-export async function recordRunCompleted(args: {
-  mode: RunModeKey;
-  variantId: string;
-  subVariantId?: string | null;
-  difficulty?: string | null;
-  zen: boolean;
+type RunMeta = Parameters<typeof makeRunBucketKey>[0] & { runId?: string };
+type EndedRun = RunMeta & {
+  completedAtMs?: number;
   playTimeMs: number;
   setCount: number;
   clearCount: number;
@@ -302,98 +277,58 @@ export async function recordRunCompleted(args: {
   mistakesCount: number;
   hintsUsedCount: number;
   hintBreakdown: RunAggV3['hintBreakdown'];
-}): Promise<void> {
-  await updateStats((s) => {
-    const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
-    const next: SudokuStatsV3 = { ...s, devices: { ...s.devices } };
-    const dev = ensureDevice(next, deviceId);
-    const bucketKey = makeRunBucketKey(args);
-    const prevBucket = dev.buckets[bucketKey] ?? emptyBucketAgg();
-    const merged: BucketAggV3 = {
-      startedCount: prevBucket.startedCount,
-      completedCount: prevBucket.completedCount + 1,
-      abandonedCount: prevBucket.abandonedCount,
-      completed: {
-        totalTimeMs: prevBucket.completed.totalTimeMs + Math.max(0, args.playTimeMs),
-        totalSetCount: prevBucket.completed.totalSetCount + Math.max(0, args.setCount),
-        totalClearCount: prevBucket.completed.totalClearCount + Math.max(0, args.clearCount),
-        totalNoteAddCount: prevBucket.completed.totalNoteAddCount + Math.max(0, args.noteAddCount),
-        totalNoteRemoveCount: prevBucket.completed.totalNoteRemoveCount + Math.max(0, args.noteRemoveCount),
-        totalMistakesCount: prevBucket.completed.totalMistakesCount + Math.max(0, args.mistakesCount),
-        totalHintsUsedCount: prevBucket.completed.totalHintsUsedCount + Math.max(0, args.hintsUsedCount),
-        hintBreakdown: { ...prevBucket.completed.hintBreakdown },
-      },
-      abandoned: prevBucket.abandoned,
-    };
-    for (const [k, v] of Object.entries(args.hintBreakdown) as Array<[keyof RunAggV3['hintBreakdown'], number]>) {
-      merged.completed.hintBreakdown[k] = (merged.completed.hintBreakdown[k] ?? 0) + Math.max(0, v);
-    }
-    dev.buckets = { ...dev.buckets, [bucketKey]: merged };
-    dev.updatedAtMs = Date.now();
-    next.devices[deviceId] = dev;
-    return next;
-  });
+};
+
+export function recordRunStarted(args: RunMeta) {
+  return recordRun(args);
 }
 
-export async function recordRunAbandoned(args: {
-  mode: RunModeKey;
-  variantId: string;
-  subVariantId?: string | null;
-  difficulty?: string | null;
-  zen: boolean;
-  playTimeMs: number;
-  setCount: number;
-  clearCount: number;
-  noteAddCount: number;
-  noteRemoveCount: number;
-  mistakesCount: number;
-  hintsUsedCount: number;
-  hintBreakdown: RunAggV3['hintBreakdown'];
-}): Promise<void> {
-  await updateStats((s) => {
-    const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
-    const next: SudokuStatsV3 = { ...s, devices: { ...s.devices } };
-    const dev = ensureDevice(next, deviceId);
-    const bucketKey = makeRunBucketKey(args);
-    const prevBucket = dev.buckets[bucketKey] ?? emptyBucketAgg();
-    const merged: BucketAggV3 = {
-      startedCount: prevBucket.startedCount,
-      completedCount: prevBucket.completedCount,
-      abandonedCount: prevBucket.abandonedCount + 1,
-      completed: prevBucket.completed,
-      abandoned: {
-        totalTimeMs: prevBucket.abandoned.totalTimeMs + Math.max(0, args.playTimeMs),
-        totalSetCount: prevBucket.abandoned.totalSetCount + Math.max(0, args.setCount),
-        totalClearCount: prevBucket.abandoned.totalClearCount + Math.max(0, args.clearCount),
-        totalNoteAddCount: prevBucket.abandoned.totalNoteAddCount + Math.max(0, args.noteAddCount),
-        totalNoteRemoveCount: prevBucket.abandoned.totalNoteRemoveCount + Math.max(0, args.noteRemoveCount),
-        totalMistakesCount: prevBucket.abandoned.totalMistakesCount + Math.max(0, args.mistakesCount),
-        totalHintsUsedCount: prevBucket.abandoned.totalHintsUsedCount + Math.max(0, args.hintsUsedCount),
-        hintBreakdown: { ...prevBucket.abandoned.hintBreakdown },
-      },
+export function recordRunCompleted(args: EndedRun) {
+  return recordRun(args, 'completed');
+}
+
+export function recordRunAbandoned(args: EndedRun) {
+  return recordRun(args, 'abandoned');
+}
+
+function recordRun(args: RunMeta | EndedRun, outcome?: 'completed' | 'abandoned') {
+  const guest = activeAccountId() === null;
+  const id = !guest && args.runId ? 'run:' + args.runId : null;
+  const bucket = makeRunBucketKey(args);
+  // A new-format run can restore its own start after a device storage failure.
+  // Older boards can already have a start in a device's anonymous totals.
+  const event: RunRecord = { bucket, started: !outcome || (!!id && !!args.runId?.startsWith('run_v2_')) };
+  if (outcome && 'playTimeMs' in args) {
+    event.result = {
+      outcome, at: args.completedAtMs ?? Date.now(),
+      counts: [Math.max(0, args.playTimeMs), Math.max(0, args.setCount), Math.max(0, args.clearCount),
+        Math.max(0, args.noteAddCount), Math.max(0, args.noteRemoveCount), Math.max(0, args.mistakesCount),
+        Math.max(0, args.hintsUsedCount)],
+      breakdown: { ...args.hintBreakdown },
     };
-    for (const [k, v] of Object.entries(args.hintBreakdown) as Array<[keyof RunAggV3['hintBreakdown'], number]>) {
-      merged.abandoned.hintBreakdown[k] = (merged.abandoned.hintBreakdown[k] ?? 0) + Math.max(0, v);
+  }
+  return updateStats((stats, deviceId) => {
+    if (id) {
+      stats.schemaVersion = 4;
+      const runs = stats.runs ??= {};
+      runs[id] = mergeRun(runs[id], event);
+      return;
     }
-    dev.buckets = { ...dev.buckets, [bucketKey]: merged };
-    dev.updatedAtMs = Date.now();
-    next.devices[deviceId] = dev;
-    return next;
+    const dev = ensureDevice(stats, deviceId);
+    const totals: GuestBucket = dev.buckets[bucket] ?? emptyBucketAgg();
+    if (guest && outcome === 'completed') totals.guestPriorCompletedCount ??= totals.completedCount;
+    addRun(totals, event);
+    dev.buckets[bucket] = totals;
+    dev.updatedAtMs = Math.max(Date.now(), dev.updatedAtMs + 1);
   });
 }
 
 export async function recordDailySubmissionResult(args: { rankedSubmission: boolean }): Promise<void> {
-  await updateStats((s) => {
-    const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
-    const next: SudokuStatsV3 = { ...s, devices: { ...s.devices } };
-    const dev = ensureDevice(next, deviceId);
-    dev.daily = {
-      rankedCount: dev.daily.rankedCount + (args.rankedSubmission ? 1 : 0),
-      replayCount: dev.daily.replayCount + (args.rankedSubmission ? 0 : 1),
-    };
-    dev.updatedAtMs = Date.now();
-    next.devices[deviceId] = dev;
-    return next;
+  const key = args.rankedSubmission ? 'rankedCount' : 'replayCount';
+  await updateStats((stats, deviceId) => {
+    const dev = ensureDevice(stats, deviceId);
+    dev.daily[key]++;
+    dev.updatedAtMs = Math.max(Date.now(), dev.updatedAtMs + 1);
   });
 }
 
@@ -402,16 +337,16 @@ export async function syncStatsOnce(): Promise<void> {
   accountWritten(activeAccountId());
 }
 
-export function verifiedLegacyStats(raw: unknown): SudokuStatsV3 | null {
-  if (isSudokuStatsV3(raw)) return raw;
+export function verifiedLegacyStats(raw: unknown): CurrentStats | null {
+  if (isCurrentStats(raw)) return raw;
   if (isSudokuStatsV2(raw)) return migrateV2ToV3(raw);
   if (isSudokuStatsV1(raw)) return migrateV1ToV3(raw, 'unknown');
   return null;
 }
 
-export function mergeAccountStats(owner: string, remote: unknown, legacy: SudokuStatsV3 | null) {
+export function mergeAccountStats(owner: string, remote: unknown, legacy: CurrentStats | null) {
   const operation = statsUpdateChain.then(async () => {
-    if (remote != null && !isSudokuStatsV3(remote)) throw new Error('Unrecognised account statistics.');
+    if (remote != null && !isCurrentStats(remote)) throw new Error('Unrecognised account statistics.');
     const local = await readStoredStats(owner);
     let data = remote ? mergeStatsV3(local, remote) : local;
     if (legacy) {
@@ -423,6 +358,7 @@ export function mergeAccountStats(owner: string, remote: unknown, legacy: Sudoku
     if (JSON.stringify(data) !== JSON.stringify(local)) {
       const result = await saveService.local.write({ gameKey: GAME_KEY, slot: accountSlot(SLOT, owner), data });
       if (!result.ok) throw new Error('Could not save account statistics.');
+      statsChanged();
     }
     return data;
   });
@@ -431,7 +367,7 @@ export function mergeAccountStats(owner: string, remote: unknown, legacy: Sudoku
 }
 
 export async function syncAccountStats(owner: string, remote: StoredValue | undefined,
-  legacy: SudokuStatsV3 | null, api: Pick<AccountTransport, 'compareAndSwap'>) {
+  legacy: CurrentStats | null, api: Pick<AccountTransport, 'compareAndSwap'>) {
   const merged = await mergeAccountStats(owner, remote?.value, legacy);
   if (!sameValue(remote?.value, merged)) await api.compareAndSwap('stats', remote?.revision ?? 0, merged);
 }

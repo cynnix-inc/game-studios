@@ -394,7 +394,7 @@ function newGuestId() {
 }
 
 function newRunId() {
-  return `run_${Math.random().toString(16).slice(2)}_${Date.now()}`;
+  return `run_v2_${Math.random().toString(16).slice(2)}_${Date.now()}`;
 }
 
 export function countMoves(moves: SudokuMove[]) {
@@ -504,6 +504,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     set({ statsStartedCounted: true, zenModeAtStart: getZenModeEnabled() });
     const meta = getRunBucketMeta();
     void recordRunStarted({
+      runId: s.runId,
       mode: meta.mode,
       variantId: meta.variantId,
       subVariantId: meta.subVariantId,
@@ -520,6 +521,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     const elapsedMs = getRunTimerElapsedMs(s.runTimer, Date.now());
     const { setCount, clearCount, noteAddCount, noteRemoveCount } = countMoves(s.moves);
     void recordRunAbandoned({
+      runId: s.runId,
       mode: meta.mode,
       variantId: meta.variantId,
       subVariantId: meta.subVariantId,
@@ -884,6 +886,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       const elapsedMs = getRunTimerElapsedMs(s.runTimer, tsFail);
       const { setCount, clearCount, noteAddCount, noteRemoveCount } = countMoves(s.moves);
       void recordRunAbandoned({
+        runId: s.runId,
         mode: meta.mode,
         variantId: meta.variantId,
         subVariantId: meta.subVariantId,
@@ -1387,6 +1390,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     const meta = getRunBucketMeta();
     const { setCount, clearCount, noteAddCount, noteRemoveCount } = countMoves(moves);
     void recordRunCompleted({
+      runId: get().runId,
+      completedAtMs: ts,
       mode: meta.mode,
       variantId: meta.variantId,
       subVariantId: meta.subVariantId,

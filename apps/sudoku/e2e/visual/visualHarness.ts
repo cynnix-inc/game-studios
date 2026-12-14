@@ -63,6 +63,21 @@ export async function prepareForVisualSnapshot(
 ) {
   await page.setViewportSize(VIEWPORTS[viewport]);
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  // The mock server's rolling month never includes the frozen archive.
+  // Use the published levels from July 6 through August 1, 2026.
+  const levels = [
+    'advanced', 'skilled', 'advanced', 'advanced', 'advanced', 'skilled', 'skilled',
+    'novice', 'skilled', 'advanced', 'expert', 'fiendish', 'expert', 'advanced',
+    'skilled', 'advanced', 'skilled', 'skilled', 'skilled', 'advanced', 'skilled',
+    'advanced', 'skilled', 'novice', 'novice', 'novice', 'advanced',
+  ];
+  const entries = levels.map((difficulty, index) => {
+    const day = new Date(Date.UTC(2026, 6, 6 + index)).toISOString().slice(0, 10);
+    return { date_key: day, url: 'daily/' + day + '.json', difficulty };
+  });
+  await page.route('**/daily/manifest.json', route => route.fulfill({
+    headers: { 'Access-Control-Allow-Origin': '*' }, json: { schema_version: 1, entries },
+  }));
   // Default to dark theme in visuals unless the test overrides it.
   await page.addInitScript(() => {
     try {

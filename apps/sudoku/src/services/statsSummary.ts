@@ -1,7 +1,7 @@
-import type { SudokuStatsV3 } from './statsModel';
+import { runTotals, type CurrentStats } from './statsModel';
 
 /**
- * Read-side aggregation over the persisted V3 stats (see `stats.ts` / `statsModel.ts`).
+ * Combine old per-device totals with the account's unique attempts.
  *
  * Buckets are keyed `mode::variantId::subVariantId::difficulty::zen` (URI-encoded parts,
  * see `makeRunBucketKey`). Everything returned here is derived ONLY from values the
@@ -49,7 +49,7 @@ function decodeKeyPart(v: string): string {
   }
 }
 
-export function summarizeStats(stats: SudokuStatsV3, opts: { includeZen: boolean; mode?: 'free' | 'daily' }): StatsSummary {
+export function summarizeStats(stats: CurrentStats, opts: { includeZen: boolean; mode?: 'free' | 'daily' }): StatsSummary {
   let startedCount = 0;
   let completedCount = 0;
   let abandonedCount = 0;
@@ -60,7 +60,7 @@ export function summarizeStats(stats: SudokuStatsV3, opts: { includeZen: boolean
   let hintsUsedCount = 0;
   const byDifficultyMap = new Map<string, StatsDifficultyRow>();
 
-  for (const dev of Object.values(stats.devices)) {
+  for (const dev of [...Object.values(stats.devices), runTotals(stats)]) {
     for (const [bucketKey, bucket] of Object.entries(dev.buckets)) {
       const parts = bucketKey.split('::');
       if (opts.mode && parts[0] !== opts.mode) continue;

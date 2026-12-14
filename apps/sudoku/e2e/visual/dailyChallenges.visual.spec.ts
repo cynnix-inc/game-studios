@@ -13,6 +13,8 @@ test.describe('visual: dailyChallenges (Ultimate Sudoku)', () => {
   }
 
   async function snap(page: Page, name: string) {
+    const levels = page.getByRole('button').getByTestId('daily-level-bars');
+    await expect(levels).toHaveCount(name.includes('prevMonth') ? 26 : 1);
     const vp = page.viewportSize();
     if (vp) await page.mouse.move(vp.width - 1, vp.height - 1);
     await expect(page.getByTestId('make-screen')).toHaveScreenshot(name);

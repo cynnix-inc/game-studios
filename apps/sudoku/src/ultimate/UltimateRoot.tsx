@@ -28,6 +28,8 @@ import { UltimateStatsScreen } from './screens/StatsScreen';
 import { UltimateMenuScreen } from './screens/MenuScreen';
 import { shouldClearStoreRunStatsFlag, variantShortLabel } from './screens/menuModel';
 import { recordRunAbandoned } from '../services/stats';
+import { RecordSaveWarning } from './components/RecordSaveWarning';
+import { hasPendingRecords } from '../services/recordRecovery';
 import type { LastFreePlaySetup } from '../services/lastFreePlaySetup';
 import { loadLocalSave, readLocalInProgressSave, writeLocalSave, type InProgressSaveV1 } from '../services/saves';
 import { syncSignedInSaveSlotsOnce } from '../services/cloudSaveSync';
@@ -176,6 +178,7 @@ export function UltimateRoot() {
     // session only exists on disk, so account for it here once.
     if (saved.statsStartedCounted && !alreadyInStore) {
       void recordRunAbandoned({
+        runId: saved.runId,
         mode: 'free', variantId: setup.variantId, subVariantId: saved.subVariantId ?? 'classic:9x9',
         difficulty: saved.difficulty, zen: saved.zenModeAtStart ?? false,
         playTimeMs: getRunTimerElapsedMs(saved.runTimer, Date.now()),
@@ -276,12 +279,19 @@ export function UltimateRoot() {
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const onHide = () => flush();
+      const onBeforeUnload = (event: BeforeUnloadEvent) => {
+        flush();
+        if (hasPendingRecords()) {
+          event.preventDefault();
+          event.returnValue = true;
+        }
+      };
       window.addEventListener('pagehide', onHide);
-      window.addEventListener('beforeunload', onHide);
+      window.addEventListener('beforeunload', onBeforeUnload);
       return () => {
         sub.remove();
         window.removeEventListener('pagehide', onHide);
-        window.removeEventListener('beforeunload', onHide);
+        window.removeEventListener('beforeunload', onBeforeUnload);
       };
     }
 
@@ -452,6 +462,7 @@ export function UltimateRoot() {
 
   return (
     <>
+      {state.screen !== 'game' && !guide ? <RecordSaveWarning /> : null}
       {guide ? (
         <OnboardingIntroScreen onSkip={dismissGuide}
           onStartFreePlay={(difficulty) => { dismissGuide(); void launch(() => requestFree({ variantId: 'classic', difficulty })); }}

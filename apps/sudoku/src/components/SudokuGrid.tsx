@@ -89,6 +89,7 @@ const CAGE_BRIDGE = CAGE_INSET + 1;
 
 function Cell({
   i,
+  cellRef,
   value,
   notes,
   notesAreHint,
@@ -124,6 +125,7 @@ function Cell({
   onPress,
 }: {
   i: number;
+  cellRef: React.Ref<View>;
   value: number;
   notes?: ReadonlySet<number>;
   notesAreHint?: boolean;
@@ -233,6 +235,7 @@ function Cell({
 
   return (
     <Pressable
+      ref={cellRef}
       onPress={onPress}
       tabIndex={tabStop ? 0 : -1}
       accessibilityRole="button"
@@ -644,7 +647,8 @@ export function SudokuGrid({
   const [active, setActive] = useState(false);
   const [focusRing, setFocusRing] = useState(false);
   const pointerDownRef = React.useRef(false);
-  const boardRef = React.useRef<View>(null);
+  // Cells render in box order, but selection and keyboard navigation use row order.
+  const cellRefs = useMemo(() => Array.from({ length: 81 }, () => React.createRef<View>()), []);
   const { theme: makeTheme } = useMakeTheme();
   const highlights = React.useMemo(() => computeGridHighlights({ puzzle, selectedIndex }), [puzzle, selectedIndex]);
 
@@ -739,14 +743,11 @@ export function SudokuGrid({
           return;
         case 'select':
           (onNavigateCell ?? onSelectCell)(action.index);
-          if (Platform.OS === 'web') {
-            const board = boardRef.current as unknown as HTMLElement | null;
-            board?.querySelectorAll<HTMLElement>('[role="button"]')[action.index]?.focus();
-          }
+          if (Platform.OS === 'web') cellRefs[action.index]?.current?.focus();
           return;
       }
     },
-    [onClear, onDigit, onEscape, onRedo, onSelectCell, onNavigateCell, onToggleNotesMode, onUndo, selectedIndex],
+    [cellRefs, onClear, onDigit, onEscape, onRedo, onSelectCell, onNavigateCell, onToggleNotesMode, onUndo, selectedIndex],
   );
 
   useEffect(() => {
@@ -774,7 +775,6 @@ export function SudokuGrid({
 
   return (
     <Pressable
-      ref={boardRef}
       tabIndex={-1}
       accessibilityLabel={
         variant === 'sudoku-x' ? 'Sudoku X grid' : variant === 'windoku' ? 'Windoku grid' : 'Sudoku grid'
@@ -879,6 +879,7 @@ export function SudokuGrid({
                           <Cell
                             key={i}
                             i={i}
+                            cellRef={cellRefs[i]!}
                             value={v}
                             notes={notesToShow}
                             tabStop={i === (selectedIndex ?? 0)}
