@@ -5,7 +5,37 @@ jest.mock('../../../services/backendConfig', () => ({
 }));
 
 import { isSupabaseConfigured } from '../../../services/backendConfig';
-import { shouldShowSignInButton } from '../menuModel';
+import { boardProgress, freePlayPreview, shouldShowSignInButton } from '../menuModel';
+
+it('shows the actual box around a player entry and counts progress over the whole board', () => {
+  const puzzle = Array<string>(81).fill('.');
+  puzzle[1] = '9';
+  puzzle[33] = '1';
+  puzzle[43] = '5';
+  puzzle[53] = '2';
+  const mask = puzzle.map((_, index) => index === 1 || index === 33);
+  const preview = freePlayPreview(puzzle.join(''), mask);
+  expect(preview?.cells.map((cell) => cell.digit)).toEqual([1, 0, 0, 0, 5, 0, 0, 0, 2]);
+  expect(preview?.cells[0]?.given).toBe(true);
+  expect(preview?.cells[4]?.given).toBe(false);
+  expect(preview).toMatchObject({ filled: 2, blankCount: 79 });
+});
+
+it('shows no invented entries on a blank board and omits malformed previews', () => {
+  const mask = Array<boolean>(81).fill(false);
+  expect(freePlayPreview('.'.repeat(81), mask)?.cells).toEqual(Array(9).fill({ digit: 0, given: false }));
+  expect(freePlayPreview('corrupt', mask)).toBeNull();
+  expect(freePlayPreview('.'.repeat(81), [])).toBeNull();
+});
+
+it('counts only player entries toward progress, including on boards with no clues', () => {
+  const mask = Array.from({ length: 81 }, (_, i) => i < 40);
+  const puzzle = mask.map(given => given ? 1 : 0);
+  expect(boardProgress(puzzle, mask)).toEqual({ filled: 0, blankCount: 41, percent: 0 });
+  puzzle.fill(1, 40, 43);
+  expect(boardProgress(puzzle, mask)).toEqual({ filled: 3, blankCount: 41, percent: 7 });
+  expect(boardProgress(puzzle.fill(1), mask.fill(false))).toEqual({ filled: 81, blankCount: 81, percent: 100 });
+});
 
 const mockIsConfigured = isSupabaseConfigured as jest.MockedFunction<typeof isSupabaseConfigured>;
 

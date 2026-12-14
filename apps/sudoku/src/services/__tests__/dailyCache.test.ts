@@ -1,6 +1,7 @@
 import { createSaveService, type SaveStorage } from '@cynnix-studios/game-foundation';
 import type { DailyManifestV1, DailyPayloadV1 } from '@cynnix-studios/sudoku-core';
 
+import { saveBoard } from '../boardSlots';
 import { readDailyCacheIndex, warmDailyCacheAndEvict } from '../dailyCache';
 
 const VALID_PUZZLE = [
@@ -57,6 +58,42 @@ function payloadFor(dateKey: string): DailyPayloadV1 {
 }
 
 describe('daily cache warm + eviction', () => {
+  test('never stores another date’s puzzle in the requested slot', async () => {
+    const saveService = createSaveService({ storage: makeMemoryStorage() });
+    const key = makeDateKey(6);
+    const result = await warmDailyCacheAndEvict({
+      saveService,
+      keepDateKeys: [key],
+      manifest: { schema_version: 1, entries: [{ date_key: key, url: `daily/${key}.json` }] },
+      resolveUrl: (url) => url,
+      fetchPayload: async () => payloadFor(makeDateKey(7)),
+    });
+
+    expect(result.downloaded).toEqual([]);
+    expect(await saveService.local.read('sudoku', `daily:${key}`)).toBeNull();
+    expect((await readDailyCacheIndex(saveService)).cachedDateKeys).toEqual([]);
+  });
+
+  test('keeps older puzzles until the player finishes the saved Daily', async () => {
+    const saveService = createSaveService({ storage: makeMemoryStorage() });
+    const date = makeDateKey(1);
+    const daily = { mode: 'daily', dailyDateKey: date, runStatus: 'paused' };
+    const warm = (keepDateKeys: string[]) => warmDailyCacheAndEvict({
+      saveService,
+      keepDateKeys,
+      manifest: { schema_version: 1, entries: [{ date_key: date, url: date }] },
+      resolveUrl: (url) => url,
+      fetchPayload: async () => payloadFor(date),
+    });
+    await warm([date]);
+    await saveBoard(saveService.local, daily);
+    await saveBoard(saveService.local, { mode: 'free' });
+    expect((await warm([])).evicted).toEqual([]);
+    expect(await saveService.local.read('sudoku', 'daily:' + date)).not.toBeNull();
+    await saveBoard(saveService.local, { ...daily, runStatus: 'completed' });
+    expect((await warm([])).evicted).toEqual([date]);
+  });
+
   test('evicts cached dailies beyond keep set and downloads missing keep payloads', async () => {
     const storage = makeMemoryStorage();
     const saveService = createSaveService({ storage });

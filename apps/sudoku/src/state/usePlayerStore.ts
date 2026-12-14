@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 import {
+  cageOfCell,
   createRunTimer,
   computeScoreMs,
   foldMovesToState,
@@ -38,6 +39,7 @@ import {
   generateWindokuPuzzleForPlay,
   isVariantSolved,
   normalizePlayVariant,
+  parityMarksFor,
   subVariantIdForVariant,
   type VariantContext,
 } from '../ultimate/screens/game/variantRules';
@@ -45,6 +47,9 @@ import { loadDailyByDateKey, type DailyLoadUnavailable } from '../services/daily
 import { writeLastFreePlaySetup } from '../services/lastFreePlaySetup';
 import { freePlayPacksService } from '../services/freeplayPacks';
 import { getKillerPuzzle } from '../services/killerPacks';
+import { activeAccountId } from '../services/accountScope';
+import { puzzleFingerprint } from '../services/achievementsModel';
+import { hasSolvedFreePlay } from '../services/progression';
 import { createClientSubmissionId } from '../services/leaderboard';
 import { recordRunAbandoned, recordRunCompleted, recordRunStarted } from '../services/stats';
 import { useSettingsStore } from './useSettingsStore';
@@ -118,6 +123,8 @@ type SudokuState = {
    * install, save restore) sets this true; getSavePayload refuses to persist while it is false.
    */
   runWasStarted: boolean;
+  isReplay: boolean;
+  restartFreePlay: () => void;
   completedAtMs: number | null;
   completionClientSubmissionId: string | null;
 
@@ -136,9 +143,12 @@ type SudokuState = {
   setDeviceId: (deviceId: string) => void;
   setProfile: (p: PlayerProfile | null) => void;
   continueAsGuest: () => void;
-  newPuzzle: (difficulty?: Difficulty, meta?: { variantId?: string; subVariantId?: string | null; mode?: 'free' | 'journey' }) => void;
+  newPuzzle: (difficulty?: Difficulty, meta?: {
+    variantId?: string; subVariantId?: string | null; mode?: 'free' | 'journey'; zenModeAtStart?: boolean;
+  }) => void;
   loadTodayDaily: () => Promise<void>;
   loadDaily: (dateKey: string) => Promise<void>;
+  restartDaily: () => void;
   exitDailyToFreePlay: () => void;
 
   selectCell: (i: number) => void;
@@ -158,7 +168,7 @@ type SudokuState = {
    * Hint type: explain_technique (Make: Logic)
    *
    * Finds the next logical step on the CURRENT board, names the technique in plain English and
-   * selects the square it applies to. A step costs one `explain_technique` hint, exactly as before.
+   * selects the square it applies to. Re-reading a step for the same position is free.
    *
    * When there is no step to teach — the board was broken by a wrong entry, or the next move needs
    * a technique the engine does not implement — the outcome says so and NOTHING is charged: the
@@ -223,6 +233,8 @@ type SudokuState = {
     givensMask: boolean[],
     meta?: {
       deviceId?: string;
+      killerCages?: KillerCages;
+      isReplay?: boolean;
       revision?: number;
       moves?: SudokuMove[];
       undoStack?: UndoAction[];
@@ -297,14 +309,53 @@ type SavePayloadCommon = {
 };
 
 export type SavePayload =
-  | (SavePayloadCommon & { mode: 'free'; serializedSolution: string })
+  | (SavePayloadCommon & { mode: 'free'; serializedSolution: string; killerCages?: KillerCages; isReplay?: boolean })
   | (SavePayloadCommon & { mode: 'daily'; dailyDateKey: string });
 
 const GAME_KEY = 'sudoku';
 
-export type UndoAction =
-  | { kind: 'cell'; cell: number; prev: number; next: number }
-  | { kind: 'note'; cell: number; digit: number; prevHad: boolean; nextHad: boolean };
+type NoteAction = {
+  kind: 'note';
+  cell: number;
+  digit: number;
+  prevHad: boolean;
+  nextHad: boolean;
+  // Erase groups the remaining digits with the first, keeping the v1 note action readable.
+  otherDigits?: number[];
+};
+
+export type UndoAction = { kind: 'cell'; cell: number; prev: number; next: number } | NoteAction;
+
+/** One undo step can change several notes, but sync and replay always get one move per digit. */
+function applyNoteAction(state: SudokuState, action: NoteAction, direction: 'forward' | 'undo', ts: number) {
+  const { notes, moves, deviceId, revision } = state;
+  const cell = clampCellIndex(action.cell);
+  const adding = direction === 'undo' ? action.prevHad : action.nextHad;
+  const nextNotes = notes.slice();
+  const nextSet = new Set(notes[cell]);
+  const changes: SudokuMove[] = [];
+  for (const digit of [clampDigit(action.digit), ...(action.otherDigits ?? [])]) {
+    if (adding) nextSet.add(digit);
+    else nextSet.delete(digit);
+    if (deviceId) {
+      changes.push({
+        schemaVersion: 1,
+        device_id: deviceId,
+        rev: revision + changes.length + 1,
+        ts,
+        kind: adding ? 'note_add' : 'note_remove',
+        cell,
+        value: digit,
+      });
+    }
+  }
+  nextNotes[cell] = nextSet;
+  return {
+    notes: nextNotes,
+    moves: changes.length ? [...moves, ...changes] : moves,
+    revision: revision + changes.length,
+  };
+}
 
 function emptyNotes(): Array<Set<number>> {
   return Array.from({ length: 81 }, () => new Set<number>());
@@ -346,7 +397,7 @@ function newRunId() {
   return `run_${Math.random().toString(16).slice(2)}_${Date.now()}`;
 }
 
-function countMoves(moves: SudokuMove[]) {
+export function countMoves(moves: SudokuMove[]) {
   let setCount = 0;
   let clearCount = 0;
   let noteAddCount = 0;
@@ -390,23 +441,44 @@ const initial = (() => {
  * The per-puzzle data the rules functions need beyond the grid. Killer's cages come from state
  * (they are the puzzle); Even/Odd's parity marks are derived where they are used.
  */
-function variantCtx(state: { killerCages: KillerCages | null; killerCageOf: ReadonlyArray<number> | null }): VariantContext {
-  return { cages: state.killerCages, cageOf: state.killerCageOf };
+function variantCtx(state: Pick<SudokuState, 'variantId' | 'solution' | 'killerCages' | 'killerCageOf'>): VariantContext {
+  return {
+    cages: state.killerCages,
+    cageOf: state.killerCageOf,
+    parityMarks: parityMarksFor(normalizePlayVariant(state.variantId), state.solution),
+  };
+}
+
+// Logic depends on placed values only. Reconstruct each paid position from the
+// run's own moves so notes, undo, pausing and reopening a save cannot double-bill it.
+export function hasReadLogicHint(state: Pick<SudokuState, 'puzzle' | 'givensMask' | 'moves' | 'hintBreakdown'>): boolean {
+  if (!state.hintBreakdown.explain_technique) return false;
+  const board = state.puzzle.map((d, i) => state.givensMask[i] ? d : 0);
+  for (const move of state.moves) {
+    if (move.kind === 'set' && move.cell != null && move.value != null) board[move.cell] = move.value as CellValue;
+    if (move.kind === 'clear' && move.cell != null) board[move.cell] = 0;
+    if (move.kind === 'hint' && move.hintType === 'explain_technique' && board.every((d, i) => state.puzzle[i] === d)) return true;
+  }
+  return false;
 }
 
 export const usePlayerStore = create<SudokuState>((set, get) => {
-  // Zen is a Free Play modifier, not a global preference: the saved toggle is filtered through
-  // zenActiveFor so Daily (and Journey) play by their own rules regardless of what is saved.
-  function getZenModeEnabled(): boolean {
+  // Device-id initialization may still be in flight when a guest first plays.
+  let unloggedHint: { runId: string; position: string } | null = null;
+
+  function zenPreference(): boolean {
     const settings = useSettingsStore.getState().settings;
-    const toggles = settings ? getSettingsToggles(settings) : null;
-    return zenActiveFor(get().mode, !!toggles?.zenMode);
+    return !!settings && !!getSettingsToggles(settings).zenMode;
+  }
+
+  function getZenModeEnabled(): boolean {
+    const { mode, zenModeAtStart } = get();
+    return zenActiveFor(mode, zenModeAtStart ?? zenPreference());
   }
 
   function getLivesLimit(): number {
     const settings = useSettingsStore.getState().settings;
-    const toggles = settings ? getSettingsToggles(settings) : null;
-    if (zenActiveFor(get().mode, !!toggles?.zenMode)) return 11;
+    if (getZenModeEnabled()) return 11;
     const gameplay = settings ? getGameplaySettings(settings) : null;
     return gameplay?.livesLimit ?? 11;
   }
@@ -422,7 +494,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       variantId: s.variantId,
       subVariantId: s.subVariantId,
       difficulty: s.difficulty,
-      zen: s.zenModeAtStart ?? getZenModeEnabled(),
+      zen: getZenModeEnabled(),
     } as const;
   }
 
@@ -478,6 +550,50 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     });
   }
 
+  function installDaily(
+    dateKey: string, source: SudokuState['dailySource'], difficulty: Difficulty,
+    puzzle: Grid, solution: Grid, isReplay: boolean,
+  ) {
+    const givensMask = puzzle.map((v) => v !== 0);
+    const nowMs = Date.now();
+    set({
+      mode: 'daily',
+      dailyDateKey: dateKey,
+      dailyLoad: { status: 'ready' },
+      dailySource: source,
+      isReplay,
+      variantId: 'classic',
+      killerCages: null,
+      killerCageOf: null,
+      subVariantId: 'classic:9x9',
+      runId: newRunId(),
+      statsStartedCounted: false,
+      zenModeAtStart: false,
+      revision: 0,
+      moves: [],
+      notesMode: false,
+      notes: emptyNotes(),
+      undoStack: [],
+      redoStack: [],
+      difficulty,
+      puzzle,
+      solution,
+      givensMask,
+      selectedIndex: null,
+      mistakes: 0,
+      hintsUsedCount: 0,
+      hintBreakdown: {},
+      runTimer: createRunTimer(nowMs),
+      runStatus: 'running',
+      runWasStarted: true,
+      completedAtMs: null,
+      completionClientSubmissionId: null,
+      wrongEntryFlash: null,
+    });
+
+    void trackEvent({ name: 'start_daily', props: { utc_date: dateKey } });
+  }
+
   return {
   profile: null,
   guestEnabled: false,
@@ -519,22 +635,36 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   runTimer: createRunTimer(Date.now()),
   runStatus: 'running',
   runWasStarted: false,
+  isReplay: false,
   completedAtMs: null,
   completionClientSubmissionId: null,
   wrongEntryFlash: null,
 
   setDeviceId: (deviceId) => set({ deviceId }),
-  setProfile: (p) => set({ profile: p, guestEnabled: p?.mode === 'guest' }),
-
-  continueAsGuest: () =>
+  setProfile: (profile) => {
+    const previous = get().profile;
+    // A token refresh or new display name must not detach an active game.
+    // Guest saves use the device space, even before the guest profile loads.
+    const ownerChanged = previous?.mode === 'supabase'
+      ? profile?.mode !== 'supabase' || previous.userId !== profile.userId
+      : profile?.mode === 'supabase' ||
+        (previous?.mode === 'guest' && profile?.mode === 'guest' && previous.guestId !== profile.guestId);
+    if (ownerChanged) beginBoardInstall();
     set({
-      profile: { mode: 'guest', guestId: newGuestId(), displayName: 'Guest' },
-      guestEnabled: true,
-    }),
+      profile, guestEnabled: profile?.mode === 'guest',
+      // Keep the old owner's saved copy. The next owner's newPuzzle must not
+      // count the in-memory run as abandoned or write it into their slot.
+      ...(ownerChanged ? { statsStartedCounted: false, runWasStarted: false } : {}),
+    });
+  },
+
+  continueAsGuest: () => get().setProfile({ mode: 'guest', guestId: newGuestId(), displayName: 'Guest' }),
 
   newPuzzle: (difficulty = get().difficulty, meta) => {
-    // Starting a new run implicitly abandons the current one if the player has taken at least one action.
-    recordAbandonedIfStarted();
+    // Only replacing the same Free Play slot abandons a run. Other boards remain resumable.
+    if (get().mode === 'free' && normalizePlayVariant(meta?.variantId ?? get().variantId) === get().variantId) {
+      recordAbandonedIfStarted();
+    }
     // Invalidate any daily payload still in flight: it must not overwrite this fresh board.
     beginBoardInstall();
 
@@ -575,11 +705,15 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       subVariantId,
       // Cages only exist on Killer; every other board clears them so a previous Killer run cannot
       // leave its layout drawn over the next puzzle.
+      // Dealing a board, even a second time, does not prove a previous win.
+      isReplay: mode === 'free' && hasSolvedFreePlay(activeAccountId(), puzzleFingerprint({
+        variantId: variant, puzzle: pick.puzzle, givensMask, killerCages: killerPick?.cages,
+      })),
       killerCages: killerPick?.cages ?? null,
       killerCageOf: killerPick?.cageOf ?? null,
       runId: newRunId(),
       statsStartedCounted: false,
-      zenModeAtStart: null,
+      zenModeAtStart: zenActiveFor(mode, meta?.zenModeAtStart ?? zenPreference()),
       revision: 0,
       moves: [],
       notesMode: false,
@@ -615,19 +749,25 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     }
   },
 
+  restartFreePlay: () => {
+    const s = get();
+    if (s.mode !== 'free' || !s.runWasStarted) return;
+    recordAbandonedIfStarted();
+    const original = s.solution.map((digit, i) => s.givensMask[i] ? digit : 0) as Grid;
+    s.hydrateFromSave(serializeGrid(original), serializeGrid(s.solution), s.givensMask, {
+      difficulty: s.difficulty, variantId: s.variantId, subVariantId: s.subVariantId,
+      killerCages: s.killerCages ?? undefined, isReplay: s.isReplay || s.runStatus === 'completed',
+      zenModeAtStart: s.zenModeAtStart,
+    });
+  },
+
   loadTodayDaily: async () => {
     const key = nowUtcDateKey(Date.now());
     await get().loadDaily(key);
   },
 
   loadDaily: async (dateKey) => {
-    // Starting a daily run implicitly abandons the current one if the player has taken at least one action.
-    // Exception: resuming/restarting the SAME daily date goes through this same path, and recording the
-    // run you are about to continue as "abandoned" would inflate the abandoned counter and Play Time on
-    // every menu round-trip.
-    const s0 = get();
-    const isSameDailyRun = s0.mode === 'daily' && s0.dailyDateKey === dateKey;
-    if (!isSameDailyRun) recordAbandonedIfStarted();
+    // Loading a different day parks the previous game, including Free Play.
     const token = beginBoardInstall();
     set({ dailyLoad: { status: 'loading' }, dailySource: null });
     const res = await loadDailyByDateKey(dateKey);
@@ -639,43 +779,21 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       return;
     }
 
-    const givensMask = res.payload.puzzle.map((v) => v !== 0);
-    const nowMs = Date.now();
-    set({
-      mode: 'daily',
-      dailyDateKey: res.payload.date_key,
-      dailyLoad: { status: 'ready' },
-      dailySource: res.source,
-      variantId: 'classic',
-      killerCages: null,
-      killerCageOf: null,
-      subVariantId: 'classic:9x9',
-      runId: newRunId(),
-      statsStartedCounted: false,
-      zenModeAtStart: null,
-      revision: 0,
-      moves: [],
-      notesMode: false,
-      notes: emptyNotes(),
-      undoStack: [],
-      redoStack: [],
-      difficulty: res.payload.difficulty,
-      puzzle: res.payload.puzzle as unknown as Grid,
-      solution: res.payload.solution as unknown as Grid,
-      givensMask,
-      selectedIndex: null,
-      mistakes: 0,
-      hintsUsedCount: 0,
-      hintBreakdown: {},
-      runTimer: createRunTimer(nowMs),
-      runStatus: 'running',
-      runWasStarted: true,
-      completedAtMs: null,
-      completionClientSubmissionId: null,
-      wrongEntryFlash: null,
-    });
+    installDaily(
+      res.payload.date_key, res.source, res.payload.difficulty,
+      res.payload.puzzle as unknown as Grid, res.payload.solution as unknown as Grid, false,
+    );
+  },
 
-    void trackEvent({ name: 'start_daily', props: { utc_date: res.payload.date_key } });
+  restartDaily: () => {
+    const s = get();
+    if (s.mode !== 'daily' || !s.dailyDateKey || s.dailyLoad.status !== 'ready') return;
+    // A restarted puzzle must have the very same clues, even offline. The
+    // currently installed board was validated when this Daily first opened.
+    beginBoardInstall();
+    recordAbandonedIfStarted();
+    const original = s.solution.map((digit, i) => s.givensMask[i] ? digit : 0) as Grid;
+    installDaily(s.dailyDateKey, s.dailySource, s.difficulty, original, s.solution, s.isReplay || s.runStatus === 'completed');
   },
 
   exitDailyToFreePlay: () => set({ mode: 'free', dailyDateKey: null, dailyLoad: { status: 'idle' }, dailySource: null }),
@@ -697,35 +815,11 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     // Notes mode: toggle note for this cell without changing puzzle value.
     if (notesMode) {
       ensureStatsStartedCounted();
-      const setForCell = notes[cell] ?? new Set<number>();
-      const prevHad = setForCell.has(digit);
-      const nextHad = !prevHad;
-      const nextNotes = notes.slice();
-      const nextSet = new Set<number>(setForCell);
-      if (nextHad) nextSet.add(digit);
-      else nextSet.delete(digit);
-      nextNotes[cell] = nextSet;
-
-      const nextMoves: SudokuMove[] = deviceId
-        ? [
-            ...moves,
-            {
-              schemaVersion: 1,
-              device_id: deviceId,
-              rev: revision + 1,
-              ts,
-              kind: nextHad ? 'note_add' : 'note_remove',
-              cell,
-              value: digit,
-            },
-          ]
-        : moves;
-
+      const prevHad = notes[cell]?.has(digit) ?? false;
+      const action: NoteAction = { kind: 'note', cell, digit, prevHad, nextHad: !prevHad };
       set({
-        notes: nextNotes,
-        moves: nextMoves,
-        revision: deviceId ? revision + 1 : revision,
-        undoStack: [...undoStack, { kind: 'note', cell, digit, prevHad, nextHad }],
+        ...applyNoteAction(get(), action, 'forward', ts),
+        undoStack: [...undoStack, action],
         redoStack: [],
       });
       return;
@@ -808,6 +902,10 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
         runTimer: pauseRunTimer(s.runTimer, tsFail),
         runStatus: 'failed',
         selectedIndex: s.selectedIndex,
+        revision: deviceId ? s.revision + 1 : s.revision,
+        moves: deviceId ? [...s.moves, {
+          schemaVersion: 1, device_id: deviceId, rev: s.revision + 1, ts: tsFail, kind: 'fail',
+        }] : s.moves,
       });
       return;
     }
@@ -823,13 +921,25 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   },
 
   clearCell: () => {
-    const { selectedIndex, puzzle, givensMask, deviceId, revision, moves, undoStack, runStatus } = get();
+    const { selectedIndex, puzzle, givensMask, deviceId, revision, moves, undoStack, runStatus, notes } = get();
     if (runStatus !== 'running') return;
     if (selectedIndex == null) return;
     if (givensMask[selectedIndex]) return;
     const cell = clampCellIndex(selectedIndex);
     const prev = puzzle[cell] ?? 0;
-    if (prev === 0) return;
+    if (prev === 0) {
+      const [digit, ...otherDigits] = notes[cell] ?? [];
+      if (digit == null) return;
+      ensureStatsStartedCounted();
+      const action: NoteAction = { kind: 'note', cell, digit, prevHad: true, nextHad: false };
+      if (otherDigits.length) action.otherDigits = otherDigits;
+      set({
+        ...applyNoteAction(get(), action, 'forward', Date.now()),
+        undoStack: [...undoStack, action],
+        redoStack: [],
+      });
+      return;
+    }
     ensureStatsStartedCounted();
     const next = puzzle.slice() as number[];
     next[cell] = 0;
@@ -853,7 +963,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   },
 
   undo: () => {
-    const { undoStack, redoStack, deviceId, revision, moves, puzzle, notes, runStatus } = get();
+    const { undoStack, redoStack, deviceId, revision, moves, puzzle, runStatus } = get();
     if (runStatus !== 'running') return;
     const last = undoStack[undoStack.length - 1];
     if (!last) return;
@@ -886,41 +996,15 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       return;
     }
 
-    const cell = clampCellIndex(last.cell);
-    const digit = clampDigit(last.digit);
-    const setForCell = notes[cell] ?? new Set<number>();
-    const nextNotes = notes.slice();
-    const nextSet = new Set<number>(setForCell);
-    if (last.prevHad) nextSet.add(digit);
-    else nextSet.delete(digit);
-    nextNotes[cell] = nextSet;
-
-    const nextMoves: SudokuMove[] = deviceId
-      ? [
-          ...moves,
-          {
-            schemaVersion: 1,
-            device_id: deviceId,
-            rev: revision + 1,
-            ts,
-            kind: last.prevHad ? 'note_add' : 'note_remove',
-            cell,
-            value: digit,
-          },
-        ]
-      : moves;
-
     set({
-      notes: nextNotes,
-      moves: nextMoves,
-      revision: deviceId ? revision + 1 : revision,
+      ...applyNoteAction(get(), last, 'undo', ts),
       undoStack: remainingUndo,
       redoStack: [...redoStack, last],
     });
   },
 
   redo: () => {
-    const { undoStack, redoStack, deviceId, revision, moves, puzzle, notes, runStatus } = get();
+    const { undoStack, redoStack, deviceId, revision, moves, puzzle, runStatus } = get();
     if (runStatus !== 'running') return;
     const last = redoStack[redoStack.length - 1];
     if (!last) return;
@@ -953,34 +1037,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       return;
     }
 
-    const cell = clampCellIndex(last.cell);
-    const digit = clampDigit(last.digit);
-    const setForCell = notes[cell] ?? new Set<number>();
-    const nextNotes = notes.slice();
-    const nextSet = new Set<number>(setForCell);
-    if (last.nextHad) nextSet.add(digit);
-    else nextSet.delete(digit);
-    nextNotes[cell] = nextSet;
-
-    const nextMoves: SudokuMove[] = deviceId
-      ? [
-          ...moves,
-          {
-            schemaVersion: 1,
-            device_id: deviceId,
-            rev: revision + 1,
-            ts,
-            kind: last.nextHad ? 'note_add' : 'note_remove',
-            cell,
-            value: digit,
-          },
-        ]
-      : moves;
-
     set({
-      notes: nextNotes,
-      moves: nextMoves,
-      revision: deviceId ? revision + 1 : revision,
+      ...applyNoteAction(get(), last, 'forward', ts),
       undoStack: [...undoStack, last],
       redoStack: remainingRedo,
     });
@@ -1043,14 +1101,16 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     if (selectedIndex == null) return null;
     if (givensMask[selectedIndex]) return null;
     if ((puzzle[selectedIndex] ?? 0) !== 0) return null;
-    ensureStatsStartedCounted();
-
     // Variant-aware: on a Sudoku X board the classic candidate set would offer digits the diagonals
     // forbid — a hint the player pays a score penalty for that then walks them into a mistake.
     const candidates = new Set<number>(
       candidatesForVariantCell(normalizePlayVariant(variantId), puzzle as unknown as number[], selectedIndex, variantCtx(get())),
     );
     if (candidates.size === 0) return null;
+    const settings = useSettingsStore.getState().settings;
+    // Highlighting candidates already visible on the board is free.
+    if (settings && getSettingsToggles(settings).autoCandidates) return candidates;
+    ensureStatsStartedCounted();
 
     const nextBreakdown: Partial<Record<HintType, number>> = { ...hintBreakdown };
     nextBreakdown.show_candidates = (nextBreakdown.show_candidates ?? 0) + 1;
@@ -1074,8 +1134,6 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   hintExplainTechnique: () => {
     const { puzzle, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus, variantId } = get();
     if (runStatus !== 'running') return null;
-    ensureStatsStartedCounted();
-
     // The technique solver decides what the next step is, from the board as it stands. It refuses
     // to answer once the player's own entries have made the board unsolvable, which is exactly the
     // case we must report honestly instead of inventing a step.
@@ -1088,10 +1146,20 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     const outcome = findLogicHint({
       puzzle: puzzle as unknown as number[],
       variant: normalizePlayVariant(variantId),
+      ctx: variantCtx(get()),
+      solution: get().solution,
     });
 
     // Nothing was taught, so nothing is charged and no move-log hint entry is written.
     if (outcome.kind !== 'step') return outcome;
+    const { runId } = get();
+    if (hasReadLogicHint(get()) ||
+        (hintBreakdown.explain_technique && unloggedHint?.runId === runId && unloggedHint.position === serializeGrid(puzzle))) {
+      if (outcome.focusCell != null) set({ selectedIndex: outcome.focusCell });
+      return outcome;
+    }
+    if (!deviceId) unloggedHint = { runId, position: serializeGrid(puzzle) };
+    ensureStatsStartedCounted();
 
     const nextBreakdown: Partial<Record<HintType, number>> = { ...hintBreakdown };
     nextBreakdown.explain_technique = (nextBreakdown.explain_technique ?? 0) + 1;
@@ -1193,13 +1261,14 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
   hintHighlightNextMove: () => {
     const { puzzle, hintBreakdown, hintsUsedCount, deviceId, revision, moves, runStatus, variantId } = get();
     if (runStatus !== 'running') return null;
-    ensureStatsStartedCounted();
 
     // Same solver as the Logic hint, and the same variant rule: whichever board the player is on,
     // the square pointed at is the one the step for THAT rule set is about.
     const outcome = findLogicHint({
       puzzle: puzzle as unknown as number[],
       variant: normalizePlayVariant(variantId),
+      ctx: variantCtx(get()),
+      solution: get().solution,
     });
 
     // No step (broken board / beyond the engine / already solved): the honest outcome is returned
@@ -1217,6 +1286,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       };
     }
 
+    ensureStatsStartedCounted();
     const nextBreakdown: Partial<Record<HintType, number>> = { ...hintBreakdown };
     nextBreakdown.highlight_next_move = (nextBreakdown.highlight_next_move ?? 0) + 1;
 
@@ -1250,7 +1320,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   pauseRun: (nowMs) => {
     const { runTimer, runStatus, deviceId, revision, moves } = get();
-    if (isTerminalStatus(runStatus)) return;
+    // AppState and visibilitychange may report the same transition.
+    if (runStatus !== 'running') return;
     const ts = nowMs ?? Date.now();
     const nextMoves: SudokuMove[] = deviceId ? [...moves, { schemaVersion: 1, device_id: deviceId, rev: revision + 1, ts, kind: 'pause' }] : moves;
     set({
@@ -1263,7 +1334,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
 
   resumeRun: (nowMs) => {
     const { runTimer, runStatus, deviceId, revision, moves } = get();
-    if (isTerminalStatus(runStatus)) return;
+    if (runStatus !== 'paused') return;
     const ts = nowMs ?? Date.now();
     const nextMoves: SudokuMove[] = deviceId ? [...moves, { schemaVersion: 1, device_id: deviceId, rev: revision + 1, ts, kind: 'resume' }] : moves;
     set({
@@ -1285,6 +1356,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     set({
       runTimer: pauseRunTimer(runTimer, nowMs ?? ts),
       runStatus: 'completed',
+      // Another device may have synced the first solve while this run was open.
+      isReplay: get().isReplay || (mode === 'free' && hasSolvedFreePlay(activeAccountId(), puzzleFingerprint(get()))),
       completedAtMs: ts,
       completionClientSubmissionId: clientSubmissionId,
       revision: deviceId ? revision + 1 : revision,
@@ -1360,6 +1433,9 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     const nowMs = Date.now();
     // Restoring a save installs a board: invalidate any daily payload still in flight.
     beginBoardInstall();
+    const killerCages = meta?.variantId === 'killer' ? meta.killerCages ?? null : null;
+    const puzzle = parseGrid(serializedPuzzle);
+    const variantId = normalizePlayVariant(meta?.variantId);
     const baseMoves = meta?.moves ?? [];
     const startedAtMs =
       meta?.runTimer?.startedAtMs ??
@@ -1367,7 +1443,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       nowMs;
     const folded =
       baseMoves.length > 0
-        ? foldMovesToState({ startedAtMs, puzzle: parseGrid(serializedPuzzle) }, baseMoves)
+        ? foldMovesToState({ startedAtMs, puzzle, givensMask }, baseMoves)
         : null;
     set({
       mode: 'free',
@@ -1377,14 +1453,19 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       // A save written before variants existed has no variantId, and a save from a future build
       // could name one this build cannot enforce. Both must land on classic rather than restore a
       // board whose rules we would not apply. `normalizePlayVariant` is that gate.
-      variantId: normalizePlayVariant(meta?.variantId),
+      variantId,
+      isReplay: meta?.isReplay === true || hasSolvedFreePlay(activeAccountId(), puzzleFingerprint({
+        variantId, puzzle, givensMask, killerCages,
+      })),
+      killerCages,
+      killerCageOf: killerCages ? cageOfCell(killerCages) : null,
       subVariantId:
-        normalizePlayVariant(meta?.variantId) !== 'classic'
-          ? subVariantIdForVariant(normalizePlayVariant(meta?.variantId))
+        variantId !== 'classic'
+          ? subVariantIdForVariant(variantId)
           : meta?.subVariantId ?? 'classic:9x9',
       runId: meta?.runId ?? newRunId(),
       statsStartedCounted: meta?.statsStartedCounted ?? false,
-      zenModeAtStart: meta?.zenModeAtStart ?? null,
+      zenModeAtStart: meta?.zenModeAtStart ?? zenPreference(),
       // NOTE: deliberately NOT restoring meta.deviceId. The store's deviceId is this install's id
       // (set once at boot) and every stats write is keyed by it. Adopting a save's id — e.g. a save
       // pulled from another device, or a legacy save with no id at all — would file this device's
@@ -1392,7 +1473,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       // stop the move log / autosave from advancing. Saved moves keep their original attribution.
       revision: meta?.revision ?? 0,
       moves: baseMoves,
-      puzzle: (folded?.puzzle ?? parseGrid(serializedPuzzle)) as unknown as Grid,
+      puzzle: (folded?.puzzle ?? puzzle) as unknown as Grid,
       notes: folded?.notes ?? emptyNotes(),
       notesMode: false,
       undoStack: meta?.undoStack ?? [],
@@ -1434,7 +1515,6 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     subVariantId,
     runId,
     statsStartedCounted,
-    zenModeAtStart,
   }) => {
     // Important: Daily resume should require online payload fetch. So we only
     // restore player progress after the Daily payload (including solution) is loaded.
@@ -1448,7 +1528,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
     for (let i = 0; i < 81; i++) {
       if (!givensMask[i]) base[i] = 0;
     }
-    const folded = moves && moves.length > 0 ? foldMovesToState({ startedAtMs: runTimer.startedAtMs, puzzle: base }, moves) : null;
+    const folded = moves && moves.length > 0 ? foldMovesToState({ startedAtMs: runTimer.startedAtMs, puzzle: base, givensMask }, moves) : null;
 
     // Never restore a run as 'running': saves are written paused (see writeLocalSave), and a
     // legacy 'running' save must not count the away period as play time. Callers resume explicitly.
@@ -1470,7 +1550,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       subVariantId: subVariantId ?? get().subVariantId,
       runId: runId ?? get().runId,
       statsStartedCounted: statsStartedCounted ?? get().statsStartedCounted,
-      zenModeAtStart: zenModeAtStart ?? get().zenModeAtStart,
+      zenModeAtStart: false,
       difficulty: difficulty ?? get().difficulty,
       revision: revision ?? get().revision,
       moves: moves ?? get().moves,
@@ -1511,6 +1591,7 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       statsStartedCounted,
       zenModeAtStart,
       runWasStarted,
+      killerCages,
     } = get();
 
     // The boot placeholder board is not a game the player started; persisting it created phantom
@@ -1563,6 +1644,8 @@ export const usePlayerStore = create<SudokuState>((set, get) => {
       redoStack,
       serializedPuzzle: serializeGrid(puzzle),
       serializedSolution: serializeGrid(solution),
+      ...(get().isReplay ? { isReplay: true } : {}),
+      ...(variantId === 'killer' && killerCages ? { killerCages } : {}),
       givensMask: [...givensMask],
       mistakes,
       hintsUsedCount,

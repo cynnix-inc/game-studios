@@ -78,7 +78,61 @@ export async function boundedNavigatorLock<R>(name: string, _acquireTimeout: num
   }
 }
 
-export function createTypedSupabaseClient(env?: SupabasePublicEnv): TypedSupabaseClient {
+// Sign-out must also work in a browser that gives this app an in-memory
+// session. Use a known adapter for both paths, preserving Supabase's default
+// project key so existing installations retain their session after upgrade.
+function browserSessionStorage(): AsyncStorageLike {
+  if (isWebRuntime()) {
+    try {
+      const storage = window.localStorage;
+      const probe = 'sudoku-auth-probe-' + Math.random().toString(36);
+      storage.setItem(probe, '1');
+      storage.removeItem(probe);
+      return {
+        async getItem(key) { return storage.getItem(key); },
+        async setItem(key, value) { storage.setItem(key, value); },
+        async removeItem(key) { storage.removeItem(key); },
+      };
+    } catch {
+      // Same fallback as supabase-js for browsers with storage disabled.
+    }
+  }
+  const memory = new Map<string, string>();
+  return {
+    async getItem(key) { return memory.get(key) ?? null; },
+    async setItem(key, value) { memory.set(key, value); },
+    async removeItem(key) { memory.delete(key); },
+  };
+}
+
+const sessionStores = new WeakMap<TypedSupabaseClient, { storage: AsyncStorageLike; key: string }>();
+
+/** Last resort for an explicit sign-out while offline. Even the SDK's local
+ * scope calls the network first when there is an access token. This forgets
+ * just this player's session on this device. It cannot revoke other devices. */
+export async function forgetSessionOnDevice(client: TypedSupabaseClient, owner: string) {
+  const registration = sessionStores.get(client);
+  if (!registration || !owner) throw new Error('Unknown session store.');
+  const { storage, key } = registration;
+  await boundedNavigatorLock('lock:' + key, -1, async () => {
+    const raw = await storage.getItem(key);
+    if (!raw) return;
+    const session = JSON.parse(raw) as { user?: { id?: unknown } };
+    if (session?.user?.id !== owner) throw new Error('Session has changed.');
+    await storage.removeItem(key);
+    if (await storage.getItem(key)) throw new Error('Could not clear the local session.');
+  });
+  // With the local token absent the SDK can clear its auxiliary state and
+  // notify auth listeners (including other tabs) without a logout request.
+  const { error } = await client.auth.signOut({ scope: 'local' });
+  if (error) throw error;
+  const checked = await client.auth.getSession();
+  if (checked.error || checked.data.session || await storage.getItem(key)) {
+    throw new Error('Could not confirm local sign-out.');
+  }
+}
+
+export function createTypedSupabaseClient(env?: SupabasePublicEnv, options?: { offlineSignOut?: boolean }): TypedSupabaseClient {
   const { url, anonKey } = env ?? getSupabasePublicEnv();
   const shouldUseAsyncStorage = isReactNativeRuntime();
 
@@ -99,10 +153,12 @@ export function createTypedSupabaseClient(env?: SupabasePublicEnv): TypedSupabas
           await mod.default.removeItem(key);
         },
       }
-    : undefined;
+    : options?.offlineSignOut ? browserSessionStorage() : undefined;
 
-  return createClient<Database>(url, anonKey, {
+  const key = 'sb-' + new URL(url).hostname.split('.')[0] + '-auth-token';
+  const client = createClient<Database>(url, anonKey, {
     auth: {
+      storageKey: key,
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: !shouldUseAsyncStorage,
@@ -111,6 +167,8 @@ export function createTypedSupabaseClient(env?: SupabasePublicEnv): TypedSupabas
       lock: boundedNavigatorLock,
     },
   });
+  if (storage) sessionStores.set(client, { storage, key });
+  return client;
 }
 
 

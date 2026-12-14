@@ -262,7 +262,7 @@ const makeThemeLight: MakeTheme = {
      */
     sameDigitCell: '#FDEADA',
     errorCell: '#fecaca',
-    errorDigit: '#dc2626',
+    errorDigit: '#991b1b',
     conflictPeerCell: '#fee2e2',
     keypadDigit: '#0f172a',
   },

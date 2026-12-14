@@ -77,8 +77,8 @@ export function resolveGridKeyAction(event: GridKeyEvent, ctx: { selectedIndex: 
   if (selected == null) return { type: 'select', index: 0 };
 
   let next = selected;
-  if (key === 'ArrowUp') next = Math.max(0, selected - 9);
-  if (key === 'ArrowDown') next = Math.min(80, selected + 9);
+  if (key === 'ArrowUp' && selected >= 9) next = selected - 9;
+  if (key === 'ArrowDown' && selected < 72) next = selected + 9;
   if (key === 'ArrowLeft') next = selected % 9 === 0 ? selected : selected - 1;
   if (key === 'ArrowRight') next = selected % 9 === 8 ? selected : selected + 1;
 

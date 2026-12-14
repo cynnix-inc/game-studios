@@ -11,8 +11,8 @@
  *
  * Honesty rules baked in here (owner rulings, 2026-08-05):
  * - Today plays ranked; the button caption carries the next-daily countdown.
- * - Any past day plays as archive — unranked, never affects the streak — and
- *   the button caption must say so at the point of action.
+ * - Past days never affect the streak. Submission eligibility is a separate
+ *   rule handled by the leaderboard service (today and yesterday).
  */
 
 export type PlayButtonState = {
@@ -21,7 +21,7 @@ export type PlayButtonState = {
   /** True when the selected day has already been completed. */
   completed: boolean;
   /** Visible button copy. */
-  title: 'Play' | 'Play Again';
+  title: 'Play' | 'Play Again' | 'Resume';
   /**
    * Accessibility label. Preserves the pre-redesign labels where the control
    * survives: "Play today" (today, not completed) and "Play Again" (today,
@@ -38,7 +38,7 @@ export type PlayButtonState = {
   showArchiveNote: boolean;
 };
 
-const MONTH_NAMES = [
+export const MONTH_NAMES = [
   'January',
   'February',
   'March',
@@ -81,6 +81,7 @@ export function derivePlayButton(args: {
   selectedDateKey: string;
   todayKey: string;
   completed: boolean;
+  inProgress?: boolean;
 }): PlayButtonState {
   const isToday = args.selectedDateKey === args.todayKey;
   const dateLabel = formatUtcDateLabel(args.selectedDateKey);
@@ -94,8 +95,8 @@ export function derivePlayButton(args: {
   return {
     isToday,
     completed: args.completed,
-    title: args.completed ? 'Play Again' : 'Play',
-    accessibilityLabel,
+    title: args.inProgress ? 'Resume' : args.completed ? 'Play Again' : 'Play',
+    accessibilityLabel: args.inProgress ? 'Resume ' + (isToday ? 'today' : dateLabel) : accessibilityLabel,
     dateLabel,
     kicker: isToday ? 'Today' : 'Archive',
     showCountdown: isToday,

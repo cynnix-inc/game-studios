@@ -19,7 +19,22 @@
  * selection and the disabled rule are unit-testable without a renderer.
  */
 
+import { computeScoreMs, type HintType } from '@cynnix-studios/sudoku-core';
 import type { HintMode } from '../../../services/settingsModel';
+
+export const HINT_HELP = 'Logic explains a technique. Assist shows possible digits for an empty square. Direct places the answer. Escalate offers those steps in order, one tap at a time.';
+
+export function hintCost(kind: HintType) {
+  const ms = computeScoreMs({ raw_time_ms: 0, mistakes_count: 0, hint_breakdown: { [kind]: 1 } });
+  return '+' + ms / 1000 + 's';
+}
+
+export function toolbarHint(mode: HintMode, step: number, autoCandidates: boolean) {
+  const action = mode === 'escalate' ? (step === 0 ? 'logic' : step === 1 ? 'assist' : 'direct') : mode;
+  if (action === 'logic') return { action, label: 'Hint', cost: hintCost('explain_technique') };
+  if (action === 'assist') return { action, label: 'Assist', cost: autoCandidates ? 'Free' : hintCost('show_candidates') };
+  return { action, label: 'Reveal', cost: hintCost('reveal_cell_value') };
+}
 
 /** Render order of the segmented chips. */
 export const HINT_MODES: readonly HintMode[] = ['direct', 'logic', 'assist', 'escalate'];

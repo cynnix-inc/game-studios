@@ -35,7 +35,15 @@ export type AchievementId =
   | 'difficulty_expert'
   | 'difficulty_fiendish'
   | 'difficulty_ultimate'
-  | 'sudoku_x_win';
+  | 'sudoku_x_win'
+  | 'classic_win' | 'killer_win' | 'even_odd_win' | 'windoku_win' | 'all_rounder'
+  | 'specialist_classic' | 'specialist_sudoku-x' | 'specialist_killer' | 'specialist_even-odd' | 'specialist_windoku'
+  | 'clean_sweep' | 'clear_mind' | 'full_spectrum'
+  | 'solves_5' | 'solves_25' | 'solves_100' | 'solves_250' | 'solves_1000' | 'solves_5000'
+  | 'daily_7' | 'daily_30' | 'daily_90'
+  | 'weeks_4' | 'weeks_12' | 'weeks_26' | 'weeks_52' | 'gold_5'
+  | 'journey_singles' | 'journey_locked' | 'journey_pairs' | 'journey_regions'
+  | 'journey_parity' | 'journey_cages' | 'journey_complete';
 
 export type AchievementDef = {
   id: AchievementId;
@@ -46,7 +54,18 @@ export type AchievementDef = {
   lockedText: string;
 };
 
-/** Display order on the Profile screen. */
+function badge(id: AchievementId, name: string, lockedText: string, earnedText: string): AchievementDef {
+  return { id, name, lockedText, earnedText };
+}
+
+export const PUZZLE_TYPES = [
+  { id: 'classic', name: 'Classic', badge: 'classic_win' },
+  { id: 'sudoku-x', name: 'Sudoku X', badge: 'sudoku_x_win' },
+  { id: 'killer', name: 'Killer', badge: 'killer_win' },
+  { id: 'even-odd', name: 'Even/Odd', badge: 'even_odd_win' },
+  { id: 'windoku', name: 'Windoku', badge: 'windoku_win' },
+] as const;
+
 export const ACHIEVEMENT_DEFS: readonly AchievementDef[] = [
   {
     id: 'first_win',
@@ -126,12 +145,58 @@ export const ACHIEVEMENT_DEFS: readonly AchievementDef[] = [
     earnedText: 'You finished a Sudoku X puzzle.',
     lockedText: 'Finish a Sudoku X puzzle.',
   },
+  badge('classic_win', 'The Original', 'Solve a Classic Sudoku.', 'You solved a Classic Sudoku.'),
+  badge('killer_win', 'Cage Breaker', 'Solve a Killer Sudoku.', 'You solved a Killer Sudoku.'),
+  badge('even_odd_win', 'Perfect Balance', 'Solve an Even/Odd Sudoku.', 'You solved an Even/Odd Sudoku.'),
+  badge('windoku_win', 'Four Windows', 'Solve a Windoku.', 'You solved a Windoku.'),
+  badge('all_rounder', 'All-Rounder', 'Solve all five puzzle types.', 'You solved all five puzzle types.'),
+  ...PUZZLE_TYPES.map(({ id, name }) => badge(`specialist_${id}`, name + ' Specialist',
+    `Solve 25 ${name} puzzles.`, `You solved 25 ${name} puzzles.`)),
+  badge('clear_mind', 'Clear Mind', 'Finish a Free Play puzzle in Zen.', 'You solved a puzzle in Zen.'),
+  badge('clean_sweep', 'Clean Sweep', 'Finish Expert or harder with no hints or mistakes.', 'You solved Expert or harder without hints or mistakes.'),
+  badge('full_spectrum', 'Full Spectrum', 'Solve all six difficulty levels.', 'You solved all six difficulty levels.'),
+  badge('solves_5', 'High Five', 'Solve 5 puzzles.', 'You solved 5 puzzles.'),
+  badge('solves_25', 'Quarter Century', 'Solve 25 puzzles.', 'You solved 25 puzzles.'),
+  badge('solves_100', 'Century Club', 'Solve 100 puzzles.', 'You solved 100 puzzles.'),
+  badge('solves_250', '250 Strong', 'Solve 250 puzzles.', 'You solved 250 puzzles.'),
+  badge('daily_7', 'Seven on the Calendar', 'Solve 7 different Daily dates.', 'You solved 7 Daily dates.'),
+  badge('daily_30', 'Daily Regular', 'Solve 30 different Daily dates.', 'You solved 30 Daily dates.'),
+  badge('daily_90', 'Calendar Collector', 'Solve 90 different Daily dates.', 'You solved 90 Daily dates.'),
+  badge('weeks_4', 'Finding a Rhythm', 'Win 4 weekly challenges.', 'You won 4 weekly challenges.'),
+  badge('weeks_12', 'Northern Lights', 'Win 12 weekly challenges.', 'You won 12 weekly challenges.'),
+  badge('weeks_26', 'Sunset Cliffs', 'Win 26 weekly challenges.', 'You won 26 weekly challenges.'),
+  badge('weeks_52', 'Starfall', 'Win 52 weekly challenges.', 'You won 52 weekly challenges.'),
+  badge('gold_5', 'Gold Standard', 'Earn Gold in 5 different weeks.', 'You earned Gold in 5 weeks.'),
+  badge('journey_singles', 'Only Choice', 'Master missing digits and singles.', 'You mastered missing digits and singles.'),
+  badge('journey_locked', 'Locked In', 'Master pointing and claiming.', 'You used box and line overlaps in both directions.'),
+  badge('journey_pairs', 'Pair Finder', 'Eliminate a candidate using a naked pair.', 'You used a pair to rule out a candidate.'),
+  badge('journey_regions', 'Beyond the Box', 'Master Sudoku X and Windoku regions.', 'You mastered extra diagonals and windows.'),
+  badge('journey_parity', 'Odd or Even', 'Use an Even/Odd marking to place a digit.', 'You placed a digit using parity.'),
+  badge('journey_cages', 'Cage Solver', 'Complete a Killer cage.', 'You completed a Killer cage.'),
+  badge('journey_complete', 'Journey Complete', 'Complete all six Journey chapters.', 'You completed every Journey chapter.'),
 ];
+
+export const HONOUR_DEFS = [
+  badge('solves_1000', 'Thousand Club', 'Solve 1,000 puzzles.', 'You solved 1,000 puzzles.'),
+  badge('solves_5000', 'Five Thousand Club', 'Solve 5,000 puzzles.', 'You solved 5,000 puzzles.'),
+];
+export const ALL_AWARDS = [...ACHIEVEMENT_DEFS, ...HONOUR_DEFS];
+
+export function achievementCategory(id: AchievementId) {
+  if (id.startsWith('journey_')) return 'Journey';
+  if (id.startsWith('weeks_') || id === 'gold_5') return 'Weekly Challenges';
+  if (id.includes('daily') || id.startsWith('streak_')) return 'Daily Challenge';
+  if (id.startsWith('difficulty_') || id === 'full_spectrum') return 'Difficulty';
+  if (id === 'solves_1000' || id === 'solves_5000') return 'Lifetime Honours';
+  if (id.startsWith('solves_')) return 'Total solves';
+  if (id === 'all_rounder' || id.startsWith('specialist_') || PUZZLE_TYPES.some(t => t.badge === id)) return 'Puzzle types';
+  return 'Solving skills';
+}
 
 /** Mirrors the `sudoku-x` id in ultimate/variants.ts — bucket keys store the raw id string. */
 export const SUDOKU_X_VARIANT_ID = 'sudoku-x';
 
-const DIFFICULTY_ACHIEVEMENTS: ReadonlyArray<{ difficulty: string; id: AchievementId }> = [
+export const DIFFICULTY_ACHIEVEMENTS: ReadonlyArray<{ difficulty: string; id: AchievementId }> = [
   { difficulty: 'novice', id: 'difficulty_novice' },
   { difficulty: 'skilled', id: 'difficulty_skilled' },
   { difficulty: 'advanced', id: 'difficulty_advanced' },
@@ -196,7 +261,30 @@ export type CompletedRunFacts = {
   completedAtMs: number;
   /** Set for daily runs; lets streak evaluation see a win the async pipeline has not indexed yet. */
   dailyDateKey?: string | null;
+  rawTimeMs?: number;
+  zen?: boolean;
+  isReplay?: boolean;
+  puzzleKey?: string;
 };
+
+/** A stable, compact identifier across devices, including Killer puzzles with no givens. */
+export function puzzleFingerprint(board: {
+  variantId: string;
+  puzzle: readonly number[];
+  givensMask: readonly boolean[];
+  killerCages?: readonly { cells: readonly number[]; sum: number }[] | null;
+}) {
+  const digits = board.puzzle.map((digit, i) => board.givensMask[i] ? digit : 0).join('');
+  const cages = board.killerCages?.map(c => c.sum + ':' + c.cells.join(',')).sort() ?? [];
+  const key = [board.variantId, digits, ...cages].join('|');
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (let i = 0; i < key.length; i++) {
+    a = Math.imul(a ^ key.charCodeAt(i), 0x01000193);
+    b = Math.imul(b ^ key.charCodeAt(i), 0x5bd1e995);
+  }
+  return (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36);
+}
 
 export type AchievementEvaluationInputs = {
   /** "First observed" unlock moment for proofs that carry no historical timestamp. */
@@ -265,7 +353,7 @@ function streakReachedAtMs(byDateKey: Record<string, { completedAtMs?: number }>
  */
 export function evaluateAchievements(inputs: AchievementEvaluationInputs): ProvableUnlock[] {
   const { nowMs } = inputs;
-  const runFacts = inputs.runFacts ?? null;
+  const runFacts = inputs.runFacts?.mode === 'journey' || inputs.runFacts?.isReplay ? null : inputs.runFacts ?? null;
   const out: ProvableUnlock[] = [];
   const push = (id: AchievementId, unlockedAtMs: number | null) => {
     if (unlockedAtMs != null) out.push({ id, unlockedAtMs });
@@ -278,7 +366,7 @@ export function evaluateAchievements(inputs: AchievementEvaluationInputs): Prova
   if (inputs.stats) {
     for (const dev of Object.values(inputs.stats.devices)) {
       for (const [bucketKey, bucket] of Object.entries(dev.buckets)) {
-        if (bucket.completedCount <= 0) continue;
+        if (bucket.completedCount <= 0 || bucketKey.startsWith('journey::')) continue;
         anyCompletedFromStats = true;
         const parts = bucketKey.split('::');
         const variantId = decodeKeyPart(parts[1] ?? '');
@@ -375,6 +463,10 @@ export function evaluateAchievements(inputs: AchievementEvaluationInputs): Prova
     ),
   );
 
+  if (runFacts?.mode === 'free' && runFacts.zen) push('clear_mind', runMs);
+  if (runFacts && ['expert', 'fiendish', 'ultimate'].includes(runFacts.difficulty ?? '') &&
+      runFacts.mistakesCount === 0 && runFacts.hintsUsedCount === 0) push('clean_sweep', runMs);
+
   return out;
 }
 
@@ -389,7 +481,7 @@ export function mergeUnlocks(
   const newlyUnlocked: ProvableUnlock[] = [];
   let unlocked: Record<string, AchievementUnlock> | null = null;
   for (const p of provable) {
-    if (state.unlocked[p.id]) continue;
+    if ((unlocked ?? state.unlocked)[p.id]) continue;
     if (unlocked == null) unlocked = { ...state.unlocked };
     unlocked[p.id] = { unlockedAtMs: p.unlockedAtMs };
     newlyUnlocked.push(p);

@@ -25,6 +25,8 @@ export type SudokuSettingsV1 = {
     music?: unknown;
     notifications?: unknown;
     autoCandidates?: unknown;
+    compactKeypad?: unknown;
+    showDigitCounts?: unknown;
     autoAdvance?: unknown;
     zenMode?: unknown;
   };
@@ -63,6 +65,8 @@ export type SettingsToggles = {
   musicEnabled: boolean;
   notificationsEnabled: boolean;
   autoCandidates: boolean;
+  compactKeypad: boolean;
+  showDigitCounts: boolean;
   autoAdvance: boolean;
   zenMode: boolean;
 };
@@ -88,6 +92,8 @@ const TOGGLES_DEFAULTS: SettingsToggles = {
   notificationsEnabled: false,
   // Make reference defaults this to Off (less visual noise).
   autoCandidates: false,
+  compactKeypad: false,
+  showDigitCounts: false,
   autoAdvance: false,
   zenMode: false,
 };
@@ -174,7 +180,7 @@ export type GameplaySettings = {
 };
 
 const GAMEPLAY_DEFAULTS: GameplaySettings = {
-  hintMode: 'direct',
+  hintMode: 'logic',
   livesLimit: 11,
   mistakeDisplay: MISTAKE_DISPLAY_DEFAULT,
 };
@@ -271,6 +277,8 @@ export function getSettingsToggles(settings: SudokuSettingsV1): SettingsToggles 
     musicEnabled: readBool(t?.music, TOGGLES_DEFAULTS.musicEnabled),
     notificationsEnabled: readBool(t?.notifications, TOGGLES_DEFAULTS.notificationsEnabled),
     autoCandidates: readBool(t?.autoCandidates, TOGGLES_DEFAULTS.autoCandidates),
+    compactKeypad: readBool(t?.compactKeypad, TOGGLES_DEFAULTS.compactKeypad),
+    showDigitCounts: readBool(t?.showDigitCounts, TOGGLES_DEFAULTS.showDigitCounts),
     autoAdvance: readBool(t?.autoAdvance, TOGGLES_DEFAULTS.autoAdvance),
     zenMode: readBool(t?.zenMode, TOGGLES_DEFAULTS.zenMode),
   };
@@ -453,6 +461,8 @@ export function setSettingsToggles(
     musicEnabled: patch.musicEnabled ?? current.musicEnabled,
     notificationsEnabled: patch.notificationsEnabled ?? current.notificationsEnabled,
     autoCandidates: patch.autoCandidates ?? current.autoCandidates,
+    compactKeypad: patch.compactKeypad ?? current.compactKeypad,
+    showDigitCounts: patch.showDigitCounts ?? current.showDigitCounts,
     autoAdvance: patch.autoAdvance ?? current.autoAdvance,
     zenMode: patch.zenMode ?? current.zenMode,
   };
@@ -468,6 +478,8 @@ export function setSettingsToggles(
       music: next.musicEnabled,
       notifications: next.notificationsEnabled,
       autoCandidates: next.autoCandidates,
+      compactKeypad: next.compactKeypad,
+      showDigitCounts: next.showDigitCounts,
       autoAdvance: next.autoAdvance,
       zenMode: next.zenMode,
     },

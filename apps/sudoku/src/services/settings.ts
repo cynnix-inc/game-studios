@@ -2,79 +2,109 @@ import { createSaveService } from '@cynnix-studios/game-foundation';
 
 import { usePlayerStore } from '../state/usePlayerStore';
 import { useSettingsStore } from '../state/useSettingsStore';
+import { accountSlot, activeAccountId, onAccountChanged } from './accountScope';
 import { mergeSettingsLww, isSudokuSettingsV1, type SudokuSettingsV1 } from './settingsModel';
 import { pullSave, pushSave } from './sync';
 
 const GAME_KEY = 'sudoku';
 const SLOT = 'settings';
-
-const saveService = createSaveService();
-
+const storage = createSaveService({ strictReads: true }).local;
 const SETTINGS_WRITE_DEBOUNCE_MS = 250;
 const SETTINGS_SYNC_DEBOUNCE_MS = 800;
 
-let pendingSettingsWrite: SudokuSettingsV1 | null = null;
+type Scope = { owner: string | null; generation: number };
+let generation = 0;
+let syncRequest = 0;
+let pendingSettingsWrite: (Scope & { data: SudokuSettingsV1 }) | null = null;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let flushListenerRegistered = false;
+let writes = Promise.resolve();
+let loading: Promise<SudokuSettingsV1> | null = null;
+let unreadable = false;
 
-function defaultSettings(deviceId: string): SudokuSettingsV1 {
+function currentScope(): Scope {
+  return { owner: activeAccountId(), generation };
+}
+
+function current(scope: Scope) {
+  return scope.generation === generation && activeAccountId() === scope.owner && useSettingsStore.getState().owner === scope.owner;
+}
+
+function defaultSettings(): SudokuSettingsV1 {
   return {
     schemaVersion: 1,
     kind: 'sudoku_settings',
     updatedAtMs: 0,
-    updatedByDeviceId: deviceId,
+    updatedByDeviceId: usePlayerStore.getState().deviceId ?? 'unknown',
     extra: {},
   };
 }
 
-/**
- * Update settings immediately in the in-memory store, then persist + (best-effort) sync
- * in a debounced manner to avoid spamming storage/network while users drag controls.
- */
-export function updateLocalSettings(next: SudokuSettingsV1): void {
-  const store = useSettingsStore.getState();
-  store.setSettings(next);
-
-  pendingSettingsWrite = next;
-  ensureFlushOnPageHide();
-
-  if (writeTimer) clearTimeout(writeTimer);
-  writeTimer = setTimeout(() => {
-    void flushPendingSettingsWrite();
-  }, SETTINGS_WRITE_DEBOUNCE_MS);
-
+function switchOwner() {
+  // Invalidate requests even for a rapid A -> B -> A switch. Flush the previous
+  // player's pending edit under its captured key before reloading the new one.
+  generation++;
   if (syncTimer) clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => {
-    syncTimer = null;
-    void syncSettingsOnce();
-  }, SETTINGS_SYNC_DEBOUNCE_MS);
+  syncTimer = null;
+  void flushPendingSettingsWrite();
+  unreadable = false;
+  loading = null;
+  useSettingsStore.getState().resetForOwner(activeAccountId());
+  void loadLocalSettings();
+}
+onAccountChanged(switchOwner);
+if (useSettingsStore.getState().owner !== activeAccountId()) switchOwner();
+
+function reportError(scope: Scope, error: unknown) {
+  if (!current(scope)) return;
+  useSettingsStore.getState().setSync({
+    syncStatus: 'error',
+    lastError: error instanceof Error ? error.message : 'Could not save settings.',
+  });
 }
 
-/**
- * Persist any debounced settings change immediately.
- *
- * Called by the debounce timer, and by the app's flush points (tab close / background)
- * so a toggle followed by an immediate close is not silently dropped.
- * Never throws: a storage failure surfaces as sync status `error` instead.
- */
-export async function flushPendingSettingsWrite(): Promise<void> {
-  if (writeTimer) {
-    clearTimeout(writeTimer);
-    writeTimer = null;
+function persist(scope: Scope, data: SudokuSettingsV1) {
+  const task = writes.then(async () => {
+    const result = await storage.write({ gameKey: GAME_KEY, slot: accountSlot(SLOT, scope.owner), data });
+    if (!result.ok) throw new Error('Could not save settings on this device.');
+  });
+  writes = task.catch(() => undefined);
+  return task;
+}
+
+/** Update the UI immediately. Only the player's own changes enter the sync queue. */
+export function updateLocalSettings(next: SudokuSettingsV1): void {
+  const scope = currentScope();
+  if (!current(scope)) return;
+  useSettingsStore.getState().setSettings(next);
+  if (unreadable) {
+    reportError(scope, new Error('Stored settings could not be read. Try again after reloading.'));
+    return;
   }
-  const toWrite = pendingSettingsWrite;
+  pendingSettingsWrite = { ...scope, data: next };
+  ensureFlushOnPageHide();
+  if (writeTimer) clearTimeout(writeTimer);
+  writeTimer = setTimeout(() => { void flushPendingSettingsWrite(); }, SETTINGS_WRITE_DEBOUNCE_MS);
+  if (syncTimer) clearTimeout(syncTimer);
+  if (scope.owner) {
+    syncTimer = setTimeout(() => {
+      syncTimer = null;
+      if (current(scope)) void syncSettingsOnce();
+    }, SETTINGS_SYNC_DEBOUNCE_MS);
+  }
+}
+
+export async function flushPendingSettingsWrite(): Promise<void> {
+  if (writeTimer) clearTimeout(writeTimer);
+  writeTimer = null;
+  const edit = pendingSettingsWrite;
   pendingSettingsWrite = null;
-  if (!toWrite) return;
+  if (!edit) return writes;
   try {
-    await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data: toWrite });
-  } catch (e) {
-    // Storage full/blocked (e.g. Safari private mode). Do not leave an unhandled rejection,
-    // and tell the UI the preference is not persisted.
-    useSettingsStore.getState().setSync({
-      syncStatus: 'error',
-      lastError: e instanceof Error ? e.message : 'Failed to save settings on this device',
-    });
+    await persist(edit, edit.data);
+  } catch (error) {
+    reportError(edit, error);
   }
 }
 
@@ -82,105 +112,93 @@ function ensureFlushOnPageHide(): void {
   if (flushListenerRegistered) return;
   if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
   flushListenerRegistered = true;
-  const flush = () => {
-    void flushPendingSettingsWrite();
-  };
-  // `pagehide` covers mobile-web app switches (where timers freeze before the debounce fires);
-  // `beforeunload` covers desktop tab close.
+  const flush = () => { void flushPendingSettingsWrite(); };
   window.addEventListener('pagehide', flush);
   window.addEventListener('beforeunload', flush);
 }
 
 export async function clearLocalSettings(): Promise<void> {
-  await saveService.local.clear(GAME_KEY, SLOT);
+  const scope = currentScope();
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = null;
+  syncRequest++;
+  await flushPendingSettingsWrite();
+  await storage.clear(GAME_KEY, accountSlot(SLOT, scope.owner));
 }
 
-/**
- * Load settings for boot. NEVER throws: boot must reach "ready" even when local storage is
- * corrupt, full, or blocked (Safari private mode, site data blocked) — otherwise the player is
- * stranded on the loading screen on every launch.
- */
-export async function loadLocalSettings(): Promise<SudokuSettingsV1> {
-  const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
-
-  let parsed: unknown = undefined;
-  try {
-    const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
-    parsed = saved?.data;
-  } catch {
-    // Unreadable storage: fall through to in-memory defaults.
-    parsed = undefined;
-  }
-
-  if (isSudokuSettingsV1(parsed)) {
-    useSettingsStore.getState().setSettings(parsed);
-    return parsed;
-  }
-
-  const created = defaultSettings(deviceId);
-  // Best-effort persistence of the first-run defaults; a write failure must not block boot.
-  try {
-    await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data: created });
-  } catch {
-    // Keep going with in-memory defaults.
-  }
-  useSettingsStore.getState().setSettings(created);
-  return created;
+/** Unreadable records must not be overwritten by first-run defaults or a cloud pull. */
+export function loadLocalSettings(): Promise<SudokuSettingsV1> {
+  if (loading) return loading;
+  const scope = currentScope();
+  const initial = useSettingsStore.getState().settings;
+  const operation = (async () => {
+    await flushPendingSettingsWrite();
+    let data = defaultSettings();
+    try {
+      const saved = await storage.read<SudokuSettingsV1>(GAME_KEY, accountSlot(SLOT, scope.owner));
+      if (saved != null && !isSudokuSettingsV1(saved.data)) throw new Error('Unrecognised local settings.');
+      if (saved) data = saved.data;
+      if (current(scope)) unreadable = false;
+    } catch (error) {
+      if (current(scope)) unreadable = true;
+      reportError(scope, error);
+      data = initial ?? data;
+    }
+    // A concurrent edit wins over the older disk read.
+    if (current(scope) && useSettingsStore.getState().settings === initial) {
+      useSettingsStore.getState().setSettings(data);
+    }
+    return data;
+  })();
+  loading = operation;
+  void operation.then(() => { if (loading === operation) loading = null; });
+  return operation;
 }
 
 export async function syncSettingsOnce(): Promise<void> {
+  const scope = currentScope();
+  const owner = scope.owner;
+  if (!owner || !current(scope)) return;
+  const request = ++syncRequest;
+  const active = () => request === syncRequest && current(scope);
   const store = useSettingsStore.getState();
   store.setSync({ syncStatus: 'syncing', lastError: null });
+  try {
+    if (!store.settings || loading || unreadable) await loadLocalSettings();
+    if (!active() || unreadable) return;
 
-  const local = store.settings ?? (await loadLocalSettings());
-
-  const pulled = await pullSave(SLOT);
-  if (!pulled.ok) {
-    // Expected when signed out; keep settings local-only until authenticated.
-    if (pulled.error.code === 'not_authenticated') {
-      store.setSync({ syncStatus: 'idle', lastError: null });
-      return;
+    const pulled = await pullSave(SLOT, owner);
+    if (!active()) return;
+    if (!pulled.ok) {
+      if (pulled.error.code === 'not_authenticated') {
+        store.setSync({ syncStatus: 'idle', lastError: null });
+        return;
+      }
+      throw new Error(pulled.error.message);
     }
-    store.setSync({ syncStatus: 'error', lastError: pulled.error.message });
-    return;
-  }
-
-  const remoteRaw = pulled.data;
-  const remote = remoteRaw == null ? null : isSudokuSettingsV1(remoteRaw) ? remoteRaw : null;
-  if (remoteRaw != null && !remote) {
-    store.setSync({ syncStatus: 'error', lastError: 'Remote settings invalid' });
-    return;
-  }
-
-  // Re-read after the network round-trip: the player may have changed a setting while the pull
-  // was in flight. Merging against the pre-await snapshot would silently revert that change.
-  const current = useSettingsStore.getState().settings ?? local;
-
-  const winner = remote ? mergeSettingsLww(current, remote) : current;
-  if (winner !== current) {
-    try {
-      await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data: winner });
-    } catch {
-      // Storage unavailable; still apply in memory so the UI matches the account.
+    if (pulled.data != null && !isSudokuSettingsV1(pulled.data)) throw new Error('Remote settings invalid');
+    const remote = pulled.data;
+    const local = useSettingsStore.getState().settings;
+    if (!local) return;
+    const winner = remote ? mergeSettingsLww(local, remote) : local;
+    if (winner !== local) {
+      // An older debounced local write must never land after the winning remote value.
+      if (pendingSettingsWrite) await flushPendingSettingsWrite();
+      if (!active() || useSettingsStore.getState().settings !== local) return;
+      await persist(scope, winner);
+      if (!active() || useSettingsStore.getState().settings !== local) return;
+      store.setSettings(winner);
+    } else {
+      const pushed = await pushSave(SLOT, winner, owner);
+      if (!active() || useSettingsStore.getState().settings !== local) return;
+      if (!pushed.ok) throw new Error(pushed.error.message);
+      if (!pushed.applied) {
+        store.setSync({ syncStatus: 'idle', lastError: null });
+        return;
+      }
     }
-    useSettingsStore.getState().setSettings(winner);
+    store.setSync({ syncStatus: 'ok', lastSyncAtMs: Date.now(), lastError: null });
+  } catch (error) {
+    if (active()) reportError(scope, error);
   }
-
-  // If local is newer (or remote missing), push local.
-  if (!remote || winner === current) {
-    const pushed = await pushSave(SLOT, winner);
-    if (!pushed.ok) {
-      store.setSync({ syncStatus: 'error', lastError: pushed.error.message });
-      return;
-    }
-    // If not applied (expected when not configured / signed out), report idle rather than ok.
-    if (!pushed.applied) {
-      store.setSync({ syncStatus: 'idle', lastError: null });
-      return;
-    }
-  }
-
-  store.setSync({ syncStatus: 'ok', lastSyncAtMs: Date.now(), lastError: null });
 }
-
-

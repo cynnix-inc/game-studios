@@ -6,7 +6,6 @@ import {
   isSudokuStatsV2,
   isSudokuStatsV3,
   mergeStatsV3,
-  statsV3NeedsPush,
   type BucketAggV3,
   type RunAggV3,
   type RunModeKey,
@@ -15,12 +14,13 @@ import {
   type SudokuStatsV2,
   type SudokuStatsV3,
 } from './statsModel';
-import { pullSave, pushSave } from './sync';
+import { accountSlot, accountWritten, activeAccountId } from './accountScope';
+import { sameValue, type AccountTransport, type StoredValue } from './accountSyncTransport';
 
 const GAME_KEY = 'sudoku';
 const SLOT = 'stats';
 
-const saveService = createSaveService();
+const saveService = createSaveService({ strictReads: true });
 
 function emptyBucketAgg(): BucketAggV3 {
   const emptyRun: RunAggV3 = {
@@ -143,56 +143,51 @@ function migrateV2ToV3(v2: SudokuStatsV2): SudokuStatsV3 {
   };
 }
 
-async function bestEffortWriteStats(data: SudokuStatsV3): Promise<void> {
+async function bestEffortWriteStats(data: SudokuStatsV3, owner: string | null): Promise<void> {
   try {
-    await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data });
+    await saveService.local.write({ gameKey: GAME_KEY, slot: accountSlot(SLOT, owner), data });
   } catch {
     // Storage full/blocked: keep the in-memory value rather than failing the caller.
     // Boot, run recording and the Stats screen must all survive an unwritable device.
   }
 }
 
-/**
- * Load stats. NEVER throws: this runs at boot and inside every run recorder, so a corrupt or
- * unwritable stats value must degrade to defaults instead of stranding the app or silently
- * stopping all stats recording.
- */
-export async function loadLocalStats(): Promise<SudokuStatsV3> {
-  const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
-  let parsed: unknown = undefined;
+// A display fallback must never become the basis of an upload or a local write.
+export async function loadLocalStats(owner = activeAccountId()): Promise<SudokuStatsV3> {
   try {
-    const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
-    parsed = saved?.data;
+    return await readStoredStats(owner);
   } catch {
-    parsed = undefined;
+    return defaultStatsV3(usePlayerStore.getState().deviceId ?? 'unknown');
   }
+}
+
+async function readStoredStats(owner: string | null): Promise<SudokuStatsV3> {
+  const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
+  const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, accountSlot(SLOT, owner));
+  const parsed = saved?.data;
   if (isSudokuStatsV3(parsed)) return parsed;
   if (isSudokuStatsV2(parsed)) {
     const migrated = migrateV2ToV3(parsed);
-    await bestEffortWriteStats(migrated);
+    await bestEffortWriteStats(migrated, owner);
     return migrated;
   }
   if (isSudokuStatsV1(parsed)) {
     const migrated = migrateV1ToV3(parsed, deviceId);
-    await bestEffortWriteStats(migrated);
+    await bestEffortWriteStats(migrated, owner);
     return migrated;
   }
 
+  if (saved) throw new Error('Cannot read game statistics.');
   const created = defaultStatsV3(deviceId);
-  await bestEffortWriteStats(created);
+  await bestEffortWriteStats(created, owner);
   return created;
 }
 
 /**
- * Drop this device's stats document. Used on sign-out so the next account that signs in on a
- * shared device does not inherit (and upload) the previous account's play history.
+ * Explicit reset for the current player. Switching accounts never erases device data.
  */
 export async function clearLocalStats(): Promise<void> {
-  await saveService.local.clear(GAME_KEY, SLOT);
-}
-
-async function writeLocalStats(next: SudokuStatsV3): Promise<void> {
-  await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data: next });
+  await saveService.local.clear(GAME_KEY, accountSlot(SLOT));
 }
 
 /**
@@ -207,9 +202,10 @@ async function writeLocalStats(next: SudokuStatsV3): Promise<void> {
 let statsUpdateChain: Promise<unknown> = Promise.resolve();
 
 async function updateStats(mutator: (prev: SudokuStatsV3) => SudokuStatsV3): Promise<SudokuStatsV3> {
+  const owner = activeAccountId();
   const run = statsUpdateChain.then(
-    () => updateStatsNow(mutator),
-    () => updateStatsNow(mutator),
+    () => updateStatsNow(mutator, owner),
+    () => updateStatsNow(mutator, owner),
   );
   statsUpdateChain = run.then(
     () => undefined,
@@ -218,9 +214,10 @@ async function updateStats(mutator: (prev: SudokuStatsV3) => SudokuStatsV3): Pro
   return run;
 }
 
-async function updateStatsNow(mutator: (prev: SudokuStatsV3) => SudokuStatsV3): Promise<SudokuStatsV3> {
+async function updateStatsNow(mutator: (prev: SudokuStatsV3) => SudokuStatsV3, owner: string | null): Promise<SudokuStatsV3> {
   const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
-  const prev = await loadLocalStats();
+  const prev = await readStoredStats(owner).catch(() => null);
+  if (!prev) return defaultStatsV3(deviceId);
   const next = mutator(prev);
   const stamped: SudokuStatsV3 = {
     ...next,
@@ -229,7 +226,8 @@ async function updateStatsNow(mutator: (prev: SudokuStatsV3) => SudokuStatsV3): 
   };
   // Recorders are fire-and-forget from the game screens: never turn an unwritable device into
   // an unhandled rejection.
-  await bestEffortWriteStats(stamped);
+  await bestEffortWriteStats(stamped, owner);
+  accountWritten(owner);
   return stamped;
 }
 
@@ -400,43 +398,41 @@ export async function recordDailySubmissionResult(args: { rankedSubmission: bool
 }
 
 export async function syncStatsOnce(): Promise<void> {
-  const local = await loadLocalStats();
-  const pulled = await pullSave(SLOT);
-  if (!pulled.ok) {
-    // Expected when signed out; keep stats local-only until authenticated.
-    return;
-  }
-
-  const remoteRaw = pulled.data;
-  const remote =
-    remoteRaw == null
-      ? null
-      : isSudokuStatsV3(remoteRaw)
-        ? remoteRaw
-        : isSudokuStatsV2(remoteRaw)
-          ? migrateV2ToV3(remoteRaw)
-          : isSudokuStatsV1(remoteRaw)
-            ? migrateV1ToV3(remoteRaw, usePlayerStore.getState().deviceId ?? 'unknown')
-            : null;
-  if (remoteRaw != null && !remote) {
-    // Invalid remote stats; ignore rather than clobber local.
-    return;
-  }
-
-  const winner = remote ? mergeStatsV3(local, remote) : local;
-  if (winner !== local) {
-    try {
-      await writeLocalStats(winner);
-    } catch {
-      // Local storage unavailable; the merged document is still pushed below.
-    }
-  }
-
-  // Push whenever the merged document carries anything the remote row is missing.
-  // (Identity comparison cannot work here: mergeStatsV3 always returns a fresh object.)
-  if (!remote || statsV3NeedsPush(winner, remote)) {
-    await pushSave(SLOT, winner);
-  }
+  // Boot can run before auth resolves. Never upload the guest stats slot.
+  accountWritten(activeAccountId());
 }
 
+export function verifiedLegacyStats(raw: unknown): SudokuStatsV3 | null {
+  if (isSudokuStatsV3(raw)) return raw;
+  if (isSudokuStatsV2(raw)) return migrateV2ToV3(raw);
+  if (isSudokuStatsV1(raw)) return migrateV1ToV3(raw, 'unknown');
+  return null;
+}
+
+export function mergeAccountStats(owner: string, remote: unknown, legacy: SudokuStatsV3 | null) {
+  const operation = statsUpdateChain.then(async () => {
+    if (remote != null && !isSudokuStatsV3(remote)) throw new Error('Unrecognised account statistics.');
+    const local = await readStoredStats(owner);
+    let data = remote ? mergeStatsV3(local, remote) : local;
+    if (legacy) {
+      // A player may already have new offline totals on the same device.
+      // Keep the immutable v1 baseline separate from its v2 counters.
+      const devices = Object.fromEntries(Object.entries(legacy.devices).map(([id, value]) => ['v1:' + id, value]));
+      data = mergeStatsV3(data, { ...legacy, devices });
+    }
+    if (JSON.stringify(data) !== JSON.stringify(local)) {
+      const result = await saveService.local.write({ gameKey: GAME_KEY, slot: accountSlot(SLOT, owner), data });
+      if (!result.ok) throw new Error('Could not save account statistics.');
+    }
+    return data;
+  });
+  statsUpdateChain = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+export async function syncAccountStats(owner: string, remote: StoredValue | undefined,
+  legacy: SudokuStatsV3 | null, api: Pick<AccountTransport, 'compareAndSwap'>) {
+  const merged = await mergeAccountStats(owner, remote?.value, legacy);
+  if (!sameValue(remote?.value, merged)) await api.compareAndSwap('stats', remote?.revision ?? 0, merged);
+}
 

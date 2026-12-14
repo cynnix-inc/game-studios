@@ -83,7 +83,7 @@ test('pwa: app shell still renders after going offline', async ({ page, context 
   try {
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Free Play play' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'New Game' })).toBeVisible();
   } finally {
     await context.setOffline(false);
   }

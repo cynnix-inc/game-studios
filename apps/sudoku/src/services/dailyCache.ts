@@ -1,6 +1,8 @@
 import type { SaveService } from '@cynnix-studios/game-foundation';
 import { computeDailyCacheKeysToEvict, type DailyManifestV1, type DailyPayloadV1 } from '@cynnix-studios/sudoku-core';
 
+import { unfinishedDailyKeys } from './boardSlots';
+
 const GAME_KEY = 'sudoku';
 const DAILY_SLOT_PREFIX = 'daily:';
 const DAILY_INDEX_SLOT = 'daily:index';
@@ -115,6 +117,7 @@ export async function warmDailyCacheAndEvict(args: {
     if (!entry) continue;
 
     const payload = await args.fetchPayload(args.resolveUrl(entry.url));
+    if (payload.date_key !== dateKey) continue;
     await args.saveService.local.write({
       gameKey: GAME_KEY,
       slot,
@@ -125,7 +128,10 @@ export async function warmDailyCacheAndEvict(args: {
     await upsertDailyIndexForDateKey(args.saveService, dateKey);
   }
 
-  const evicted = await evictDailiesNotInKeepSet(args.saveService, args.keepDateKeys);
+  // Resume needs the original solution. Keep it available offline for unfinished
+  // archive games even once their date falls outside the rolling cache.
+  const paused = await unfinishedDailyKeys(args.saveService.local);
+  const evicted = await evictDailiesNotInKeepSet(args.saveService, [...args.keepDateKeys, ...paused]);
   return { downloaded, evicted };
 }
 

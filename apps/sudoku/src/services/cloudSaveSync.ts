@@ -1,24 +1,118 @@
-import { createSaveService, fetchWithTimeout, type GameSave } from '@cynnix-studios/game-foundation';
+import type { GameSave } from '@cynnix-studios/game-foundation';
 import { getLastNUtcDateKeys } from '@cynnix-studios/sudoku-core';
-import { getSupabasePublicEnv } from '@cynnix-studios/supabase';
 
 import { decideMainSaveSyncAction, type MainSaveSyncAction } from './authSyncPolicy';
-import { getAccessToken } from './auth';
-import { clearLocalStats } from './stats';
+import { activeAccountId, onAccountChanged, onAccountWrite } from './accountScope';
+import { accountTransport, sameValue, StaleRevision, type AccountSnapshot, type AccountTransport } from './accountSyncTransport';
+import { syncBoards } from './accountBoardSync';
+import { saveService } from './saves';
+import { mergeDailyResults } from './dailyCompletion';
+import { mergePersonalBests } from './personalBests';
+import { syncAccountStats, verifiedLegacyStats } from './stats';
+import { getAccountProgress, importAccountHistory, mergeAccountProgress } from './progression';
 
-const GAME_KEY = 'sudoku';
-const saveService = createSaveService();
+export type AccountSyncState = 'local' | 'pending' | 'saving' | 'confirmed' | 'unavailable';
+let syncState: AccountSyncState = 'local';
+let epoch = 0;
+let changes = 0;
+let task: Promise<void> | null = null;
+let timer: ReturnType<typeof setTimeout> | undefined;
+const observers = new Set<() => void>();
 
-export type CloudSaveSlot = 'main' | 'pending_daily_submissions';
+export function accountSyncState() { return syncState; }
+export function observeAccountSync(listener: () => void) {
+  observers.add(listener);
+  return () => { observers.delete(listener); };
+}
 
-const PENDING_SLOT: CloudSaveSlot = 'pending_daily_submissions';
+function setState(state: AccountSyncState) {
+  syncState = state;
+  observers.forEach((listener) => listener());
+}
 
-/**
- * Local-only marker recording which account the account-scoped local slots belong to.
- * Never uploaded.
- */
-const SYNC_OWNER_SLOT = 'sync_owner_v1';
+onAccountChanged(() => {
+  epoch++;
+  task = null;
+  clearTimeout(timer);
+  setState(activeAccountId() ? 'pending' : 'local');
+});
 
+export function listenForAccountWrites() {
+  const request = () => {
+    const owner = activeAccountId();
+    if (!owner) return;
+    changes++;
+    setState('pending');
+    clearTimeout(timer);
+    timer = setTimeout(() => { void syncSignedInSaveSlotsOnce(owner); }, 1_200);
+  };
+  const stopLocal = onAccountWrite(request);
+  return () => { stopLocal(); clearTimeout(timer); };
+}
+
+async function syncRecords(owner: string, snapshot: AccountSnapshot, api: AccountTransport) {
+  const { slots, legacy, daily } = snapshot;
+  const history = verifiedLegacyStats(legacy.stats);
+  const save = async (key: string, value: object) => {
+    const existing = slots[key];
+    if (!sameValue(existing?.value, value)) await api.compareAndSwap(key, existing?.revision ?? 0, value);
+  };
+  await syncAccountStats(owner, slots.stats, history, api);
+  await save('results', await mergeDailyResults(owner, slots.results?.value, daily));
+  await save('bests', await mergePersonalBests(owner, slots.bests?.value));
+  if (slots.progress) await mergeAccountProgress(owner, slots.progress.value);
+  await importAccountHistory(owner, history, daily);
+  await save('progress', await getAccountProgress(owner));
+}
+
+async function reconcile(owner: string) {
+  const api = await accountTransport(owner);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const snapshot = await api.snapshot();
+    try {
+      const ready = await syncBoards(saveService.local, owner, snapshot, api);
+      await syncRecords(owner, snapshot, api);
+      return ready;
+    } catch (error) {
+      if (!(error instanceof StaleRevision)) throw error;
+      // Another device committed first. Read again and reconcile against
+      // that version, never retry a stale write with an incremented number.
+    }
+  }
+  throw new Error('Account saves are changing on another device.');
+}
+
+export async function syncSignedInSaveSlotsOnce(owner: string, opts?: { force?: boolean }): Promise<void> {
+  if (activeAccountId() !== owner) return;
+  if (task) {
+    await task;
+    if (activeAccountId() !== owner || !opts?.force || syncState === 'confirmed') return;
+    if (task) return task;
+  }
+  clearTimeout(timer);
+  const start = changes;
+  const scope = epoch;
+  setState('saving');
+  task = reconcile(owner).then((ready) => {
+    if (scope !== epoch) return;
+    setState(ready && start === changes ? 'confirmed' : 'pending');
+  }, () => {
+    if (scope === epoch) setState('unavailable');
+  }).finally(() => {
+    if (scope !== epoch) return;
+    task = null;
+    // A new local change may have happened while a slow request was in
+    // flight. Coalesce it, even if the normal debounce has already fired.
+    if (changes !== start) {
+      clearTimeout(timer);
+      timer = setTimeout(() => { void syncSignedInSaveSlotsOnce(owner); }, 1_200);
+    }
+  });
+  return task;
+}
+
+// V1 data helpers remain available for inspecting older records. V2 never
+// applies the timestamp policy or uploads the unowned retry queue.
 type CloudSaveRow = {
   game_key: string;
   slot: string;
@@ -62,94 +156,6 @@ export function computeSlotSyncAction(args: {
     cloudUpdatedAtMs: comparableCloudUpdatedAtMs(args.cloud),
   });
 }
-
-function supabaseRestBaseUrl(): string {
-  const { url } = getSupabasePublicEnv();
-  return url.endsWith('/') ? url.slice(0, -1) : url;
-}
-
-function supabaseAnonKey(): string {
-  return getSupabasePublicEnv().anonKey;
-}
-
-function buildRestUrl(path: string, params: Record<string, string>): string {
-  const base = supabaseRestBaseUrl();
-  const u = new URL(`${base}${path.startsWith('/') ? '' : '/'}${path}`);
-  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
-  return u.toString();
-}
-
-async function restGetJson<T>(args: { url: string; token: string }): Promise<{ ok: true; data: T } | { ok: false; error: { code: string; message: string } }> {
-  try {
-    const res = await fetchWithTimeout(
-      args.url,
-      {
-        method: 'GET',
-        headers: {
-          apikey: supabaseAnonKey(),
-          accept: 'application/json',
-          authorization: `Bearer ${args.token}`,
-        },
-      },
-      { timeoutMs: 10_000, maxAttempts: 3, idempotent: true },
-    );
-    if (!res.ok) return { ok: false, error: { code: `http_${res.status}`, message: `HTTP ${res.status}` } };
-    const json = (await res.json()) as T;
-    return { ok: true, data: json };
-  } catch (e) {
-    return { ok: false, error: { code: 'network_error', message: e instanceof Error ? e.message : String(e) } };
-  }
-}
-
-async function fetchCloudSaveRow(slot: CloudSaveSlot, token: string): Promise<CloudSaveRow | null> {
-  const url = buildRestUrl('/rest/v1/saves', {
-    select: 'game_key,slot,data,updated_at',
-    game_key: `eq.${GAME_KEY}`,
-    slot: `eq.${slot}`,
-    limit: '1',
-  });
-
-  const res = await restGetJson<CloudSaveRow[]>({ url, token });
-  if (!res.ok) return null;
-  return res.data?.[0] ?? null;
-}
-
-async function upsertSaveToCloud(args: { slot: CloudSaveSlot; data: unknown; token: string }): Promise<{ ok: true } | { ok: false; error: { code: string; message: string } }> {
-  const base = process.env.EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL;
-  if (!base) return { ok: false, error: { code: 'missing_functions_url', message: 'Missing EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL' } };
-
-  try {
-    const res = await fetchWithTimeout(
-      `${base}/upsert-save`,
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${args.token}`,
-        },
-        body: JSON.stringify({
-          game_key: GAME_KEY,
-          slot: args.slot,
-          data: args.data,
-        }),
-      },
-      { timeoutMs: 10_000, maxAttempts: 1, idempotent: true },
-    );
-    if (!res.ok) return { ok: false, error: { code: `http_${res.status}`, message: `HTTP ${res.status}` } };
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: { code: 'network_error', message: e instanceof Error ? e.message : String(e) } };
-  }
-}
-
-// --- Pending daily submissions queue -------------------------------------------------
-//
-// This slot is a RETRY QUEUE of ranked daily scores, not a document. Syncing it with
-// last-writer-wins (as the other slots do) silently deletes queued scores: a device that
-// flushes its queue writes an EMPTY queue with a fresh timestamp, and any device whose queue
-// is "older" then has its unsent score replaced by that empty copy. Queues merge by union on
-// the idempotency key instead; re-sending an already-accepted entry is harmless because
-// submit-score is idempotent on client_submission_id.
 
 export type PendingDailySubmissionEntry = {
   utc_date: string;
@@ -211,167 +217,6 @@ export function mergePendingDailySubmissionsQueues(
   }
 
   return { byUtcDate };
-}
-
-function queuesEqual(a: PendingDailySubmissionsQueue | null, b: PendingDailySubmissionsQueue | null): boolean {
-  if (!a || !b) return false;
-  const aKeys = Object.keys(a.byUtcDate).sort();
-  const bKeys = Object.keys(b.byUtcDate).sort();
-  if (aKeys.length !== bKeys.length) return false;
-  for (let i = 0; i < aKeys.length; i++) {
-    const key = aKeys[i]!;
-    if (key !== bKeys[i]) return false;
-    if (a.byUtcDate[key]!.client_submission_id !== b.byUtcDate[key]?.client_submission_id) return false;
-  }
-  return true;
-}
-
-const EMPTY_QUEUE: PendingDailySubmissionsQueue = { byUtcDate: {} };
-
-async function syncPendingDailySubmissionsSlot(token: string): Promise<void> {
-  const localSave = await saveService.local.read<object>(GAME_KEY, PENDING_SLOT);
-  const cloudRow = await fetchCloudSaveRow(PENDING_SLOT, token);
-
-  const local = parsePendingDailySubmissionsQueue(localSave?.data);
-  const cloud = parsePendingDailySubmissionsQueue(cloudRow?.data);
-
-  // A cloud row we cannot parse is left untouched rather than overwritten.
-  if (cloudRow && !cloud) return;
-  if (!localSave && !cloudRow) return;
-
-  const merged = mergePendingDailySubmissionsQueues(local ?? EMPTY_QUEUE, cloud ?? EMPTY_QUEUE);
-
-  if (!queuesEqual(merged, local)) {
-    // Re-read immediately before writing: a concurrent flush may have enqueued or removed
-    // entries during the network round-trip. Union again so nothing is dropped.
-    const fresh = parsePendingDailySubmissionsQueue(
-      (await saveService.local.read<object>(GAME_KEY, PENDING_SLOT))?.data,
-    );
-    const finalLocal = mergePendingDailySubmissionsQueues(merged, fresh ?? EMPTY_QUEUE);
-    await saveService.local.write({
-      gameKey: GAME_KEY,
-      slot: PENDING_SLOT,
-      data: { ...finalLocal, clientUpdatedAtMs: Date.now() },
-    });
-  }
-
-  if (!queuesEqual(merged, cloud)) {
-    // Stamp a fresh clientUpdatedAtMs so the server's last-writer-wins upsert accepts the union.
-    await upsertSaveToCloud({ slot: PENDING_SLOT, data: { ...merged, clientUpdatedAtMs: Date.now() }, token });
-  }
-}
-
-// --- Account ownership of local data --------------------------------------------------
-
-function readOwnerUserId(data: unknown): string | null {
-  if (!isObject(data)) return null;
-  const v = data.userId;
-  return typeof v === 'string' && v.length > 0 ? v : null;
-}
-
-async function getLocalDataOwnerUserId(): Promise<string | null> {
-  const saved = await saveService.local.read<object>(GAME_KEY, SYNC_OWNER_SLOT);
-  return readOwnerUserId(saved?.data);
-}
-
-async function setLocalDataOwnerUserId(userId: string): Promise<void> {
-  await saveService.local.write({ gameKey: GAME_KEY, slot: SYNC_OWNER_SLOT, data: { userId } });
-}
-
-/**
- * Drop the account-scoped local data (in-progress save, queued daily scores, stats).
- *
- * Called on sign-out and whenever a different account signs in on this device, so account B never
- * inherits — or uploads — account A's puzzle, play history, or queued leaderboard scores.
- * Deliberately keeps device-scoped data (settings, cached daily puzzles) and keeps the ownership
- * marker, so anything the app writes after sign-out is still attributed to the account that wrote it.
- */
-export async function clearLocalAccountScopedData(): Promise<void> {
-  const steps: Array<Promise<void>> = [
-    saveService.local.clear(GAME_KEY, 'main'),
-    saveService.local.clear(GAME_KEY, PENDING_SLOT),
-    clearLocalStats(),
-  ];
-  // Best-effort: one unwritable slot must not abort the rest of the cleanup.
-  await Promise.all(steps.map((p) => p.catch(() => undefined)));
-}
-
-let syncInFlight: Promise<void> | null = null;
-let lastSyncedUserId: string | null = null;
-let lastSyncedAtMs: number | null = null;
-
-export async function syncSignedInSaveSlotsOnce(userId: string, opts?: { force?: boolean }): Promise<void> {
-  if (syncInFlight) return syncInFlight;
-
-  const force = Boolean(opts?.force);
-  const MIN_INTERVAL_MS = 30_000;
-  if (!force && lastSyncedUserId === userId && lastSyncedAtMs != null && Date.now() - lastSyncedAtMs < MIN_INTERVAL_MS) return;
-
-  syncInFlight = (async () => {
-    try {
-      const token = await getAccessToken();
-      if (!token) return;
-
-      // Data left on this device by a DIFFERENT account must never be pushed into this one.
-      // (An owner of `null` is guest data, which is intentionally carried into the account.)
-      const owner = await getLocalDataOwnerUserId();
-      if (owner && owner !== userId) await clearLocalAccountScopedData();
-      if (owner !== userId) await setLocalDataOwnerUserId(userId);
-
-      // Sync main + pending submissions (best-effort). Failures are non-fatal.
-      const slots: CloudSaveSlot[] = ['main', PENDING_SLOT];
-      for (const slot of slots) {
-        if (slot === PENDING_SLOT) {
-          // A retry queue must be merged, never last-writer-wins replaced.
-          await syncPendingDailySubmissionsSlot(token);
-          continue;
-        }
-
-        const local = await saveService.local.read<object>(GAME_KEY, slot);
-        const cloud = await fetchCloudSaveRow(slot, token);
-        const action = computeSlotSyncAction({ local, cloud });
-
-        if (action === 'push') {
-          if (!local) continue;
-          await upsertSaveToCloud({ slot, data: local.data, token });
-          continue;
-        }
-
-        if (action === 'pull') {
-          if (!cloud) continue;
-          // Preserve clientUpdatedAtMs if present in cloud data.
-          await saveService.local.write({
-            gameKey: GAME_KEY,
-            slot,
-            data: cloud.data as object,
-          });
-          continue;
-        }
-      }
-
-      lastSyncedUserId = userId;
-      lastSyncedAtMs = Date.now();
-    } finally {
-      syncInFlight = null;
-    }
-  })();
-
-  return syncInFlight;
-}
-
-export async function migrateGuestLocalSavesToCloud(args: { token: string }): Promise<void> {
-  // Best-effort: push the two relevant local slots to cloud.
-  const slots: CloudSaveSlot[] = ['main', PENDING_SLOT];
-  for (const slot of slots) {
-    if (slot === PENDING_SLOT) {
-      // Union the guest's queued scores with the account's, instead of replacing the account's.
-      await syncPendingDailySubmissionsSlot(args.token);
-      continue;
-    }
-    const local = await saveService.local.read<object>(GAME_KEY, slot);
-    if (!local) continue;
-    await upsertSaveToCloud({ slot, data: local.data, token: args.token });
-  }
 }
 
 

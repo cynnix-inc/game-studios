@@ -19,7 +19,7 @@ async function loadDefaultStorage(): Promise<SaveStorage> {
 
 export type SaveService = {
   local: {
-    read<T extends object>(gameKey: string, slot?: string): Promise<GameSave<T> | null>;
+    read<T extends object>(gameKey: string, slot?: string, options?: { strict?: boolean }): Promise<GameSave<T> | null>;
     write<T extends object>(save: Omit<GameSave<T>, 'updatedAtMs'>): Promise<SaveWriteResult>;
     clear(gameKey: string, slot?: string): Promise<void>;
   };
@@ -34,7 +34,7 @@ function makeKey(gameKey: string, slot: string) {
   return `cynnix.save.${gameKey}.${slot}`;
 }
 
-export function createSaveService(opts?: { storage?: SaveStorage }): SaveService {
+export function createSaveService(opts?: { storage?: SaveStorage; strictReads?: boolean }): SaveService {
   let storagePromise: Promise<SaveStorage> | undefined;
   const getStorage = async () => {
     if (opts?.storage) return opts.storage;
@@ -44,22 +44,30 @@ export function createSaveService(opts?: { storage?: SaveStorage }): SaveService
 
   return {
     local: {
-      async read<T extends object>(gameKey: string, slot = 'main') {
-        // Reads must fail soft: a corrupt or unreadable value must never brick boot,
-        // stats recording, or resume. Callers all handle `null` with safe defaults.
+      async read<T extends object>(gameKey: string, slot = 'main', options?: { strict?: boolean }) {
+        // Caches can still fail soft. A read-modify-write operation must
+        // distinguish an absent slot from blocked or damaged storage.
+        const strict = opts?.strictReads || options?.strict;
         const key = makeKey(gameKey, slot);
         let storage: SaveStorage;
         let raw: string | null;
         try {
           storage = await getStorage();
           raw = await storage.getItem(key);
-        } catch {
+        } catch (error) {
+          if (strict) throw error;
           return null;
         }
-        if (!raw) return null;
+        if (raw === null || (!strict && !raw)) return null;
         try {
-          return JSON.parse(raw) as GameSave<T>;
-        } catch {
+          const saved = JSON.parse(raw) as GameSave<T>;
+          if (strict && (!saved || saved.gameKey !== gameKey || saved.slot !== slot ||
+            !Number.isFinite(saved.updatedAtMs) || !saved.data || typeof saved.data !== 'object')) {
+            throw new Error('Unrecognised save format.');
+          }
+          return saved;
+        } catch (error) {
+          if (strict) throw error;
           // Corrupt/truncated value (e.g. AsyncStorage truncation on process kill).
           // Drop it so the slot can self-heal on the next write instead of throwing forever.
           try {

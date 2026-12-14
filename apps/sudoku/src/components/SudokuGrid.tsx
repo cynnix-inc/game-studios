@@ -40,6 +40,7 @@ import {
 } from '../ultimate/screens/game/diagonalLine';
 import { windowShadeOpacity } from '../ultimate/screens/game/windowTint';
 import { highlightFactor, scaledHighlightColors } from '../ultimate/screens/game/highlightStrength';
+import type { LogicHintStep } from '../ultimate/screens/game/logicHint';
 
 /**
  * Sudoku X diagonals are drawn as thin corner-to-corner line segments in the
@@ -91,6 +92,9 @@ function Cell({
   value,
   notes,
   notesAreHint,
+  tabStop,
+  logicCue,
+  eliminated,
   selected,
   highlightRowCol,
   highlightBox,
@@ -123,6 +127,9 @@ function Cell({
   value: number;
   notes?: ReadonlySet<number>;
   notesAreHint?: boolean;
+  tabStop: boolean;
+  logicCue?: 'focus' | 'evidence' | 'target';
+  eliminated?: readonly number[];
   selected: boolean;
   highlightRowCol: boolean;
   highlightBox: boolean;
@@ -198,6 +205,12 @@ function Cell({
             : baseBg;
 
   const digitColor = isWrongEntry ? board.errorDigit : given ? board.digitGiven : board.digitUser;
+  const hintColor = makeTheme.accentWarm;
+  const description = [
+    isWrongEntry ? 'Check this entry' : isConflictPeer ? 'Conflicting clue' : '',
+    logicCue === 'focus' ? 'Logic hint focus' : logicCue === 'evidence' ? 'Logic hint evidence' : '',
+    eliminated?.length ? 'Rule out ' + eliminated.join(', ') : '',
+  ].filter(Boolean).join('. ');
 
   // True when the background above carries a game-state look (error, conflict peer, selection,
   // same-digit or peer highlight). Window shading is only ever painted on state-free cells —
@@ -212,11 +225,19 @@ function Cell({
   const cageSumFontSize = Math.max(10, Math.round(cellSize * 0.28));
   const cageNotchW = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.62 * String(cageSum).length) + 4;
   const cageNotchH = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.95);
+  // Align the main digits across a Killer row even when only some cells
+  // carry a total. The usable text area stays clear of the dashed edge.
+  const digitInset = cageEdges ? Math.round(cageSumFontSize * 0.75) : 0;
+  const digitSize = Math.min(numberFontSize, Math.round((cellSize - digitInset) * 0.85));
+  const noteSize = Math.min(noteFontSize, Math.floor((cellSize - cageNotchH - 2) / 3));
 
   return (
     <Pressable
       onPress={onPress}
+      tabIndex={tabStop ? 0 : -1}
       accessibilityRole="button"
+      accessibilityHint={description || undefined}
+      {...(Platform.OS === 'web' && description ? { 'aria-description': description } : {})}
       // The accessible name replaces the rendered digit for assistive tech, so it has to carry the
       // full state of the cell (value/emptiness, notes, given vs entered, conflict, selection).
       // The variant phrases are appended rather than baked into buildCellAccessibilityLabel so the
@@ -437,16 +458,32 @@ function Cell({
           </Svg>
         </View>
       ) : null}
-      {/* Selection: inset 2px accent ring (drawn as an overlay so minor lines stay intact). */}
-      {selected ? (
+      {/* A solid square marks selection. Rounded corners distinguish a hint
+          even with colour removed. Only the solver's own cells get a cue. */}
+      {selected || logicCue ? (
         <View
           pointerEvents="none"
-          style={{ position: 'absolute', inset: 0, borderWidth: 2, borderColor: board.selectionRing }}
+          style={{
+            position: 'absolute', inset: 0,
+            borderWidth: logicCue && !selected ? 1 : 2,
+            borderRadius: logicCue ? Math.max(5, Math.round(cellSize * 0.18)) : 0,
+            borderStyle: logicCue === 'target' ? 'dashed' : 'solid',
+            borderColor: logicCue ? hintColor : board.selectionRing,
+          }}
         />
+      ) : null}
+      {/* A bar under the entered digit, a dot beside a clashing clue. */}
+      {hasConflict ? (
+        <View pointerEvents="none" style={{
+          position: 'absolute', backgroundColor: board.errorDigit, borderRadius: 4,
+          ...(isWrongEntry
+            ? { width: Math.round(cellSize * 0.42), height: 2, bottom: 3 }
+            : { width: 5, height: 5, right: 3, top: 3 }),
+        }} />
       ) : null}
       {value === 0 ? (
         notes && notes.size > 0 ? (
-          <View style={{ position: 'absolute', inset: 0, flexDirection: 'row', flexWrap: 'wrap' }}>
+          <View style={{ position: 'absolute', inset: 1, top: cageNotchH || 1, flexDirection: 'row', flexWrap: 'wrap' }}>
             {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => (
               <View
                 key={n}
@@ -461,10 +498,10 @@ function Cell({
                 <MakeText
                   tone="muted"
                   style={{
-                    fontSize: noteFontSize,
-                    // Make web uses line-height: 1 for notes.
-                    lineHeight: noteFontSize,
-                    color: notesAreHint ? board.digitHint : board.note,
+                    fontSize: noteSize,
+                    lineHeight: noteSize,
+                    color: eliminated?.includes(n) ? hintColor : notesAreHint ? board.digitHint : board.note,
+                    textDecorationLine: eliminated?.includes(n) ? 'line-through' : 'none',
                     fontVariant: ['tabular-nums'],
                   }}
                 >
@@ -480,8 +517,9 @@ function Cell({
         <MakeText
           weight={given ? 'bold' : 'semibold'}
           style={{
-            fontSize: numberFontSize,
-            lineHeight: Math.round(numberFontSize * 1.1),
+            fontSize: digitSize,
+            lineHeight: Math.round(digitSize * 1.1),
+            marginTop: digitInset,
             color: digitColor,
             fontVariant: ['tabular-nums'],
           }}
@@ -496,6 +534,7 @@ function Cell({
 type InputMeta = { autoAdvanceDirection?: 'forward' | 'backward' };
 
 export function SudokuGrid({
+  keyboardScope,
   puzzle,
   givensMask,
   variant = 'classic',
@@ -509,12 +548,14 @@ export function SudokuGrid({
   cellSizePx,
   autoCandidatesEnabled,
   hintCandidates,
+  logicHint,
   showConflicts,
   flashCell,
   errorCells,
   highlightContrast,
   highlightAssistance,
   onSelectCell,
+  onNavigateCell,
   onDigit,
   onClear,
   onToggleNotesMode,
@@ -558,6 +599,7 @@ export function SudokuGrid({
    * Hint affordance (Make: Assist) to show candidates for a single cell without mutating notes.
    */
   hintCandidates?: { cell: number; candidates: ReadonlySet<number> } | null;
+  logicHint?: LogicHintStep;
   /**
    * When enabled, show Make-style red conflict highlights for duplicate values.
    */
@@ -587,7 +629,11 @@ export function SudokuGrid({
    * When false, disables row/col/box/same-number highlights (selection still shows).
    */
   highlightAssistance?: boolean;
+  /** Include sibling controls in keyboard play. Null suspends input under a dialog. */
+  keyboardScope?: React.RefObject<View | null> | null;
   onSelectCell: (i: number) => void;
+  /** Arrow navigation must not place a locked digit like a tap would. */
+  onNavigateCell?: (i: number) => void;
   onDigit?: (d: Digit, meta?: InputMeta) => void;
   onClear?: () => void;
   onToggleNotesMode?: () => void;
@@ -598,6 +644,7 @@ export function SudokuGrid({
   const [active, setActive] = useState(false);
   const [focusRing, setFocusRing] = useState(false);
   const pointerDownRef = React.useRef(false);
+  const boardRef = React.useRef<View>(null);
   const { theme: makeTheme } = useMakeTheme();
   const highlights = React.useMemo(() => computeGridHighlights({ puzzle, selectedIndex }), [puzzle, selectedIndex]);
 
@@ -616,9 +663,9 @@ export function SudokuGrid({
   const boardSize = 9 * cellSize + 2 * outerPad + 2 * majorGap;
 
   const digitScale = (uiSizing?.digitSizePct ?? 100) / 100;
-  // Make parity: base digit size is ~40% of cell size at default, then scaled by digitSizePct.
+  // Leave room for small cage totals while making the main numbers legible on phones.
   // Cap high values so very large digits never overlap cell borders.
-  const numberFontSize = Math.max(12, Math.round(Math.min(cellSize * 0.72, cellSize * 0.4 * digitScale)));
+  const numberFontSize = Math.max(12, Math.round(Math.min(cellSize * 0.72, cellSize * (variant === 'killer' ? 0.47 : 0.54) * digitScale)));
 
   // Make parity: notes scale as a percentage of the sub-cell size (not a simple multiplier).
   // noteSizePct is one of 120/160/200/250/300 (XS..XL). Make maps 100→50% .. 300→90%.
@@ -671,7 +718,7 @@ export function SudokuGrid({
 
       preventDefault?.();
       switch (action.type) {
-        // Esc: close-only (modal/overlay) per PRD 7.2. If nothing is open, this is a no-op.
+        // Let the host decide whether to dismiss guidance or pause.
         case 'escape':
           onEscape?.();
           return;
@@ -691,19 +738,30 @@ export function SudokuGrid({
           onClear?.();
           return;
         case 'select':
-          onSelectCell(action.index);
+          (onNavigateCell ?? onSelectCell)(action.index);
+          if (Platform.OS === 'web') {
+            const board = boardRef.current as unknown as HTMLElement | null;
+            board?.querySelectorAll<HTMLElement>('[role="button"]')[action.index]?.focus();
+          }
           return;
       }
     },
-    [onClear, onDigit, onEscape, onRedo, onSelectCell, onToggleNotesMode, onUndo, selectedIndex],
+    [onClear, onDigit, onEscape, onRedo, onSelectCell, onNavigateCell, onToggleNotesMode, onUndo, selectedIndex],
   );
 
   useEffect(() => {
-    if (!active && !focusRing) return;
+    if (keyboardScope === null || (!keyboardScope && !active && !focusRing)) return;
     if (Platform.OS !== 'web') return;
     if (typeof window === 'undefined') return;
 
     function onKeyDown(e: KeyboardEvent) {
+      if (e.isComposing || e.defaultPrevented || (e.repeat && !e.key.startsWith('Arrow'))) return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName))) return;
+      if (keyboardScope && !active && !focusRing) {
+        const scope = keyboardScope.current as unknown as HTMLElement | null;
+        // A dismissed hint or a consumed Redo control returns focus to body.
+        if (e.target !== document.body && (!(e.target instanceof Node) || !scope?.contains(e.target))) return;
+      }
       // NOTE: keeping this local allows keyboard support without relying on react-native-web specific props.
       handleKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey }, () =>
         e.preventDefault(),
@@ -712,11 +770,12 @@ export function SudokuGrid({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, focusRing, handleKey]);
+  }, [active, focusRing, handleKey, keyboardScope]);
 
   return (
     <Pressable
-      focusable
+      ref={boardRef}
+      tabIndex={-1}
       accessibilityLabel={
         variant === 'sudoku-x' ? 'Sudoku X grid' : variant === 'windoku' ? 'Windoku grid' : 'Sudoku grid'
       }
@@ -728,7 +787,7 @@ export function SudokuGrid({
           : variant === 'windoku'
             ? 'Windoku: four extra shaded 3 by 3 boxes must each contain 1 through 9, in addition to the usual rows, columns and boxes. '
             : ''
-      }Use arrow keys to move between cells. Use number keys 1 through 9 to enter. Use Backspace or Delete to clear. Notes mode is ${notesMode ? 'on' : 'off'}.`}
+      }Use arrow keys to move between cells. Use number keys 1 through 9 to enter. Use Backspace or Delete to clear. N toggles notes, U undoes, R redoes. Notes mode is ${notesMode ? 'on' : 'off'}.`}
       onFocus={() => {
         // RN-web may focus this wrapper on pointer click; emulate focus-visible by only
         // showing the ring when focus did not originate from a pointer down.
@@ -752,7 +811,6 @@ export function SudokuGrid({
       style={() => ({
         alignItems: 'center',
         alignSelf: 'center',
-        // Avoid double frames: the outer board card shell now provides the border/blur/padding.
         // Keep focus indication on web via outline to avoid layout shifts.
         ...(Platform.OS === 'web'
           ? ({
@@ -823,11 +881,16 @@ export function SudokuGrid({
                             i={i}
                             value={v}
                             notes={notesToShow}
+                            tabStop={i === (selectedIndex ?? 0)}
                             notesAreHint={inlineHintCandidates != null && notesToShow === inlineHintCandidates}
+                            logicCue={logicHint?.focusCell === i ? 'focus' : logicHint?.cells.includes(i) ? 'evidence' :
+                              logicHint?.eliminations?.[i]?.length ? 'target' : undefined}
+                            eliminated={logicHint?.eliminations?.[i]}
                             selected={selectedIndex === i}
-                            highlightRowCol={effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
-                            highlightBox={effectiveHighlightAssistance && selectedIndex != null && highlights.box.has(i)}
-                            highlightSameValue={effectiveHighlightAssistance && selectedIndex != null && highlights.sameValue.has(i)}
+                            highlightRowCol={logicHint ? !!logicHint.support?.includes(i) :
+                              effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
+                            highlightBox={!logicHint && effectiveHighlightAssistance && selectedIndex != null && highlights.box.has(i)}
+                            highlightSameValue={!logicHint && effectiveHighlightAssistance && selectedIndex != null && highlights.sameValue.has(i)}
                             hasConflict={!!conflicts?.has(i) || flashCell === i || !!errorCells?.has(i)}
                             isRightEdge={isRightEdge}
                             isBottomEdge={isBottomEdge}

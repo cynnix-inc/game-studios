@@ -115,10 +115,23 @@ export type MyLeaderboardName =
   | { ok: true; playerId: string | null; name: string | null }
   | { ok: false; error: ServiceError };
 
-export async function getMyLeaderboardName(): Promise<MyLeaderboardName> {
+export async function getMyLeaderboardName(expectedUserId?: string): Promise<MyLeaderboardName> {
   const ctx = await getAuthedContext();
   if (!ctx.ok) return ctx;
+  if (expectedUserId && ctx.userId !== expectedUserId) return { ok: false, error: { code: 'account_changed', message: 'Account changed' } };
   return await fetchPlayerRow(ctx);
+}
+
+/** A read-only projection. Only the server can confirm a new player's first name. */
+export async function previewLeaderboardName(userId: string): Promise<string | null> {
+  const current = await getMyLeaderboardName(userId);
+  if (!current.ok) return null;
+  if (current.name && !isAutoAssignedName(current.name)) return 'Public name · ' + current.name;
+  const { getSessionIdentity } = await import('./auth');
+  const identity = await getSessionIdentity();
+  if (identity?.userId !== userId) return null;
+  const name = deriveDefaultLeaderboardName(identity);
+  return name ? 'Expected public name · ' + name : 'A player name will be assigned for rankings.';
 }
 
 async function fetchPlayerRow(ctx: { token: string; userId: string }): Promise<MyLeaderboardName> {
@@ -151,7 +164,7 @@ export type SetLeaderboardNameResult =
     }
   | { ok: false; error: ServiceError };
 
-export async function setMyLeaderboardName(rawName: string): Promise<SetLeaderboardNameResult> {
+export async function setMyLeaderboardName(rawName: string, expectedUserId?: string): Promise<SetLeaderboardNameResult> {
   const normalized = normalizeDisplayName(rawName);
   if (!normalized.ok) {
     return {
@@ -169,6 +182,7 @@ export async function setMyLeaderboardName(rawName: string): Promise<SetLeaderbo
   const ctx = await getAuthedContext();
   if (!ctx.ok) return ctx;
 
+  if (expectedUserId && ctx.userId !== expectedUserId) return { ok: false, error: { code: 'account_changed', message: 'Account changed' } };
   // The players row is created server-side on first score submission; a client cannot (and
   // should not) create one. Without it there is nothing on any leaderboard to rename yet.
   const current = await fetchPlayerRow(ctx);
@@ -228,22 +242,23 @@ export async function setMyLeaderboardName(rawName: string): Promise<SetLeaderbo
  * screen loads. Fail-soft everywhere: any error just means the pseudonym survives until the
  * next opportunity.
  */
-export async function ensureDefaultLeaderboardName(): Promise<
+export async function ensureDefaultLeaderboardName(expectedUserId?: string): Promise<
   | { applied: true; name: string }
   | { applied: false; reason: 'kept_custom' | 'no_player_row' | 'nothing_derivable' | 'error'; name?: string | null }
 > {
   try {
-    const current = await getMyLeaderboardName();
+    const current = await getMyLeaderboardName(expectedUserId);
     if (!current.ok) return { applied: false, reason: 'error' };
     if (!current.playerId) return { applied: false, reason: 'no_player_row' };
     if (!isAutoAssignedName(current.name)) return { applied: false, reason: 'kept_custom', name: current.name };
 
     const { getSessionIdentity } = await import('./auth');
     const identity = await getSessionIdentity();
+    if (expectedUserId && identity?.userId !== expectedUserId) return { applied: false, reason: 'error' };
     const derived = deriveDefaultLeaderboardName(identity ?? {});
     if (!derived) return { applied: false, reason: 'nothing_derivable', name: current.name };
 
-    const res = await setMyLeaderboardName(derived);
+    const res = await setMyLeaderboardName(derived, expectedUserId);
     if (!res.ok) return { applied: false, reason: 'error', name: current.name };
     return { applied: true, name: res.name };
   } catch {

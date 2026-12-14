@@ -231,6 +231,11 @@ describe('digits stay readable on every ground they can land on', () => {
     }
   });
 
+  it.each(THEME_NAMES)('%s keeps wrong entries readable on their error background', (name) => {
+    const { errorDigit, errorCell } = makeThemes[name].board;
+    expect(ratio(errorDigit, errorCell)).toBeGreaterThanOrEqual(TEXT_FLOOR);
+  });
+
   it.each(THEME_NAMES)('%s keeps the digits the player typed readable everywhere', (name) => {
     for (const ground of groundsFor(name)) {
       if (KNOWN_GAPS.includes(`${name}/typed/${ground.name}`)) continue;

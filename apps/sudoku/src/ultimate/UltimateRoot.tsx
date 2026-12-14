@@ -1,38 +1,44 @@
 import React from 'react';
-import { AppState, Platform, View } from 'react-native';
+import { AppState, Modal, Platform, View } from 'react-native';
 
 import { theme } from '@cynnix-studios/ui';
 
+import { getRunTimerElapsedMs, nowUtcDateKey } from '@cynnix-studios/sudoku-core';
+import { MakeButton } from '../components/make/MakeButton';
+import { MakeCard } from '../components/make/MakeCard';
 import { MakeScreen } from '../components/make/MakeScreen';
 import { MakeText } from '../components/make/MakeText';
 import { initialUltimateNavState, ultimateNavReducer, type UltimateNavState } from './navigation/UltimateNavState';
-import { usePlayerStore } from '../state/usePlayerStore';
+import { countMoves, usePlayerStore } from '../state/usePlayerStore';
 import { UltimateAuthModal } from './components/UltimateAuthModal';
 import { UltimateFreePlaySetupScreen } from './screens/FreePlaySetupScreen';
-import { UltimateVariantSelectScreen } from './screens/VariantSelectScreen';
+import { isSupabaseConfigured } from '../services/backendConfig';
+import { activeAccountId } from '../services/accountScope';
+import { releaseBoard } from '../services/boardSlots';
+import { SaveConflictModal, confirmBoardOpen } from './components/SaveRecovery';
 import { UltimateDailyChallengesScreen } from './screens/DailyChallengesScreen';
+import { PracticeScreen } from './screens/PracticeScreen';
+import { readChallengeDay } from './screens/game/dailyShareText';
+import { normalizePlayVariant, type PlayVariant } from './screens/game/variantRules';
 import { UltimateGameScreen } from './screens/GameScreen';
 import { UltimateLeaderboardScreen } from './screens/LeaderboardScreen';
 import { UltimateProfileScreen } from './screens/ProfileScreen';
 import { UltimateSettingsScreen } from './screens/SettingsScreen';
 import { UltimateStatsScreen } from './screens/StatsScreen';
 import { UltimateMenuScreen } from './screens/MenuScreen';
-import { readLocalInProgressSave, writeLocalSave } from '../services/saves';
+import { shouldClearStoreRunStatsFlag, variantShortLabel } from './screens/menuModel';
+import { recordRunAbandoned } from '../services/stats';
+import type { LastFreePlaySetup } from '../services/lastFreePlaySetup';
+import { loadLocalSave, readLocalInProgressSave, writeLocalSave, type InProgressSaveV1 } from '../services/saves';
 import { syncSignedInSaveSlotsOnce } from '../services/cloudSaveSync';
 import { useDevModeStore } from '../state/useDevModeStore';
 import { isDevToolsAllowed } from '../services/runtimeEnv';
 import { UltimateDeveloperMenuOverlay } from './components/UltimateDeveloperMenuOverlay';
-import { PwaInstallHint } from './components/pwa/PwaInstallHint';
 import { OnboardingIntroScreen } from './screens/onboarding/OnboardingIntroScreen';
 import { readOnboardingEnv, shouldShowIntro } from './screens/onboarding/introGate';
-import { readOnboardingFlags, readOnboardingFlagsWebSync, writeOnboardingFlags } from './screens/onboarding/onboardingFlags';
+import { readOnboardingFlagsWebSync, writeOnboardingFlags } from './screens/onboarding/onboardingFlags';
+import { PwaInstallHint } from './components/pwa/PwaInstallHint';
 
-/**
- * Design-faithful container for the Figma Make UI.
- *
- * This is intentionally a single-screen state machine (matching Make `App.tsx`),
- * not tab navigation. Individual screens will be ported into `src/ultimate/**`.
- */
 export function UltimateRoot() {
   // Hidden Developer Menu toggle: Ctrl+Alt+D (web only). Was Ctrl+Shift+D (Make parity),
   // but Chrome/Edge reserve that for "bookmark all tabs" and win over the page handler.
@@ -58,19 +64,30 @@ export function UltimateRoot() {
   const profile = usePlayerStore((s) => s.profile);
   const newPuzzle = usePlayerStore((s) => s.newPuzzle);
   const loadDaily = usePlayerStore((s) => s.loadDaily);
-  const loadTodayDaily = usePlayerStore((s) => s.loadTodayDaily);
   const restoreDailyProgressFromSave = usePlayerStore((s) => s.restoreDailyProgressFromSave);
 
+  const [linkedDay] = React.useState(() =>
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? readChallengeDay(window.location.search, nowUtcDateKey(Date.now()))
+      : null,
+  );
+  const [selectedDay, setSelectedDay] = React.useState(linkedDay);
+  const [practice, setPractice] = React.useState<PlayVariant | null>(null);
   const [state, dispatch] = React.useReducer(ultimateNavReducer, initialUltimateNavState, (base) => {
     // Test-only: allow Playwright visual snapshot runs to force a specific screen/state.
     // This is used exclusively by `apps/sudoku/e2e/visual/**`.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
-    if (!g || g.__VISUAL_TEST__ !== true) return base;
+    if (!g || g.__VISUAL_TEST__ !== true) return linkedDay ? { ...base, screen: 'dailyChallenges' as const } : base;
     const override = (g.__VISUAL_ULTIMATE_STATE__ ?? null) as Partial<UltimateNavState> | null;
     if (!override) return base;
     return { ...base, ...override };
   });
+
+  const showDay = (screen: 'leaderboard' | 'dailyChallenges', dateKey: string) => {
+    setSelectedDay(dateKey);
+    dispatch({ type: 'NAVIGATE', screen });
+  };
 
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -78,35 +95,34 @@ export function UltimateRoot() {
     return () => clearInterval(t);
   }, []);
 
-  // First-run intro gate. Web reads its flag synchronously so the very first
-  // paint is already the intro (no menu flash); native storage is async, so it
-  // hydrates in the effect below. shouldShowIntro also keeps the intro out of
-  // every e2e/visual harness run (see screens/onboarding/introGate.ts).
-  const [introVisible, setIntroVisible] = React.useState<boolean>(() => {
-    if (Platform.OS !== 'web') return false;
-    return shouldShowIntro({ hasSeenIntro: readOnboardingFlagsWebSync().hasSeenIntro, env: readOnboardingEnv() });
+  // The optional guide can be reopened from Settings. The first visit goes straight to Home.
+  const [guide, setGuide] = React.useState(() => {
+    const env = readOnboardingEnv();
+    return env.forceIntro && shouldShowIntro({ env, hasSeenIntro: readOnboardingFlagsWebSync().hasSeenIntro });
   });
-  React.useEffect(() => {
-    if (Platform.OS === 'web') return;
-    let cancelled = false;
-    void (async () => {
-      const flags = await readOnboardingFlags();
-      if (cancelled) return;
-      if (shouldShowIntro({ hasSeenIntro: flags.hasSeenIntro, env: readOnboardingEnv() })) setIntroVisible(true);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  const dismissIntro = React.useCallback(() => {
-    setIntroVisible(false);
-    // Best-effort persistence (writeOnboardingFlags never throws): if storage is
-    // broken the player simply sees the intro again next launch — still skippable.
+  const dismissGuide = () => {
+    setGuide(false);
     void writeOnboardingFlags({ hasSeenIntro: true });
-  }, []);
+    dispatch({ type: 'NAVIGATE', screen: 'menu' });
+  };
+  const boardOwner = React.useRef<string | null>(activeAccountId());
+  const ownsBoard = () => boardOwner.current === activeAccountId();
+  const launchPending = React.useRef(false);
+  const launch = async (action: () => Promise<unknown>) => {
+    if (launchPending.current) return;
+    launchPending.current = true;
+    setDailyLoadError(null);
+    try {
+      await action();
+    } catch {
+      releaseBoard();
+      readFailed();
+    } finally {
+      launchPending.current = false;
+    }
+  };
 
-  // Daily is online-only: when the payload fetch fails we must NOT navigate into the game
-  // (the store would still hold the previous run's board). Stay put and surface an error.
+  // Show load and save errors without replacing the player's board.
   const [dailyLoadError, setDailyLoadError] = React.useState<string | null>(null);
   React.useEffect(() => {
     if (!dailyLoadError) return;
@@ -114,14 +130,133 @@ export function UltimateRoot() {
     return () => clearTimeout(t);
   }, [dailyLoadError]);
 
-  const dailyReadyOrShowError = React.useCallback((): boolean => {
-    if (usePlayerStore.getState().dailyLoad.status === 'ready') {
-      setDailyLoadError(null);
-      return true;
+  const [replacement, setReplacement] = React.useState<{
+    setup: LastFreePlaySetup;
+    saved: Extract<InProgressSaveV1, { mode: 'free' }>;
+  } | null>(null);
+
+  type Destination = 'menu' | 'variantSelect' | { rankingDay: string };
+  const [exitFailed, setExitFailed] = React.useState<Destination | null>(null);
+  const leaving = React.useRef(false);
+  const cancelDialog = () => {
+    if (replacement && state.screen !== 'game') releaseBoard();
+    setExitFailed(null);
+    setReplacement(null);
+  };
+  const readFailed = () => {
+    setDailyLoadError('Cannot read saved puzzles. Check your device storage and try again.');
+  };
+
+  const startFree = (setup: LastFreePlaySetup) => {
+    boardOwner.current = activeAccountId();
+    newPuzzle(setup.difficulty, { mode: 'free', variantId: setup.variantId });
+    dispatch({ type: 'SELECT_DIFFICULTY', difficulty: setup.difficulty });
+  };
+
+  const requestFree = async (setup: LastFreePlaySetup) => {
+    const owner = activeAccountId();
+    if (!(await confirmBoardOpen('free:' + setup.variantId))) return;
+    const saved = await readLocalInProgressSave('free', setup.variantId);
+    if (activeAccountId() !== owner) return releaseBoard();
+    boardOwner.current = owner;
+    if (saved?.mode === 'free') setReplacement({ setup, saved });
+    else startFree(setup);
+  };
+
+  const replaceFree = () => {
+    if (!replacement || !ownsBoard()) return;
+    const { setup, saved } = replacement;
+    const store = usePlayerStore.getState();
+    const alreadyInStore = store.mode === 'free' && store.variantId === setup.variantId &&
+      shouldClearStoreRunStatsFlag({
+        savedRunId: saved.runId, storeRunId: store.runId,
+        storeStatsStartedCounted: store.statsStartedCounted, storeRunStatus: store.runStatus,
+      });
+    // The store counts a replaced live run. A parked run or one from a previous
+    // session only exists on disk, so account for it here once.
+    if (saved.statsStartedCounted && !alreadyInStore) {
+      void recordRunAbandoned({
+        mode: 'free', variantId: setup.variantId, subVariantId: saved.subVariantId ?? 'classic:9x9',
+        difficulty: saved.difficulty, zen: saved.zenModeAtStart ?? false,
+        playTimeMs: getRunTimerElapsedMs(saved.runTimer, Date.now()),
+        ...countMoves(saved.moves ?? []),
+        mistakesCount: saved.mistakes, hintsUsedCount: saved.hintsUsedCount, hintBreakdown: saved.hintBreakdown,
+      });
     }
-    setDailyLoadError('Daily puzzle unavailable. Check your connection and try again.');
-    return false;
+    setReplacement(null);
+    startFree(setup);
+  };
+
+  const resumeFree = async (variantId: string) => {
+    const owner = activeAccountId();
+    if (!(await confirmBoardOpen('free:' + variantId)) || owner !== activeAccountId()) return;
+    if (!(await loadLocalSave(variantId).catch(() => false))) {
+      releaseBoard();
+      setDailyLoadError('Could not reopen this puzzle. Your saved game has been kept.');
+      return;
+    }
+    if (owner !== activeAccountId()) return;
+    boardOwner.current = owner;
+    usePlayerStore.getState().resumeRun();
+    dispatch({ type: 'RESUME_FREE_PLAY' });
+  };
+
+  const openDaily = async (dateKey = nowUtcDateKey(Date.now())) => {
+    const owner = activeAccountId();
+    if (!(await confirmBoardOpen('daily:' + dateKey)) || owner !== activeAccountId()) return false;
+    const saved = await readLocalInProgressSave('daily', dateKey);
+    if (owner !== activeAccountId()) { releaseBoard(); return false; }
+    await loadDaily(dateKey);
+    const { dailyLoad, dailyDateKey } = usePlayerStore.getState();
+    if (owner !== activeAccountId() || dailyDateKey !== dateKey) { releaseBoard(); return false; }
+    boardOwner.current = owner;
+    if (dailyLoad.status !== 'ready') {
+      releaseBoard();
+      setDailyLoadError(dailyLoad.reason === 'invalid_remote_payload'
+        ? 'This date has no verified puzzle available. Please try a different day.'
+        : 'Daily puzzle unavailable. Check your connection and try again.');
+      return false;
+    }
+    if (saved?.mode === 'daily') {
+      restoreDailyProgressFromSave(saved);
+      usePlayerStore.getState().resumeRun();
+    }
+    setDailyLoadError(null);
+    dispatch({ type: 'START_DAILY' });
+    return true;
+  };
+
+  const saveFailed = React.useCallback(() => {
+    setDailyLoadError('Could not save this puzzle. Check your device storage and try again.');
   }, []);
+
+  const syncLatest = React.useCallback(() => {
+    if (profile?.mode === 'supabase') {
+      void syncSignedInSaveSlotsOnce(profile.userId, { force: true }).catch(() => undefined);
+    }
+  }, [profile]);
+
+  const leaveGame = () => {
+    releaseBoard();
+    cancelDialog();
+    dispatch({ type: 'NAVIGATE', screen: 'menu' });
+  };
+  const saveAndExit = (next: Destination = 'menu') => {
+    if (!ownsBoard()) return leaveGame();
+    if (leaving.current) return;
+    leaving.current = true;
+    const owner = boardOwner.current;
+    void writeLocalSave().then(() => {
+      if (owner !== activeAccountId()) return;
+      releaseBoard();
+      cancelDialog();
+      if (typeof next === 'string') dispatch({ type: 'NAVIGATE', screen: next });
+      else showDay('leaderboard', next.rankingDay);
+      syncLatest();
+    }, () => {
+      if (owner === activeAccountId()) setExitFailed(next);
+    }).finally(() => { leaving.current = false; });
+  };
 
   // Flush save when the app is backgrounded / the tab is closing.
   React.useEffect(() => {
@@ -130,10 +265,9 @@ export function UltimateRoot() {
     if (g?.__VISUAL_TEST__ === true) return;
 
     const flush = () => {
-      // Always flush local first.
-      void writeLocalSave();
-      // Best-effort cloud push/pull if signed-in; not realtime, but good for cross-device resume.
-      if (profile?.mode === 'supabase') void syncSignedInSaveSlotsOnce(profile.userId, { force: true });
+      // A board left in memory after returning home may belong to a signed-out user.
+      if (state.screen === 'game' && ownsBoard()) void writeLocalSave().then(syncLatest, saveFailed);
+      else syncLatest();
     };
 
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -152,11 +286,11 @@ export function UltimateRoot() {
     }
 
     return () => sub.remove();
-  }, [profile]);
+  }, [syncLatest, saveFailed, state.screen]);
 
   // Ensure in-progress runs can be resumed by persisting local saves (debounced).
-  // This must live at the root so it works for both Free Play and Daily, regardless of which screen is mounted.
   React.useEffect(() => {
+    if (state.screen !== 'game') return;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
     // Visual tests seed localStorage directly; don't mutate it during snapshot runs.
@@ -169,10 +303,12 @@ export function UltimateRoot() {
       if (t) clearTimeout(t);
       t = setTimeout(() => {
         t = null;
-        void writeLocalSave();
+        if (ownsBoard()) void writeLocalSave().catch(saveFailed);
       }, SAVE_DEBOUNCE_MS);
     };
 
+    // The initial deal or restore happened before the game screen mounted.
+    schedule();
     // Save on meaningful state changes. (revision tracks moves/notes/undo/redo; runStatus/timer track pause/resume.)
     const unsubscribe = usePlayerStore.subscribe((next, prev) => {
       if (
@@ -190,19 +326,21 @@ export function UltimateRoot() {
     return () => {
       if (t) clearTimeout(t);
       unsubscribe();
-      // Best-effort final flush.
-      void writeLocalSave();
     };
-  }, []);
+  }, [saveFailed, state.screen]);
 
-  // A session can end while the player is mid-puzzle: they sign out in another tab
-  // (broadcast SIGNED_OUT), or a refresh token gets revoked because they signed out
-  // on another device. `SIGN_OUT` forces the menu, which would pull the board out
-  // from under them mid-move. The puzzle is entirely local and plays fine signed
-  // out, so hold the UI reaction while the game screen is up and apply it when they
-  // leave — they land on the signed-out menu naturally.
-  // (Deliberate sign-out lives on the Profile screen, so this never blocks it.)
-  const holdSignOutForRun = state.screen === 'game';
+  // A cross-tab account change must never grant another player access to the live board.
+  const signedInId = profile?.mode === 'supabase' ? profile.userId : null;
+  React.useEffect(() => {
+    if ((state.screen === 'game' || replacement) && !ownsBoard()) {
+      releaseBoard();
+      setReplacement(null);
+      setPractice(null);
+      setExitFailed(null);
+      dispatch({ type: 'NAVIGATE', screen: 'menu' });
+      setDailyLoadError('Account changed. Reopen your puzzle from the original account.');
+    }
+  }, [signedInId, state.screen, replacement]);
 
   // Mirror auth state from the real profile into the local UI state machine.
   React.useEffect(() => {
@@ -214,73 +352,30 @@ export function UltimateRoot() {
       return;
     }
     if (!state.isAuthenticated) return;
-    // Re-runs when `holdSignOutForRun` flips false, so the deferred sign-out lands then.
-    if (holdSignOutForRun) return;
     dispatch({ type: 'SIGN_OUT' });
-  }, [profile, state.isAuthenticated, state.username, holdSignOutForRun]);
+  }, [profile, state.isAuthenticated, state.username]);
 
-  // Placeholder container: real screens will be introduced in the next todo.
   const devMenuOpen = useDevModeStore((s) => s.open);
   const closeDevMenu = React.useCallback(() => useDevModeStore.getState().setOpen(false), []);
 
   let content: React.ReactNode = null;
-  if (state.screen === 'menu') {
+  if (state.screen === 'menu' || state.screen === 'variantSelect') {
     content = (
       <>
         <UltimateMenuScreen
+          key={signedInId ?? 'guest'}
+          setupOpen={state.screen === 'variantSelect'}
+          setupError={dailyLoadError}
           profile={profile}
           nowMs={nowMs}
           onShowAuth={() => dispatch({ type: 'SET_AUTH_MODAL_OPEN', open: true })}
-          onNavigate={(screen) => dispatch({ type: 'NAVIGATE', screen })}
-          onResumeFreePlay={() => dispatch({ type: 'RESUME_FREE_PLAY' })}
-          onQuickStartFreePlay={({ variantId, difficulty }) => {
-            // Same start path as the FreePlaySetupScreen, just fed by the remembered setup.
-            newPuzzle(difficulty, { mode: 'free', variantId, subVariantId: 'classic:9x9' });
-            dispatch({ type: 'SELECT_DIFFICULTY', difficulty });
+          onNavigate={(screen) => {
+            setSelectedDay(null);
+            dispatch({ type: 'NAVIGATE', screen });
           }}
-          onStartDailyToday={async () => {
-            await loadTodayDaily();
-            if (!dailyReadyOrShowError()) return;
-            dispatch({ type: 'START_DAILY' });
-          }}
-          onResumeDailyFromSave={async () => {
-            const saved = await readLocalInProgressSave();
-            if (!saved || saved.mode !== 'daily') {
-              await loadTodayDaily();
-              if (!dailyReadyOrShowError()) return;
-              // If we didn't have a specific daily save to restore, ensure the run starts unpaused.
-              usePlayerStore.getState().resumeRun();
-              dispatch({ type: 'START_DAILY' });
-              return;
-            }
-            await loadDaily(saved.dailyDateKey);
-            if (!dailyReadyOrShowError()) return;
-            restoreDailyProgressFromSave({
-              dailyDateKey: saved.dailyDateKey,
-              serializedPuzzle: saved.serializedPuzzle,
-              givensMask: saved.givensMask,
-              mistakes: saved.mistakes,
-              hintsUsedCount: saved.hintsUsedCount,
-              hintBreakdown: saved.hintBreakdown ?? {},
-              runTimer: saved.runTimer,
-              runStatus: saved.runStatus,
-              difficulty: saved.difficulty,
-              variantId: saved.variantId,
-              subVariantId: saved.subVariantId ?? null,
-              runId: saved.runId,
-              statsStartedCounted: saved.statsStartedCounted,
-              zenModeAtStart: saved.zenModeAtStart ?? null,
-              revision: saved.revision,
-              moves: saved.moves,
-              undoStack: saved.undoStack,
-              redoStack: saved.redoStack,
-            });
-            // Restored runs may be paused (common when we save on background). "Resume" should resume.
-            // But terminal states (completed/failed) should not auto-resume.
-            const status = usePlayerStore.getState().runStatus;
-            if (status === 'paused') usePlayerStore.getState().resumeRun();
-            dispatch({ type: 'START_DAILY' });
-          }}
+          onResumeFreePlay={(id) => void launch(() => resumeFree(id))}
+          onQuickStartFreePlay={(setup) => void launch(() => requestFree(setup))}
+          onStartDailyToday={() => launch(() => openDaily())}
         />
         <UltimateAuthModal open={state.authModalOpen} onClose={() => dispatch({ type: 'SET_AUTH_MODAL_OPEN', open: false })} />
       </>
@@ -290,83 +385,53 @@ export function UltimateRoot() {
       <UltimateFreePlaySetupScreen
         selectedVariant={state.selectedVariant}
         onBack={() => dispatch({ type: 'NAVIGATE', screen: 'variantSelect' })}
-        onStart={({ difficulty }) => {
-          newPuzzle(difficulty, { mode: 'free', variantId: state.selectedVariant, subVariantId: 'classic:9x9' });
-          dispatch({ type: 'SELECT_DIFFICULTY', difficulty });
-        }}
-      />
-    );
-  } else if (state.screen === 'variantSelect') {
-    content = (
-      <UltimateVariantSelectScreen
-        onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
-        onSelectVariant={(variant) => dispatch({ type: 'SELECT_VARIANT', variant })}
+        error={dailyLoadError}
+        onStart={(setup) => void launch(() => requestFree(setup))}
       />
     );
   } else if (state.screen === 'game') {
-    content = (
+    content = ownsBoard() && (
       <UltimateGameScreen
         username={state.username}
         gameType={state.gameType}
-        onExitToMenu={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
-        onStartFreePlay={() => dispatch({ type: 'RESUME_FREE_PLAY' })}
+        blocked={!!replacement || !!exitFailed || practice !== null}
+        onPractice={() => setPractice(normalizePlayVariant(usePlayerStore.getState().variantId))}
+        onViewRankings={(dateKey) => saveAndExit({ rankingDay: dateKey })}
+        onExitToMenu={() => saveAndExit()}
+        onNewGame={() => saveAndExit('variantSelect')}
+        onStartFreePlay={() => saveAndExit('variantSelect')}
       />
     );
   } else if (state.screen === 'dailyChallenges') {
     content = (
       <UltimateDailyChallengesScreen
+        key={signedInId ?? 'guest'}
         username={state.username}
         onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
-        onPlayDaily={async (dateKey) => {
-          const saved = await readLocalInProgressSave();
-          const canResumeSaved =
-            Boolean(saved) &&
-            saved?.mode === 'daily' &&
-            saved?.dailyDateKey === dateKey &&
-            saved?.runStatus !== 'completed' &&
-            saved?.runStatus !== 'failed';
-
-          if (!saved || !canResumeSaved) {
-            await loadDaily(dateKey);
-            if (!dailyReadyOrShowError()) return;
-            dispatch({ type: 'START_DAILY' });
-            return;
-          }
-
-          await loadDaily(saved.dailyDateKey);
-          if (!dailyReadyOrShowError()) return;
-          restoreDailyProgressFromSave({
-            dailyDateKey: saved.dailyDateKey,
-            serializedPuzzle: saved.serializedPuzzle,
-            givensMask: saved.givensMask,
-            mistakes: saved.mistakes,
-            hintsUsedCount: saved.hintsUsedCount,
-            hintBreakdown: saved.hintBreakdown ?? {},
-            runTimer: saved.runTimer,
-            runStatus: saved.runStatus,
-            difficulty: saved.difficulty,
-            variantId: saved.variantId,
-            subVariantId: saved.subVariantId ?? null,
-            runId: saved.runId,
-            statsStartedCounted: saved.statsStartedCounted,
-            zenModeAtStart: saved.zenModeAtStart ?? null,
-            revision: saved.revision,
-            moves: saved.moves,
-            undoStack: saved.undoStack,
-            redoStack: saved.redoStack,
-          });
-          const status = usePlayerStore.getState().runStatus;
-          if (status === 'paused') usePlayerStore.getState().resumeRun();
-          dispatch({ type: 'START_DAILY' });
-        }}
+        initialDateKey={selectedDay}
+        onOpenRankings={(dateKey) => showDay('leaderboard', dateKey)}
+        onPlayDaily={(dateKey) => launch(() => openDaily(dateKey))}
       />
     );
   } else if (state.screen === 'settings') {
-    content = <UltimateSettingsScreen onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })} />;
+    content = <UltimateSettingsScreen
+      onGuide={() => setGuide(true)}
+      onAccount={isSupabaseConfigured() ? () => {
+        dispatch({ type: 'NAVIGATE', screen: signedInId ? 'profile' : 'menu' });
+        if (!signedInId) dispatch({ type: 'SET_AUTH_MODAL_OPEN', open: true });
+      } : undefined}
+      onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
+    />;
   } else if (state.screen === 'leaderboard') {
-    content = <UltimateLeaderboardScreen onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })} />;
+    content = (
+      <UltimateLeaderboardScreen
+        initialDateKey={selectedDay}
+        onOpenArchive={(dateKey) => showDay('dailyChallenges', dateKey)}
+        onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
+      />
+    );
   } else if (state.screen === 'stats') {
-    content = <UltimateStatsScreen profile={profile} onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })} />;
+    content = <UltimateStatsScreen profile={profile} onPractice={() => setPractice('classic')} onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })} />;
   } else if (state.screen === 'profile') {
     content = <UltimateProfileScreen profile={profile} onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })} />;
   } else {
@@ -385,37 +450,48 @@ export function UltimateRoot() {
     );
   }
 
-  // First launch: the intro replaces the menu (never a game screen — starting a
-  // game flips `introVisible` off first). Every exit path persists dismissal.
-  if (introVisible) {
-    content = (
-      <OnboardingIntroScreen
-        onSkip={dismissIntro}
-        onStartFreePlay={(difficulty) => {
-          // Exactly the FreePlaySetupScreen start path: seed the puzzle, then
-          // dispatch the same reducer action. No new navigation machinery.
-          newPuzzle(difficulty, { mode: 'free', variantId: 'classic', subVariantId: 'classic:9x9' });
-          dispatch({ type: 'SELECT_DIFFICULTY', difficulty });
-          dismissIntro();
-        }}
-        onStartDaily={async () => {
-          // Exactly the menu's daily start path. Daily is online-only: on a
-          // failed payload fetch we stay on the intro (still skippable) and the
-          // root's existing error toast explains why.
-          await loadTodayDaily();
-          if (!dailyReadyOrShowError()) return;
-          dispatch({ type: 'START_DAILY' });
-          dismissIntro();
-        }}
-      />
-    );
-  }
-
   return (
     <>
-      {content}
-      {dailyLoadError ? (
+      {guide ? (
+        <OnboardingIntroScreen onSkip={dismissGuide}
+          onStartFreePlay={(difficulty) => { dismissGuide(); void launch(() => requestFree({ variantId: 'classic', difficulty })); }}
+          onStartDaily={() => { dismissGuide(); return launch(() => openDaily()); }} />
+      ) : content}
+      <SaveConflictModal />
+      {practice ? (
+        <Modal visible onRequestClose={() => setPractice(null)} animationType="none">
+          <PracticeScreen variant={practice} onClose={() => setPractice(null)} />
+        </Modal>
+      ) : null}
+      {replacement || exitFailed ? (
+        <Modal transparent visible animationType="none" onRequestClose={cancelDialog}>
+          <View style={{ flex: 1, padding: 16, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: '100%', maxWidth: 400 }}>
+              <MakeCard style={{ padding: 18, gap: 14 }}>
+                {replacement ? (
+                  <>
+                    <MakeText weight="bold" style={{ fontSize: 19 }}>Replace your {variantShortLabel(replacement.setup.variantId)} game?</MakeText>
+                    <MakeText tone="secondary">Starting a new puzzle will replace this unfinished game. Your other puzzles will stay saved.</MakeText>
+                    <MakeButton title="Keep saved game" onPress={cancelDialog} />
+                    <MakeButton title="Replace and start" variant="secondary" onPress={replaceFree} />
+                  </>
+                ) : (
+                  <>
+                    <MakeText weight="bold" style={{ fontSize: 19 }}>Unable to save this game</MakeText>
+                    <MakeText tone="secondary">Your device may be out of space. Leaving now will lose any moves since the last save.</MakeText>
+                    <MakeButton title="Retry save" onPress={() => saveAndExit(exitFailed ?? 'menu')} />
+                    <MakeButton title="Stay in game" variant="secondary" onPress={cancelDialog} />
+                    <MakeButton title="Exit without saving" variant="ghost" onPress={leaveGame} />
+                  </>
+                )}
+              </MakeCard>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+      {dailyLoadError && state.screen !== 'variantSelect' && state.screen !== 'difficulty' ? (
         <View
+          accessibilityRole="alert"
           pointerEvents="none"
           style={{
             position: 'absolute',
@@ -442,10 +518,8 @@ export function UltimateRoot() {
         </View>
       ) : null}
       {/* Web-only, and only when the browser says the app is actually installable. */}
-      <PwaInstallHint enabled={state.screen === 'menu' && !introVisible} />
+      <PwaInstallHint enabled={state.screen === 'menu' && !guide} />
       <UltimateDeveloperMenuOverlay open={devMenuOpen} onClose={closeDevMenu} />
     </>
   );
 }
-
-

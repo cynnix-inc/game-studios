@@ -85,7 +85,7 @@ test.describe('onboarding: first-run intro', () => {
 
     // The game screen, in classic Free Play, at Novice.
     await expect(page.getByLabel('Sudoku grid')).toBeVisible();
-    await expect(page.getByText('Free Play', { exact: true })).toBeVisible();
+    await expect(page.getByText('Classic', { exact: true })).toBeVisible();
     await expect(page.getByText('Novice', { exact: true })).toBeVisible();
 
     // Starting a game also counts as seeing the intro: a reload must boot to

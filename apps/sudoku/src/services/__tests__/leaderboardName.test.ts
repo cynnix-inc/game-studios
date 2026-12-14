@@ -30,6 +30,7 @@ import {
   getMyLeaderboardName,
   isAutoAssignedName,
   normalizeDisplayName,
+  previewLeaderboardName,
   setMyLeaderboardName,
 } from '../leaderboardName';
 
@@ -118,6 +119,33 @@ describe('getMyLeaderboardName', () => {
       .mockResolvedValueOnce(jsonResponse(200, [{ id: 'player-1', display_name: 'Player-397A' }]));
     const res = await getMyLeaderboardName();
     expect(res).toEqual({ ok: true, playerId: 'player-1', name: 'Player-397A' });
+  });
+});
+
+describe('previewLeaderboardName', () => {
+  test('shows the current custom name with read-only requests', async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse(200, { id: 'u' }))
+      .mockResolvedValueOnce(jsonResponse(200, [{ id: 'p', display_name: 'Cobalt' }]));
+    expect(await previewLeaderboardName('u')).toBe('Public name · Cobalt');
+    expect(mockedFetch.mock.calls.map((call) => call[1].method)).toEqual(['GET', 'GET']);
+  });
+
+  test('labels a new account default as provisional', async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse(200, { id: 'u' })).mockResolvedValueOnce(jsonResponse(200, []));
+    mockedGetSessionIdentity.mockResolvedValueOnce({ userId: 'u', fullName: 'Jamie Doe' });
+    expect(await previewLeaderboardName('u')).toBe('Expected public name · Jamie D');
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('never previews or sets a name across a change of account', async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse(200, { id: 'u' })).mockResolvedValueOnce(jsonResponse(200, []));
+    mockedGetSessionIdentity.mockResolvedValueOnce({ userId: 'other', fullName: 'Other Person' });
+    expect(await previewLeaderboardName('u')).toBeNull();
+    mockedFetch.mockResolvedValueOnce(jsonResponse(200, { id: 'other' }));
+    expect(await ensureDefaultLeaderboardName('u')).toEqual({ applied: false, reason: 'error' });
+    mockedFetch.mockResolvedValueOnce(jsonResponse(200, { id: 'other' }));
+    expect(await setMyLeaderboardName('Alice', 'u')).toMatchObject({ ok: false, error: { code: 'account_changed' } });
+    expect(mockedFetch.mock.calls.every((call) => call[1].method === 'GET')).toBe(true);
   });
 });
 

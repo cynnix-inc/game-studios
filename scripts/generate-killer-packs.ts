@@ -10,15 +10,14 @@ import {
   minCageSizeForDifficulty,
   type Difficulty,
   type KillerPackV1,
-} from '@cynnix-studios/sudoku-core';
+} from '../packages/sudoku-core/src/index';
 
 /**
  * Builds the bundled Killer packs.
  *
  * Run from the repo root (corepack is broken on this machine — see CLAUDE.md):
  *
- *   NODE_PATH=apps/sudoku/node_modules ./node_modules/.bin/tsx \
- *     scripts/generate-killer-packs.ts
+ *   ./node_modules/.bin/tsx scripts/generate-killer-packs.ts
  *
  * WHY THIS SCRIPT EXISTS AT ALL. Every other variant generates on the device while the player
  * waits. Killer cannot: measured, the harder cage shapes cost seconds per board because most
@@ -58,9 +57,9 @@ function parseArgs(argv: readonly string[]): Args {
     ? (tiersRaw.split(',').filter((t) => (KILLER_DIFFICULTIES as readonly string[]).includes(t)) as Difficulty[])
     : KILLER_DIFFICULTIES;
   return {
-    count: Number(get('count') ?? 12),
+    count: Number(get('count') ?? 24),
     outDir: get('out') ?? 'apps/sudoku/src/killerPacks/bundled',
-    version: get('version') ?? 'bundled-v1',
+    version: get('version') ?? 'bundled-v2',
     seedNamespace: get('seedNamespace') ?? 'killer-pack',
     tiers,
   };
@@ -137,7 +136,6 @@ async function main(): Promise<void> {
         return acc + hist.reduce((s, cnt, size) => s + cnt * size, 0) / total;
       }, 0) / puzzles.length;
 
-    // eslint-disable-next-line no-console
     console.log(
       `${difficulty.padEnd(9)} ${puzzles.length} puzzles  cages ${Math.min(...cageCounts)}-${Math.max(...cageCounts)}  ` +
         `mean cage ${meanSize.toFixed(2)}  sizes ${minCageSizeForDifficulty(difficulty)}-${maxCageSizeForDifficulty(difficulty)}  ` +
@@ -148,7 +146,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  // eslint-disable-next-line no-console
   console.error(err);
   process.exit(1);
 });

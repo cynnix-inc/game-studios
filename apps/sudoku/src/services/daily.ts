@@ -9,10 +9,13 @@ import {
 } from '@cynnix-studios/sudoku-core';
 
 import { upsertDailyIndexForDateKey, warmDailyCacheAndEvict } from './dailyCache';
+import { EARLIEST_DAILY_UTC_DATE } from './dailyCalendarModel';
 
 const GAME_KEY = 'sudoku';
 const DAILY_SLOT_PREFIX = 'daily:';
 const DAILY_MANIFEST_SLOT = 'daily:manifest';
+
+class InvalidDailyData extends Error {}
 
 function dailySlot(dateKey: string) {
   return `${DAILY_SLOT_PREFIX}${dateKey}`;
@@ -102,7 +105,8 @@ export async function readCachedDaily(dateKey: string): Promise<DailyPayloadV1 |
   const saved = await dailySaveService.local.read<Record<string, unknown>>(GAME_KEY, dailySlot(dateKey));
   if (!saved) return null;
   try {
-    return assertDailyPayload(normalizeDailyPayloadJson(saved.data));
+    const payload = assertDailyPayload(normalizeDailyPayloadJson(saved.data));
+    return payload.date_key === dateKey ? payload : null;
   } catch {
     return null;
   }
@@ -192,7 +196,10 @@ async function fetchDailyManifestForBaseUncached(base: string): Promise<DailyMan
     policy: { timeoutMs: 10_000, maxAttempts: 3, idempotent: true },
     parse: assertDailyManifest,
   });
-  if (!res.ok) throw new Error('manifest_unavailable');
+  if (!res.ok) {
+    if (res.error?.code === 'INVALID_JSON' || res.error?.status === 404) throw new InvalidDailyData('invalid_manifest');
+    throw new Error('manifest_unavailable');
+  }
   return res.json;
 }
 
@@ -202,9 +209,14 @@ export async function fetchDailyPayload(url: string): Promise<DailyPayloadV1> {
     undefined,
     { timeoutMs: 10_000, maxAttempts: 3, idempotent: true },
   );
+  if (res.status === 404) throw new InvalidDailyData('missing_payload');
   if (!res.ok) throw new Error(`payload_http_${res.status}`);
-  const json = (await res.json()) as unknown;
-  return assertDailyPayload(normalizeDailyPayloadJson(json));
+  try {
+    const json = (await res.json()) as unknown;
+    return assertDailyPayload(normalizeDailyPayloadJson(json));
+  } catch {
+    throw new InvalidDailyData('invalid_payload');
+  }
 }
 
 // Concurrent requests for the same day share one load (the Daily screen prefetches a whole month).
@@ -242,20 +254,32 @@ async function loadDailyByDateKeyOnce(dateKey: string): Promise<DailyLoadResult>
     return { ok: false, reason: 'missing_base_url' };
   }
 
-  let sawManifestWithoutDate = false;
+  let invalidPayload = false;
 
   for (const base of bases) {
     try {
       const manifest = await fetchDailyManifestForBase(base);
       const entry = manifest.entries.find((e) => e.date_key === dateKey);
       if (!entry) {
-        // A stale CDN manifest must not stop us from trying the same-origin fallback,
-        // which may already have the day we were asked for.
-        sawManifestWithoutDate = true;
-        continue;
+        // An installed app can serve yesterday's manifest while the worker refreshes it.
+        // Only our own web export guarantees the stable archive path. Never guess a
+        // third-party URL or use a path supplied by the caller.
+        invalidPayload = true;
+        if (
+          base !== fallbackWebDailyBaseUrl() ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(dateKey) ||
+          dateKey < EARLIEST_DAILY_UTC_DATE ||
+          dateKey > utcDayKey(Date.now())
+        ) {
+          continue;
+        }
       }
 
-      const payload = await fetchDailyPayload(resolveUrl(base, entry.url));
+      const payload = await fetchDailyPayload(resolveUrl(base, entry?.url ?? `daily/${dateKey}.json`));
+      if (payload.date_key !== dateKey) {
+        invalidPayload = true;
+        continue;
+      }
       await writeCachedDaily(payload);
 
       // Opportunistic background warm-cache of today + last 30 days so cached dailies keep
@@ -264,13 +288,14 @@ async function loadDailyByDateKeyOnce(dateKey: string): Promise<DailyLoadResult>
       startDailyCacheWarm(base, manifest);
 
       return { ok: true, payload, source: 'remote' };
-    } catch {
+    } catch (error) {
+      if (error instanceof InvalidDailyData) invalidPayload = true;
       // Try next base (web fallback) before declaring offline.
       continue;
     }
   }
 
-  return { ok: false, reason: sawManifestWithoutDate ? 'invalid_remote_payload' : 'offline' };
+  return { ok: false, reason: invalidPayload ? 'invalid_remote_payload' : 'offline' };
 }
 
 // The warm pass downloads the whole 30-day keep set. It used to be spawned by every successful

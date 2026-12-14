@@ -5,7 +5,6 @@
  */
 
 const storage = new Map<string, string>();
-const pullSaveMock = jest.fn();
 const pushSaveMock = jest.fn();
 
 jest.mock('@cynnix-studios/game-foundation', () => ({
@@ -32,15 +31,10 @@ jest.mock('@cynnix-studios/game-foundation', () => ({
   }),
 }));
 
-jest.mock('../sync', () => ({
-  pullSave: (...args: unknown[]) => pullSaveMock(...args),
-  pushSave: (...args: unknown[]) => pushSaveMock(...args),
-}));
-
 import { statsV3NeedsPush, type SudokuStatsV3 } from '../statsModel';
-import { syncStatsOnce } from '../stats';
+import { syncAccountStats } from '../stats';
 
-const STATS_KEY = 'cynnix.save.sudoku.stats';
+const STATS_KEY = 'cynnix.save.sudoku.stats:account:test';
 
 function statsDoc(args: { devices: Record<string, number>; updatedAtMs: number; by: string }): SudokuStatsV3 {
   const devices: SudokuStatsV3['devices'] = {};
@@ -58,9 +52,8 @@ function statsDoc(args: { devices: Record<string, number>; updatedAtMs: number; 
 
 beforeEach(() => {
   storage.clear();
-  pullSaveMock.mockReset();
   pushSaveMock.mockReset();
-  pushSaveMock.mockResolvedValue({ ok: true, applied: true });
+  pushSaveMock.mockResolvedValue(4);
 });
 
 describe('statsV3NeedsPush', () => {
@@ -83,19 +76,16 @@ describe('statsV3NeedsPush', () => {
   });
 });
 
-describe('syncStatsOnce', () => {
+describe('syncAccountStats', () => {
   test('pushes local play recorded after the first-ever sync (remote row already exists)', async () => {
     const local = statsDoc({ devices: { 'device-a': 5_000 }, updatedAtMs: 5_000, by: 'device-a' });
     storage.set(STATS_KEY, JSON.stringify({ gameKey: 'sudoku', slot: 'stats', data: local, updatedAtMs: 1 }));
-    pullSaveMock.mockResolvedValue({
-      ok: true,
-      data: statsDoc({ devices: { 'device-a': 1_000 }, updatedAtMs: 1_000, by: 'device-a' }),
-    });
-
-    await syncStatsOnce();
+    const remote = { revision: 3, value: statsDoc({ devices: { 'device-a': 1_000 }, updatedAtMs: 1_000, by: 'device-a' }) };
+    await syncAccountStats('test', remote, null, { compareAndSwap: pushSaveMock });
 
     expect(pushSaveMock).toHaveBeenCalledTimes(1);
-    const [slot, doc] = pushSaveMock.mock.calls[0] as [string, SudokuStatsV3];
+    const [slot, revision, doc] = pushSaveMock.mock.calls[0] as [string, number, SudokuStatsV3];
+    expect(revision).toBe(3);
     expect(slot).toBe('stats');
     expect(doc.devices['device-a']?.updatedAtMs).toBe(5_000);
   });
@@ -103,12 +93,8 @@ describe('syncStatsOnce', () => {
   test('does not push when the remote already has everything local knows', async () => {
     const local = statsDoc({ devices: { 'device-a': 1_000 }, updatedAtMs: 1_000, by: 'device-a' });
     storage.set(STATS_KEY, JSON.stringify({ gameKey: 'sudoku', slot: 'stats', data: local, updatedAtMs: 1 }));
-    pullSaveMock.mockResolvedValue({
-      ok: true,
-      data: statsDoc({ devices: { 'device-a': 1_000, 'device-b': 9_000 }, updatedAtMs: 9_000, by: 'device-b' }),
-    });
-
-    await syncStatsOnce();
+    const remote = { revision: 3, value: statsDoc({ devices: { 'device-a': 1_000, 'device-b': 9_000 }, updatedAtMs: 9_000, by: 'device-b' }) };
+    await syncAccountStats('test', remote, null, { compareAndSwap: pushSaveMock });
 
     expect(pushSaveMock).not.toHaveBeenCalled();
   });
@@ -116,9 +102,8 @@ describe('syncStatsOnce', () => {
   test('still uploads the first snapshot when the account has no remote stats yet', async () => {
     const local = statsDoc({ devices: { 'device-a': 1_000 }, updatedAtMs: 1_000, by: 'device-a' });
     storage.set(STATS_KEY, JSON.stringify({ gameKey: 'sudoku', slot: 'stats', data: local, updatedAtMs: 1 }));
-    pullSaveMock.mockResolvedValue({ ok: true, data: null });
-
-    await syncStatsOnce();
+    await syncAccountStats('test', undefined, null, { compareAndSwap: pushSaveMock });
+    expect(pushSaveMock).toHaveBeenCalledWith('stats', 0, local);
 
     expect(pushSaveMock).toHaveBeenCalledTimes(1);
   });

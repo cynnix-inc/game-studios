@@ -2,6 +2,7 @@ import {
   ANTI_DIAGONAL_CELLS,
   MAIN_DIAGONAL_CELLS,
   WINDOKU_BOX_CELLS,
+  applySingleTechnique,
   candidatesForCell,
   rate,
   rateW,
@@ -9,6 +10,8 @@ import {
   windokuCandidatesForCell,
   xCandidatesForCell,
 } from '@cynnix-studios/sudoku-core';
+import { constraintHint } from './constraintHints';
+import type { VariantContext } from './variantRules';
 
 /**
  * Logic hint: find the NEXT logical step available on the CURRENT board and explain it in plain
@@ -34,7 +37,7 @@ import {
  *    unsolvable, the solver says so and this module reports that honestly instead of teaching a
  *    deduction that leads nowhere.
  *
- * What this module covers is exactly what the engine implements — no more. When the engine gains a
+ * Classic, X and Windoku cover the rating engine's techniques. When the engine gains a
  * technique, `logicHint.test.ts` fails against the engine's own `IMPLEMENTED_TECHNIQUE_IDS` until
  * an explanation for it is written here.
  *
@@ -64,9 +67,8 @@ import {
  * inside a window (conservative, exactly as X bars diagonal corners). `beyond_engine` says all of
  * that.
  *
- * CLASSIC IS BYTE-IDENTICAL. Every variant-dependent string is chosen so the classic branch is the
- * exact literal this module shipped with, and the diagonal/window sentences append nothing when no
- * diagonal or window is involved. A classic run cannot tell that variant support was added.
+ * EVEN/ODD and KILLER have their own singles solvers. See constraintHints.ts for those steps,
+ * cage arithmetic, and the position check using the saved solution.
  */
 
 /** The board rule sets this module can explain. Structurally the play surface's `PlayVariant`. */
@@ -121,15 +123,18 @@ export const EXPLAINABLE_TECHNIQUE_IDS = [
 ] as const;
 
 export type ExplainableTechniqueId = (typeof EXPLAINABLE_TECHNIQUE_IDS)[number];
+type HintTechnique = ExplainableTechniqueId | 'CAGE_REMAINDER' | 'RULE_OF_45' | 'CAGE_COMBINATION';
 
 /**
  * The techniques whose step ALWAYS places a digit. Their explanations must never contain a digit:
  * the square is pointed at, the value is left for the player to work out.
  */
-const PLACEMENT_TECHNIQUES: ReadonlySet<string> = new Set<ExplainableTechniqueId>([
+const PLACEMENT_TECHNIQUES: ReadonlySet<HintTechnique> = new Set<HintTechnique>([
   'FULL_HOUSE',
   'NAKED_SINGLE',
   'HIDDEN_SINGLE',
+  'CAGE_REMAINDER',
+  'RULE_OF_45',
 ]);
 
 /**
@@ -140,7 +145,7 @@ const PLACEMENT_TECHNIQUES: ReadonlySet<string> = new Set<ExplainableTechniqueId
  * only eliminates. Without it, FORCING_CHAIN is treated as a placement, which is the safe default:
  * the placement wording says strictly less than the elimination wording.
  */
-export function placesDigit(technique: ExplainableTechniqueId, placements?: number): boolean {
+export function placesDigit(technique: HintTechnique, placements?: number): boolean {
   if (technique === 'FORCING_CHAIN') return placements === undefined ? true : placements > 0;
   return PLACEMENT_TECHNIQUES.has(technique);
 }
@@ -151,8 +156,10 @@ function isExplainable(id: string): id is ExplainableTechniqueId {
 
 export type LogicHintStep = {
   kind: 'step';
-  technique: ExplainableTechniqueId;
-  /** Technique name, shown as the overlay title (e.g. "Naked pair"). */
+  technique: HintTechnique;
+  /** Short question shown next to the board, before the full explanation. */
+  prompt: string;
+  /** Technique name (e.g. "Naked pair"). */
   title: string;
   /** Plain-English explanation. Never names the digit that belongs in `focusCell`. */
   body: string;
@@ -162,6 +169,10 @@ export type LogicHintStep = {
   cells: number[];
   /** Squares the step clears candidates from; empty for placement steps and when unrecorded. */
   elimCells: number[];
+  /** Only actual candidate removals, keyed by cell. Never infer a cartesian product of cells × digits. */
+  eliminations?: Readonly<Record<number, readonly number[]>>;
+  /** The specific unit the deduction used. Do not highlight unrelated peers of the selection. */
+  support?: readonly number[];
   /** Digits the step reasons about; always empty for placement steps (see rule 1 above). */
   digits: number[];
   /** Links in the chain, for the chain techniques only; null everywhere else. */
@@ -173,7 +184,7 @@ export type LogicHintUnavailableReason =
   | 'board_broken'
   | 'beyond_engine'
   | 'already_solved'
-  /** The variant has no technique rater, so no step can be taught honestly. See `UNAVAILABLE_EVEN_ODD`. */
+  /** The board is missing the information needed for its variant-specific deductions. */
   | 'variant_unrated';
 
 export type LogicHintUnavailable = {
@@ -219,6 +230,31 @@ function unitWord(kind: UnitKind): string {
   if (isDiagonalKind(kind)) return 'diagonal';
   if (isWindowKind(kind)) return 'shaded box';
   return 'box';
+}
+
+// A naked single has no unit token. Highlight a visible witness for each
+// excluded digit, respecting the extra houses in Sudoku X and Windoku.
+export function singleWitnesses(
+  puzzle: readonly number[], cell: number, variant: LogicHintVariant,
+): number[] {
+  const row = Math.floor(cell / 9);
+  const col = cell % 9;
+  const groups: (readonly number[])[] = [
+    cellsOfUnit({ kind: 'row', index: row }),
+    cellsOfUnit({ kind: 'col', index: col }),
+    cellsOfUnit({ kind: 'box', index: Math.floor(row / 3) * 3 + Math.floor(col / 3) }),
+  ];
+  if (variant === 'sudoku-x') groups.push(MAIN_DIAGONAL_CELLS, ANTI_DIAGONAL_CELLS);
+  if (variant === 'windoku') groups.push(...WINDOKU_BOX_CELLS);
+  const witnesses = new Map<number, number>();
+  for (const group of groups) {
+    if (!group.includes(cell)) continue;
+    for (const i of group) {
+      const d = puzzle[i];
+      if (d && !witnesses.has(d)) witnesses.set(d, i);
+    }
+  }
+  return Array.from(witnesses.values());
 }
 
 /**
@@ -614,7 +650,7 @@ function explainTechniqueBody(args: {
     case 'FULL_HOUSE':
       return {
         title: 'Full house',
-        body: `Full house — ${here} has only one empty square left, so the single value ${here} is still missing has to go in the selected square. Read off the values ${here} already has and see which one is absent.`,
+        body: `Full house — ${here} has one empty square. Count through the digits to find the missing one.`,
       };
     case 'NAKED_SINGLE':
       // Written out per variant rather than templated: on a Sudoku X board the square may or may
@@ -623,23 +659,23 @@ function explainTechniqueBody(args: {
       if (args.variant === 'sudoku-x') {
         return {
           title: 'Naked single',
-          body: 'Naked single — the selected square already sees every value but one in its row, its column, its box and either diagonal it sits on, so only that leftover value can go there. Scan every group the square belongs to, the diagonals included, and find the value missing from all of them.',
+          body: 'Naked single — rule out the digits in the square’s row, column, box and any diagonal it sits on. Only one fits.',
         };
       }
       if (args.variant === 'windoku') {
         return {
           title: 'Naked single',
-          body: 'Naked single — the selected square already sees every value but one in its row, its column, its box and any shaded box it sits in, so only that leftover value can go there. Scan every group the square belongs to, the shaded boxes included, and find the value missing from all of them.',
+          body: 'Naked single — rule out the digits in the square’s row, column, box and any shaded box it sits in. Only one fits.',
         };
       }
       return {
         title: 'Naked single',
-        body: 'Naked single — the selected square already sees every value but one in its row, its column and its box, so only that leftover value can go there. Scan all three groups and find the value missing from all of them.',
+        body: 'Naked single — cross out the digits in this square’s row, column and box. Only one digit remains.',
       };
     case 'HIDDEN_SINGLE':
       return {
         title: 'Hidden single',
-        body: `Hidden single — one of the values ${here} still needs has only a single square left where it can go, and that is the selected square. Work through the values ${here} is missing and find the one that fits nowhere else in it.`,
+        body: `Hidden single — in ${here}, one missing digit is blocked in every other empty square.`,
       };
     case 'NAKED_PAIR':
       return {
@@ -861,45 +897,27 @@ const UNAVAILABLE_WINDOKU: Readonly<Record<LogicHintUnavailableReason, Technique
   },
 };
 
-/**
- * `variant_unrated` for an Even/Odd board — the only variant that gets this outcome, and the only
- * one where the trainer refuses BEFORE looking at the board.
- *
- * WHY IT IS A REFUSAL AND NOT A WEAKER HINT. The technique solver is unit-and-peer shaped: a
- * variant is described to it as extra houses. Even/Odd adds no house — it restricts which digits a
- * cell may hold — so there is no `EVEN_ODD_GEOMETRY` to rate with, and the tempting shortcut of
- * rating the board with CLASSIC geometry is not merely weak, it is unsound. Classic deductions
- * themselves would be fine (the parity solution is one of the classic solutions), but an Even/Odd
- * puzzle has MANY classic solutions, and the unique-rectangle family reasons from "this puzzle has
- * exactly one solution". On these boards that premise is false, so a unique rectangle could
- * eliminate a candidate that is actually correct — the trainer would confidently teach a wrong
- * move, in a hint the player pays for. Refusing costs the player nothing (no charge, no move-log
- * entry) and says so.
- */
 const UNAVAILABLE_EVEN_ODD: Readonly<Record<LogicHintUnavailableReason, TechniqueExplanation>> = {
   ...UNAVAILABLE,
   variant_unrated: {
-    title: 'Logic hints are not ready for Even/Odd yet',
-    body:
-      'This trainer reasons about rows, columns, boxes and the extra groups other variants add. ' +
-      'Even/Odd does not add a group — it decides which digits a square may hold — so the trainer ' +
-      'cannot read these boards yet, and it will not guess. Every other hint works normally: ' +
-      'Assist shows the candidates for a square (parity included), Direct fills one in, and the ' +
-      'checks tell you whether what you have entered so far is right.',
+    title: 'Even/Odd clues unavailable',
+    body: 'The parity marks or the saved solution are missing. No hint was charged.',
+  },
+  beyond_engine: {
+    title: 'No parity single found',
+    body: 'No square or digit has just one place left under the Even/Odd rules. Try candidates with Assist. No hint was charged.',
   },
 };
 
-/** `variant_unrated` for a Killer board. Same refusal as Even/Odd, different reason to explain. */
 const UNAVAILABLE_KILLER: Readonly<Record<LogicHintUnavailableReason, TechniqueExplanation>> = {
   ...UNAVAILABLE,
   variant_unrated: {
-    title: 'Logic hints are not ready for Killer yet',
-    body:
-      'This trainer reasons about rows, columns and boxes. It has no notion of a cage at all, so ' +
-      'on a Killer board it cannot see the very thing that makes the puzzle solvable — and it ' +
-      'will not guess. Every other hint works normally: Assist shows the candidates for a square ' +
-      'with the cage totals already taken into account, Direct fills one in, and the checks tell ' +
-      'you whether what you have entered so far is right.',
+    title: 'Killer clues unavailable',
+    body: 'The cage layout or the saved solution is missing. No hint was charged.',
+  },
+  beyond_engine: {
+    title: 'No supported cage step found',
+    body: 'This position needs more than the singles, cage totals, combinations and rule of forty-five the trainer can explain. No hint was charged.',
   },
 };
 
@@ -951,10 +969,18 @@ const CHAIN_TECHNIQUES: ReadonlySet<string> = new Set<ExplainableTechniqueId>([
  * not-unique (its classic reading usually has many solutions) and reported as broken. Getting this
  * wrong fails loudly rather than quietly, which is the right way round.
  */
-export function findLogicHint(args: {
+type HintRequest = {
   puzzle: readonly number[];
   variant?: LogicHintVariant;
-}): LogicHintOutcome {
+  ctx?: VariantContext;
+  solution?: readonly number[];
+};
+
+// Only the two constraint variants can return a cage technique.
+export function findLogicHint(args: HintRequest & { variant?: 'classic' | 'sudoku-x' | 'windoku' }):
+  (LogicHintStep & { technique: ExplainableTechniqueId }) | LogicHintUnavailable;
+export function findLogicHint(args: HintRequest): LogicHintOutcome;
+export function findLogicHint(args: HintRequest): LogicHintOutcome {
   const puzzle = args.puzzle;
   const variant: LogicHintVariant =
     args.variant === 'sudoku-x' ||
@@ -964,15 +990,16 @@ export function findLogicHint(args: {
       ? args.variant
       : 'classic';
 
-  // Refused before the board is even read: there is no rater for this variant, and rating it with
-  // classic geometry would let unique-rectangle logic fire on a board with many classic solutions
-  // — an unsound elimination sold as a hint. See UNAVAILABLE_EVEN_ODD.
-  // Killer is refused for the same reason and one more: the rater has no notion of a cage at all,
-  // so it would not even see the constraint that makes these boards solvable.
-  if (variant === 'even-odd' || variant === 'killer') return unavailable('variant_unrated', variant);
-
   let result: ReturnType<typeof rate>;
   try {
+    if (variant === 'even-odd' || variant === 'killer') {
+      const step = constraintHint(variant, puzzle, args.ctx, args.solution);
+      if (typeof step === 'string') return unavailable(step, variant);
+      if (step.technique === 'NAKED_SINGLE' && step.focusCell != null) {
+        return { ...step, support: singleWitnesses(puzzle, step.focusCell, variant) };
+      }
+      return step;
+    }
     // Uniqueness stays ON: it is what tells us the player's own entries have not broken the board.
     result = variant === 'sudoku-x' ? rateX(puzzle) : variant === 'windoku' ? rateW(puzzle) : rate(puzzle);
   } catch {
@@ -999,6 +1026,21 @@ export function findLogicHint(args: {
   const places = placesDigit(technique, first.placements);
   // Placement steps drop their digits before leaving this module, so no caller can surface them.
   const digits = places ? [] : parsed.digits;
+  // The terse rating log names a subset but may omit the squares it clears.
+  // Replay only the verified first technique against the identical board and
+  // geometry. Its mask difference is exact, including hidden subsets where
+  // the named digits are the ones to keep, not the ones to strike out.
+  const eliminations: Record<number, number[]> = {};
+  if (!places && first.eliminations > 0) {
+    const step = applySingleTechnique(technique, puzzle, variant);
+    if (step && !step.placements && step.notes === first.notes && step.eliminations === first.eliminations) {
+      step.candidatesBefore.forEach((mask, cell) => {
+        const removed = mask & ~step.candidatesAfter[cell]!;
+        if (removed) eliminations[cell] = Array.from({ length: 9 }, (_, i) => i + 1)
+          .filter((d) => (removed & (1 << (d - 1))) !== 0);
+      });
+    }
+  }
 
   const { title, body } = explainTechnique({
     technique,
@@ -1011,14 +1053,25 @@ export function findLogicHint(args: {
     variant,
   });
 
+  const group = parsed.unit ? 'this ' + unitWord(parsed.unit.kind) : 'this group';
+  const prompt =
+    technique === 'FULL_HOUSE' ? `Which digit is missing from ${group}?` :
+    technique === 'NAKED_SINGLE' ? 'Which digit still fits in the selected square?' :
+    technique === 'HIDDEN_SINGLE' ? `Which digit fits only here in ${group}?` :
+    places ? `Try a ${title.toLowerCase()} to find the next digit.` :
+    `${title} · Which candidates can you rule out?`;
   return {
     kind: 'step',
     technique,
+    prompt,
     title,
     body,
     focusCell: cells[0] ?? null,
     cells,
-    elimCells: places ? [] : parsed.elimCells,
+    support: parsed.unit ? cellsOfUnit(parsed.unit) :
+      technique === 'NAKED_SINGLE' && cells[0] != null ? singleWitnesses(puzzle, cells[0], variant) : [],
+    elimCells: Object.keys(eliminations).map(Number),
+    eliminations,
     digits,
     chainLinks: CHAIN_TECHNIQUES.has(technique) ? parsed.links : null,
     placesDigit: places,

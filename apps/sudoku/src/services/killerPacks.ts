@@ -9,11 +9,11 @@
  * WHY PACKS AT ALL: Killer cannot generate on the device fast enough (the hardest tier measured
  * ~13s per board). See `killerPacksValidation.ts` in the engine.
  *
- * Selection is random per call rather than sequential: with twelve boards per tier, "the next one"
- * would make the order predictable across a reinstall, and there is no per-puzzle completion index
- * for this variant yet to do better than that honestly.
+ * Randomize unseen boards, then replay the least recently served one. Persist the order across
+ * sessions independently of the active game save.
  */
 
+import { createSaveService } from '@cynnix-studios/game-foundation';
 import {
   assertKillerPack,
   cageOfCell,
@@ -21,6 +21,8 @@ import {
   type KillerCage,
   type KillerPackV1,
 } from '@cynnix-studios/sudoku-core';
+
+import { createPlayHistory } from './freeplayPlayed';
 
 import bundledNovice from '../killerPacks/bundled/novice.json';
 import bundledSkilled from '../killerPacks/bundled/skilled.json';
@@ -31,6 +33,8 @@ import bundledUltimate from '../killerPacks/bundled/ultimate.json';
 
 export type KillerSelection = {
   puzzleId: string;
+  /** Used for deal rotation only. A previously dealt board may be unfinished. */
+  repeat: boolean;
   /** Starting grid: 0 where the player works it out, a revealed digit where the tier gives one. */
   puzzle: number[];
   solution: number[];
@@ -56,39 +60,51 @@ const RAW_PACKS: Record<Difficulty, unknown> = {
  */
 const parsed = new Map<Difficulty, KillerPackV1>();
 
-function packFor(difficulty: Difficulty): KillerPackV1 {
+export function killerPackFor(difficulty: Difficulty): KillerPackV1 {
   const hit = parsed.get(difficulty);
   if (hit) return hit;
   const pack = assertKillerPack(RAW_PACKS[difficulty]);
+  if (pack.difficulty !== difficulty) throw new Error('Killer pack difficulty mismatch');
   parsed.set(difficulty, pack);
   return pack;
 }
 
 /** How many boards a tier ships. Exposed for tests and diagnostics. */
 export function killerPackSize(difficulty: Difficulty): number {
-  return packFor(difficulty).puzzles.length;
+  return killerPackFor(difficulty).puzzles.length;
 }
 
-/**
- * Picks a board for a tier.
- *
- * `pick` is injectable so tests can be deterministic without stubbing global randomness.
- */
-export function getKillerPuzzle(
-  difficulty: Difficulty,
-  pick: (count: number) => number = (count) => Math.floor(Math.random() * count),
-): KillerSelection {
-  const pack = packFor(difficulty);
-  const index = Math.max(0, Math.min(pack.puzzles.length - 1, Math.floor(pick(pack.puzzles.length))));
-  const chosen = pack.puzzles[index]!;
-
-  const cages: KillerCage[] = chosen.cages.map((c) => ({ cells: [...c.cells], sum: c.sum }));
+export function createKillerPacksService(saveService = createSaveService()) {
+  const history = createPlayHistory(saveService, 'killer');
   return {
-    puzzleId: chosen.puzzle_id,
-    puzzle: [...chosen.puzzle],
-    solution: [...chosen.solution],
-    cages,
-    cageOf: cageOfCell(cages),
-    givensMask: chosen.puzzle.map((v) => v !== 0),
+    initFromStorage: history.initFromStorage,
+    getPuzzleSync(
+      difficulty: Difficulty,
+      pick: (count: number) => number = (count) => Math.floor(Math.random() * count),
+    ): KillerSelection {
+      const { puzzles } = killerPackFor(difficulty);
+      const ranks = history.ranks(difficulty);
+      const unseen = puzzles.filter((p) => !ranks.has(p.puzzle_id));
+      const repeat = unseen.length === 0;
+      const chosen = repeat
+        ? puzzles.reduce((a, b) => (ranks.get(a.puzzle_id)! < ranks.get(b.puzzle_id)! ? a : b))
+        : unseen[Math.max(0, Math.min(unseen.length - 1, Math.floor(pick(unseen.length))))]!;
+      history.record(difficulty, chosen.puzzle_id);
+
+      const cages: KillerCage[] = chosen.cages.map((c) => ({ cells: [...c.cells], sum: c.sum }));
+      return {
+        puzzleId: chosen.puzzle_id,
+        repeat,
+        puzzle: [...chosen.puzzle],
+        solution: [...chosen.solution],
+        cages,
+        cageOf: cageOfCell(cages),
+        givensMask: chosen.puzzle.map((v) => v !== 0),
+      };
+    },
   };
 }
+
+const killerPacksService = createKillerPacksService();
+export const getKillerPuzzle = killerPacksService.getPuzzleSync;
+export const initKillerPacks = killerPacksService.initFromStorage;

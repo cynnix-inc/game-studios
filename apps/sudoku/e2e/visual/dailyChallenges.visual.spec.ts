@@ -5,7 +5,7 @@ test.describe('visual: dailyChallenges (Ultimate Sudoku)', () => {
   async function gotoDailyChallenges(page: Page) {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
-    await page.getByRole('button', { name: 'Daily calendar' }).click();
+    await page.getByRole('button', { name: 'Archive' }).click();
     await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
     // The calendar is the hero now (This Week strip removed); today is pre-selected
   // so the single Play button reads 'Play today' on a fresh profile.

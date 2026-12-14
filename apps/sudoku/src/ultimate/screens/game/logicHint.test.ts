@@ -20,9 +20,22 @@ import {
   logicHintUnavailableCopy,
   parseStepNotes,
   placesDigit,
+  singleWitnesses,
   type ExplainableTechniqueId,
 } from './logicHint';
 import { diagonalAccessibilityPhrase, windowAccessibilityPhrase } from './variantRules';
+
+it('uses only visible peers as evidence, including the appropriate extra houses', () => {
+  const puzzle = Array<number>(81).fill(0);
+  puzzle[0] = 7;
+  puzzle[8] = 9;
+  puzzle[22] = 2;
+  expect(singleWitnesses(puzzle, 40, 'classic')).toEqual([22]);
+  expect(singleWitnesses(puzzle, 40, 'sudoku-x')).toEqual([22, 0, 8]);
+  puzzle[30] = 4;
+  expect(singleWitnesses(puzzle, 10, 'classic')).not.toContain(30);
+  expect(singleWitnesses(puzzle, 10, 'windoku')).toContain(30);
+});
 
 /**
  * Techniques whose step can place a digit: their explanations must never contain one.
@@ -529,6 +542,7 @@ describe('findLogicHint (next step from the live board)', () => {
       if (out.placesDigit) {
         // The engine's digits never escape a placement step.
         expect(out.digits).toEqual([]);
+        expect(out.eliminations).toEqual({});
         expect(out.body).not.toMatch(/[0-9]/);
         expect(out.focusCell).not.toBeNull();
         const cell = out.focusCell as number;
@@ -540,6 +554,13 @@ describe('findLogicHint (next step from the live board)', () => {
 
       // An elimination step changes candidates, not the board, so the walk would loop here.
       eliminationStep = out.technique;
+      expect(out.elimCells.length).toBeGreaterThan(0);
+      for (const cell of out.elimCells) {
+        const removed = out.eliminations?.[cell];
+        expect(board[cell]).toBe(0);
+        expect(removed?.length).toBeGreaterThan(0);
+        expect(removed).not.toContain(solution[cell]);
+      }
       expect(out.digits.length).toBeGreaterThanOrEqual(2);
       expect(out.cells.length).toBeGreaterThan(0);
       for (const d of out.digits) expect(out.body).toContain(String(d));

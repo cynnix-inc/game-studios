@@ -31,6 +31,7 @@ export function viewNameForTab(tab: LeaderboardTab): DailyLeaderboardViewName {
 }
 
 const NOT_CONFIGURED_ERROR = { code: 'not_configured', message: 'Leaderboard unavailable' } as const;
+const ACCOUNT_CHANGED = { code: 'account_changed', message: 'The signed-in account has changed.' } as const;
 
 function supabaseRestBaseUrl(): string {
   const { url } = getSupabasePublicEnv();
@@ -95,7 +96,30 @@ type PendingDailySubmissionsSave = {
 
 const GAME_KEY = 'sudoku';
 const SLOT = 'pending_daily_submissions';
-const pendingSaveService = createSaveService();
+// A queued submission belongs only to the account and device that earned it.
+export const OWNED_PENDING_SLOT = 'pending_daily_submissions_owned_v1';
+const pendingSaveService = createSaveService({ strictReads: true });
+
+function ownedQueueKey(userId: string, date: string): string {
+  return `${encodeURIComponent(userId)}:${date}`;
+}
+
+export function pendingScoreCount(userId: string): Promise<number> {
+  return withPendingQueueLock(async () => {
+    const pending = await readPendingDailySubmissions(OWNED_PENDING_SLOT);
+    return Object.entries(pending.byUtcDate).filter(([key, entry]) =>
+      key === ownedQueueKey(userId, entry.utc_date) && isRankableUtcDate(entry.utc_date),
+    ).length;
+  });
+}
+
+export async function hasPendingDailyScore(userId: string, day: string): Promise<boolean> {
+  if (!userId || !isRankableUtcDate(day)) return false;
+  return withPendingQueueLock(async () => {
+    const pending = await readPendingDailySubmissions(OWNED_PENDING_SLOT);
+    return pending.byUtcDate[ownedQueueKey(userId, day)]?.utc_date === day;
+  });
+}
 
 /**
  * Ranked-submission window.
@@ -138,31 +162,40 @@ function withPendingQueueLock<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function readPendingDailySubmissions(): Promise<PendingDailySubmissionsSave> {
-  const saved = await pendingSaveService.local.read<PendingDailySubmissionsSave>(GAME_KEY, SLOT);
+async function readPendingDailySubmissions(slot: string): Promise<PendingDailySubmissionsSave> {
+  const saved = await pendingSaveService.local.read<PendingDailySubmissionsSave>(GAME_KEY, slot);
+  if (saved && (!saved.data?.byUtcDate || typeof saved.data.byUtcDate !== 'object' ||
+    Array.isArray(saved.data.byUtcDate) || !Object.values(saved.data.byUtcDate).every((entry) =>
+      typeof entry?.utc_date === 'string' && typeof entry.client_submission_id === 'string'))) {
+    throw new Error('Cannot read waiting Daily scores.');
+  }
   return saved?.data ?? { byUtcDate: {} };
 }
 
-async function writePendingDailySubmissions(next: PendingDailySubmissionsSave): Promise<void> {
-  await pendingSaveService.local.write({
+async function writePendingDailySubmissions(slot: string, next: PendingDailySubmissionsSave): Promise<void> {
+  const result = await pendingSaveService.local.write({
     gameKey: GAME_KEY,
-    slot: SLOT,
+    slot,
     data: { ...next, clientUpdatedAtMs: Date.now() },
   });
+  if (!result.ok) throw new Error('The daily score could not be saved on this device.');
 }
 
 /**
  * Queue a submission for a later flush. Returns false when the submission is not rankable
  * (archive day): the server would reject it forever, so queueing it would only poison the queue.
  */
-export async function enqueuePendingDailySubmission(submission: SubmitDailyRunInput): Promise<boolean> {
+export async function enqueuePendingDailySubmission(submission: SubmitDailyRunInput, ownerUserId?: string): Promise<boolean> {
   if (!isRankableUtcDate(submission.utc_date)) return false;
+  if (ownerUserId !== undefined && !ownerUserId.trim()) throw new Error('Missing daily score owner.');
+  const slot = ownerUserId ? OWNED_PENDING_SLOT : SLOT;
+  const key = ownerUserId ? ownedQueueKey(ownerUserId, submission.utc_date) : submission.utc_date;
   return withPendingQueueLock(async () => {
-    const existing = await readPendingDailySubmissions();
-    await writePendingDailySubmissions({
+    const existing = await readPendingDailySubmissions(slot);
+    await writePendingDailySubmissions(slot, {
       byUtcDate: {
         ...existing.byUtcDate,
-        [submission.utc_date]: { ...submission, createdAtMs: Date.now() },
+        [key]: { ...submission, createdAtMs: Date.now() },
       },
     });
     return true;
@@ -202,9 +235,10 @@ export async function submitDailyRun(input: Omit<SubmitDailyRunInput, 'client_su
     return { ok: false, queued: false, error: { code: 'utc_date_out_of_range', message: 'Only today’s and yesterday’s dailies are ranked' } };
   }
 
-  const { getAccessToken } = await import('./auth');
-  const token = await getAccessToken();
-  if (!token) return { ok: false, queued: false, error: { code: 'not_authenticated', message: 'Not signed in' } };
+  const { getAccessSession } = await import('./auth');
+  const session = await getAccessSession();
+  if (!session) return { ok: false, queued: false, error: { code: 'not_authenticated', message: 'Not signed in' } };
+  const { token, userId } = session;
 
   const payload: SubmitDailyRunInput = {
     utc_date: input.utc_date,
@@ -235,7 +269,7 @@ export async function submitDailyRun(input: Omit<SubmitDailyRunInput, 'client_su
         // Retrying would fail identically forever; report it instead of queueing a doomed entry.
         return { ok: false, queued: false, error: { code: `http_${res.status}`, message: `Submission rejected (HTTP ${res.status})` } };
       }
-      return await queueForLaterFlush(payload);
+      return await queueForLaterFlush(payload, userId);
     }
 
     // Expect stable `{ ok: true, data }` shape from edge.
@@ -244,27 +278,37 @@ export async function submitDailyRun(input: Omit<SubmitDailyRunInput, 'client_su
     }
 
     // Unknown response shape; treat as failure and queue for retry.
-    return await queueForLaterFlush(payload);
+    return await queueForLaterFlush(payload, userId);
   } catch {
-    return await queueForLaterFlush(payload);
+    return await queueForLaterFlush(payload, userId);
   }
 }
 
 /** Queue a failed submission, and only report `queued: true` if it really was queued. */
-async function queueForLaterFlush(payload: SubmitDailyRunInput): Promise<SubmitDailyRunResult> {
-  const queued = await enqueuePendingDailySubmission(payload);
-  if (queued) return { ok: false, queued: true };
+async function queueForLaterFlush(payload: SubmitDailyRunInput, userId: string | null): Promise<SubmitDailyRunResult> {
+  try {
+    const queued = await enqueuePendingDailySubmission(payload, userId ?? undefined);
+    if (queued) return { ok: false, queued: true };
+  } catch {
+    return { ok: false, queued: false, error: { code: 'queue_write_failed', message: 'Could not save your score for retry.' } };
+  }
   return { ok: false, queued: false, error: { code: 'utc_date_out_of_range', message: 'Only today’s and yesterday’s dailies are ranked' } };
 }
 
-let flushInFlight: Promise<{ ok: true; flushed: number } | { ok: false; flushed: number }> | null = null;
+export type SubmissionDelivery = 'ranked' | 'replay' | 'rejected' | 'unconfirmed';
+export type FlushReport = {
+  ok: boolean;
+  flushed: number;
+  deliveries: ReadonlyMap<string, SubmissionDelivery>;
+};
+let flushInFlight: Promise<FlushReport> | null = null;
 
 /**
  * Retry queued daily submissions. Called from several places at once at boot (bootstrap init,
  * the auth-event subscription, the browser `online` event), so it is single-flighted: a second
  * caller joins the run already in progress instead of starting a competing one.
  */
-export function flushPendingDailySubmissions(): Promise<{ ok: true; flushed: number } | { ok: false; flushed: number }> {
+export function flushPendingDailySubmissions(): Promise<FlushReport> {
   if (flushInFlight) return flushInFlight;
   const clear = () => {
     if (flushInFlight === run) flushInFlight = null;
@@ -283,33 +327,47 @@ export function flushPendingDailySubmissions(): Promise<{ ok: true; flushed: num
   return run;
 }
 
-async function flushPendingDailySubmissionsOnce(): Promise<{ ok: true; flushed: number } | { ok: false; flushed: number }> {
+async function flushPendingDailySubmissionsOnce(): Promise<FlushReport> {
+  const deliveries = new Map<string, SubmissionDelivery>();
   const e2eToken = process.env.EXPO_PUBLIC_E2E_ACCESS_TOKEN;
   const base =
     process.env.EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL ??
     (e2eToken
       ? (globalThis as unknown as { __E2E_EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL?: string }).__E2E_EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL
       : undefined);
-  if (!base) return { ok: false, flushed: 0 };
+  if (!base) return { ok: false, flushed: 0, deliveries };
 
-  const { getAccessToken } = await import('./auth');
-  const token = await getAccessToken();
-  if (!token) return { ok: false, flushed: 0 };
+  const { getAccessSession } = await import('./auth');
+  const session = await getAccessSession();
+  if (!session) return { ok: false, flushed: 0, deliveries };
+  const { token, userId } = session;
+  // Never claim a guest or unidentified legacy score on sign-in. Use the
+  // same session for the owner and token, including across an account switch.
+  const slot = userId ? OWNED_PENDING_SLOT : SLOT;
+  const snapshot = await readPendingDailySubmissions(slot);
+  const report = await flushQueueSlot({ base, token, userId, slot, snapshot, deliveries });
+  return { ...report, deliveries };
+}
 
-  const existing = await readPendingDailySubmissions();
-  const entries = Object.values(existing.byUtcDate);
-  if (entries.length === 0) return { ok: true, flushed: 0 };
-
+async function flushQueueSlot(args: {
+  base: string;
+  token: string;
+  userId: string | null;
+  slot: string;
+  snapshot: PendingDailySubmissionsSave;
+  deliveries: Map<string, SubmissionDelivery>;
+}): Promise<{ ok: boolean; flushed: number }> {
+  const { base, token, userId, slot, snapshot, deliveries } = args;
   let flushed = 0;
-  // Entries we are finished with: sent, or rejected in a way that will never change.
-  // Keyed by utc_date -> the client_submission_id we actually handled, so an entry that was
-  // re-queued while we were on the network is not deleted by mistake.
+  // Remember the exact entry handled. A replacement for the same date must survive.
   const resolved = new Map<string, string>();
 
-  for (const sub of entries) {
+  for (const [key, sub] of Object.entries(snapshot.byUtcDate)) {
+    if (slot === OWNED_PENDING_SLOT && (!userId || key !== ownedQueueKey(userId, sub.utc_date))) continue;
     // Drop submissions the server will never accept (older than yesterday UTC).
     if (!isRankableUtcDate(sub.utc_date)) {
-      resolved.set(sub.utc_date, sub.client_submission_id);
+      resolved.set(key, sub.client_submission_id);
+      deliveries.set(sub.client_submission_id, 'rejected');
       continue;
     }
     try {
@@ -321,17 +379,35 @@ async function flushPendingDailySubmissionsOnce(): Promise<{ ok: true; flushed: 
             'content-type': 'application/json',
             authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify(sub),
+          // Send only the score contract. Local queue metadata stays on the device.
+          body: JSON.stringify({
+            utc_date: sub.utc_date,
+            raw_time_ms: sub.raw_time_ms,
+            mistakes_count: sub.mistakes_count,
+            hint_breakdown: sub.hint_breakdown,
+            client_submission_id: sub.client_submission_id,
+          } satisfies SubmitDailyRunInput),
         },
         // NOTE: Do not retry POST inline; flush itself is the retry mechanism.
         { timeoutMs: 10_000, maxAttempts: 1, idempotent: true },
       );
       if (!res.ok) {
         // Permanent rejection: stop retrying it on every app start / auth event / reconnect.
-        if (isPermanentSubmitRejection(res.status)) resolved.set(sub.utc_date, sub.client_submission_id);
+        if (isPermanentSubmitRejection(res.status)) {
+          resolved.set(key, sub.client_submission_id);
+          deliveries.set(sub.client_submission_id, 'rejected');
+        }
         continue;
       }
-      resolved.set(sub.utc_date, sub.client_submission_id);
+      // A successful POST can be a replay. Never attach another submission's rank to this run.
+      let ranked: boolean | null = null;
+      try {
+        ranked = extractRankedSubmissionFromEdgeResponse(await res.json());
+      } catch {
+        // Acknowledged with no readable ranking information.
+      }
+      deliveries.set(sub.client_submission_id, ranked === true ? 'ranked' : ranked === false ? 'replay' : 'unconfirmed');
+      resolved.set(key, sub.client_submission_id);
       flushed++;
     } catch {
       continue;
@@ -340,20 +416,22 @@ async function flushPendingDailySubmissionsOnce(): Promise<{ ok: true; flushed: 
 
   if (resolved.size > 0) {
     // Re-read under the queue lock: entries enqueued while we were on the network must survive.
-    await withPendingQueueLock(async () => {
-      const current = await readPendingDailySubmissions();
+    const saved = await withPendingQueueLock(async () => {
+      const current = await readPendingDailySubmissions(slot);
       const next: PendingDailySubmissionsSave = { byUtcDate: { ...current.byUtcDate } };
       let changed = false;
-      for (const [utcDate, clientSubmissionId] of resolved) {
-        const entry = next.byUtcDate[utcDate];
+      for (const [key, clientSubmissionId] of resolved) {
+        const entry = next.byUtcDate[key];
         if (!entry) continue;
         // A different submission for the same date was queued after we read it; keep it.
         if (entry.client_submission_id !== clientSubmissionId) continue;
-        delete next.byUtcDate[utcDate];
+        delete next.byUtcDate[key];
         changed = true;
       }
-      if (changed) await writePendingDailySubmissions(next);
-    });
+      if (changed) await writePendingDailySubmissions(slot, next);
+    }).then(() => true, () => false);
+    // The server did receive these scores. Report its answers even if local cleanup failed.
+    if (!saved) return { ok: false, flushed };
   }
 
   return { ok: true, flushed };
@@ -379,14 +457,22 @@ export async function getDailyAroundYou(args: {
   utcDate: string;
   tab: LeaderboardTab;
   window: number;
+  expectedUserId?: string;
 }): Promise<
   | { ok: true; rows: DailyLeaderboardRow[]; mePlayerId: string }
   | { ok: true; rows: DailyLeaderboardRow[]; mePlayerId: null }
   | { ok: false; error: { code: string; message: string } }
 > {
   if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED_ERROR };
-  const { getAccessToken } = await import('./auth');
-  const token = await getAccessToken();
+  const { getAccessSession, getAccessToken } = await import('./auth');
+  let token: string | null;
+  if (args.expectedUserId !== undefined) {
+    const session = await getAccessSession();
+    if (session?.userId !== args.expectedUserId) return { ok: false, error: ACCOUNT_CHANGED };
+    token = session.token;
+  } else {
+    token = await getAccessToken();
+  }
   if (!token) return { ok: false, error: { code: 'not_authenticated', message: 'Not signed in' } };
 
   // Resolve auth user id without using supabase-js (avoid unbounded network calls without timeouts).
@@ -395,6 +481,9 @@ export async function getDailyAroundYou(args: {
     token,
   });
   if (!userRes.ok) return userRes;
+  if (args.expectedUserId !== undefined && userRes.data.id !== args.expectedUserId) {
+    return { ok: false, error: ACCOUNT_CHANGED };
+  }
 
   const playerRes = await restGetJson<Array<{ id: string }>>({
     url: buildRestUrl('/rest/v1/players', { select: 'id', user_id: `eq.${userRes.data.id}`, limit: '1' }),

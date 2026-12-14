@@ -162,4 +162,65 @@ describe('loadDailyByDateKey', () => {
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe('invalid_remote_payload');
   });
+
+  test('a web app with the old July 13 index can play July 6 directly and cache the correct board', async () => {
+    restores.push(setGlobal('window', { location: { origin: 'https://sudoku.test' } }));
+    restores.push(setGlobal('document', {}));
+    jest.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 12));
+    mockedManifest.mockResolvedValue({
+      ok: true,
+      json: { schema_version: 1, entries: [{ date_key: '2026-07-13', url: 'daily/2026-07-13.json' }] },
+    });
+    const key = '2026-07-06';
+    const board = payloadFor(key);
+    mockedFetch.mockResolvedValue({ ok: true, json: async () => board });
+    const daily = await loadDailyModule();
+
+    await expect(daily.loadDailyByDateKey(key)).resolves.toEqual({ ok: true, payload: board, source: 'remote' });
+    expect(mockedFetch.mock.calls[0]?.[0]).toBe('https://sudoku.test/puzzles/daily/daily/2026-07-06.json');
+    expect(mockStore.get(`sudoku:daily:${key}`)).toEqual(board);
+  });
+
+  test.each(['2026-07-05', '2026-12-13', '2026-08-01/other'])(
+    'the stale-index fallback never invents an archive path for %s',
+    async (key) => {
+      restores.push(setGlobal('window', { location: { origin: 'https://sudoku.test' } }));
+      restores.push(setGlobal('document', {}));
+      jest.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 12));
+      mockedManifest.mockResolvedValue({ ok: true, json: { schema_version: 1, entries: [] } });
+      const daily = await loadDailyModule();
+      await expect(daily.loadDailyByDateKey(key)).resolves.toEqual({ ok: false, reason: 'invalid_remote_payload' });
+      expect(mockedFetch).not.toHaveBeenCalled();
+    },
+  );
+
+  test('a structurally valid puzzle for the wrong date is never installed or cached', async () => {
+    process.env.EXPO_PUBLIC_SUDOKU_DAILY_BASE_URL = 'https://cdn.test/daily';
+    const key = '2026-07-06';
+    mockStore.set(`sudoku:daily:${key}`, payloadFor('2026-07-07'));
+    mockedManifest.mockResolvedValue({
+      ok: true,
+      json: { schema_version: 1, entries: [{ date_key: key, url: 'daily/2026-07-06.json' }] },
+    });
+    const daily = await loadDailyModule();
+    await expect(daily.loadDailyByDateKey(key)).resolves.toEqual({ ok: false, reason: 'invalid_remote_payload' });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+    expect(mockStore.has(`sudoku:daily:${DATE_KEY}`)).toBe(false);
+  });
+
+  test.each([
+    [{ ok: false, status: 404 }, 'invalid_remote_payload'],
+    [{ ok: true, status: 200, json: async () => { throw new SyntaxError('HTML response'); } }, 'invalid_remote_payload'],
+    [{ ok: false, status: 503 }, 'offline'],
+  ] as const)('distinguishes missing or invalid puzzle data from a network failure (%j)', async (response, reason) => {
+    process.env.EXPO_PUBLIC_SUDOKU_DAILY_BASE_URL = 'https://cdn.test/daily';
+    mockedManifest.mockResolvedValue({
+      ok: true,
+      json: { schema_version: 1, entries: [{ date_key: DATE_KEY, url: `daily/${DATE_KEY}.json` }] },
+    });
+    mockedFetch.mockResolvedValue(response);
+    const daily = await loadDailyModule();
+    await expect(daily.loadDailyByDateKey(DATE_KEY)).resolves.toEqual({ ok: false, reason });
+    expect(mockStore.has(`sudoku:daily:${DATE_KEY}`)).toBe(false);
+  });
 });

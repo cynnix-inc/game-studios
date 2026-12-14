@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('make theme: home hub renders gradient background + card + primary button', async ({ page }) => {
+test('make theme: home hub renders gradient background, landscape and primary button', async ({ page }) => {
   await page.goto('/');
 
   const screen = page.getByTestId('make-screen');
@@ -9,7 +9,7 @@ test('make theme: home hub renders gradient background + card + primary button',
   const gradient = await screen.evaluate((el) => getComputedStyle(el).backgroundImage);
   expect(gradient).toContain('linear-gradient');
 
-  const card = page.getByTestId('make-card').first();
+  const card = page.getByRole('button', { name: 'Daily Challenge' });
   await expect(card).toBeVisible();
   const cardBg = await card.evaluate((el) => getComputedStyle(el).backgroundColor);
   // Midnight Focus replaced the earlier glassmorphism with opaque card surfaces,
@@ -17,12 +17,16 @@ test('make theme: home hub renders gradient background + card + primary button',
   // than being translucent or unstyled.
   expect(cardBg).toBe('rgb(26, 35, 40)');
 
-  const play = page.getByRole('button', { name: 'Free Play play' });
+  const play = page.getByRole('button', { name: 'New Game' });
   await expect(play).toBeVisible();
-  const playBgLayer = play.getByTestId('make-button-primary-bg');
-  await expect(playBgLayer).toBeVisible();
-  const playBg = await playBgLayer.evaluate((el) => getComputedStyle(el).backgroundImage);
-  expect(playBg).toContain('linear-gradient');
+  expect(await play.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(47, 196, 214)');
+  const scene = page.getByTestId('home-art');
+  await expect(scene).toBeInViewport();
+  const frame = (await scene.boundingBox())!;
+  const image = (await scene.locator('img').locator('..').boundingBox())!;
+  expect(image.width).toBeCloseTo(frame.width, 0);
+  expect(image.height).toBeCloseTo(frame.height, 0);
+  await expect.poll(() => scene.locator('img').evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(900);
 });
 
 test('make theme: settings screen uses Make theme wrappers', async ({ page }) => {
@@ -36,5 +40,3 @@ test('make theme: settings screen uses Make theme wrappers', async ({ page }) =>
   const card = page.getByTestId('make-card').first();
   await expect(card).toBeVisible();
 });
-
-

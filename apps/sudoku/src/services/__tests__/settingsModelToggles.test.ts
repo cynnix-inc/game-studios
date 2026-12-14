@@ -18,7 +18,9 @@ describe('settingsModel: toggles', () => {
       hapticsEnabled: true,
       musicEnabled: true,
       notificationsEnabled: false,
-        autoCandidates: false,
+      autoCandidates: false,
+      compactKeypad: false,
+      showDigitCounts: false,
       autoAdvance: false,
       zenMode: false,
     });
@@ -27,7 +29,9 @@ describe('settingsModel: toggles', () => {
       hapticsEnabled: true,
       musicEnabled: true,
       notificationsEnabled: false,
-        autoCandidates: false,
+      autoCandidates: false,
+      compactKeypad: false,
+      showDigitCounts: false,
       autoAdvance: false,
       zenMode: false,
     });
@@ -45,7 +49,9 @@ describe('settingsModel: toggles', () => {
       hapticsEnabled: true,
       musicEnabled: true,
       notificationsEnabled: false,
-        autoCandidates: false,
+      autoCandidates: false,
+      compactKeypad: false,
+      showDigitCounts: false,
       autoAdvance: false,
       zenMode: false,
     });

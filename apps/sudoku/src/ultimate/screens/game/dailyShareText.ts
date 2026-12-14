@@ -1,3 +1,4 @@
+import { EARLIEST_DAILY_UTC_DATE } from '../../../services/dailyCalendarModel';
 import { formatElapsedSecondsMMSS } from './formatTime';
 
 /**
@@ -14,6 +15,14 @@ import { formatElapsedSecondsMMSS } from './formatTime';
 
 export const DAILY_SHARE_URL = 'https://sudoku.cynnix.com';
 
+/** Open the calendar, never overwrite an in-progress game from a link. */
+export function readChallengeDay(search: string, today: string): string | null {
+  const day = new URLSearchParams(search).get('daily');
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day < EARLIEST_DAILY_UTC_DATE || day > today) return null;
+  const parsed = new Date(day + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day ? day : null;
+}
+
 /** Fewest player-filled squares (of 9) in the box. */
 const BLOCK_LIGHT = '⬜'; // white square
 const BLOCK_MID = '\u{1F7E8}'; // yellow square
@@ -27,6 +36,8 @@ export type DailyShareInput = {
   /** Tier label as shown in the UI, e.g. "Skilled". */
   difficultyLabel: string;
   elapsedMs: number;
+  scoreMs?: number;
+  replay?: boolean;
   mistakes: number;
   hintsUsed: number;
   /** 81 booleans, true where the puzzle supplied the digit. Values are deliberately not an input. */
@@ -77,6 +88,14 @@ export function buildShareSummaryLine(input: Pick<DailyShareInput, 'difficultyLa
 }
 
 export function buildDailyShareText(input: DailyShareInput): string {
-  const lines = [`Ultimate Sudoku — Daily ${input.dateKey}`, buildShareSummaryLine(input), ...buildShareGridLines(input.givensMask), DAILY_SHARE_URL];
+  const score = input.scoreMs;
+  const lines = [
+    'Ultimate Sudoku — Daily ' + input.dateKey + (input.replay ? ' · Replay' : ''),
+    buildShareSummaryLine(input),
+    ...(typeof score === 'number' && Number.isFinite(score) && score >= input.elapsedMs
+      ? ['Score ' + formatElapsedSecondsMMSS(Math.floor(score / 1000))] : []),
+    ...buildShareGridLines(input.givensMask),
+    DAILY_SHARE_URL + '/?daily=' + input.dateKey,
+  ];
   return lines.join('\n');
 }

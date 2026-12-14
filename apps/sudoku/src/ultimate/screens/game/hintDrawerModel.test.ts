@@ -1,4 +1,12 @@
-import { HINT_MODES, hintModeChips, hintModeLabel, oneTimeHelperRows } from './hintDrawerModel';
+import { HINT_MODES, hintModeChips, hintModeLabel, oneTimeHelperRows, toolbarHint, hintCost } from './hintDrawerModel';
+
+it('discloses each Daily action and the exact scoring cost before the tap', () => {
+  expect(toolbarHint('logic', 0, false)).toEqual({ action: 'logic', label: 'Hint', cost: '+30s' });
+  expect(toolbarHint('escalate', 1, false)).toEqual({ action: 'assist', label: 'Assist', cost: '+45s' });
+  expect(toolbarHint('escalate', 2, false)).toEqual({ action: 'direct', label: 'Reveal', cost: '+120s' });
+  expect(toolbarHint('assist', 0, true).cost).toBe('Free');
+  expect(oneTimeHelperRows({checkCellAvailable: true}).map(row => hintCost(row.kind))).toEqual(['+30s', '+90s', '+60s']);
+});
 
 describe('hintModeChips: the segmented Hint mode group', () => {
   it('renders the four modes in the locked order with their plain-English labels', () => {

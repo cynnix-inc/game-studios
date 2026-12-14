@@ -15,6 +15,7 @@ export type StatsDifficultyRow = {
   completedCount: number;
   /** Total time across completed runs in this difficulty (ms). */
   completedTimeMs: number;
+  timedCompletedCount: number;
 };
 
 export type StatsSummary = {
@@ -25,6 +26,8 @@ export type StatsSummary = {
   playTimeMs: number;
   /** Total time across completed runs only, ms (for average solve time). */
   completedTimeMs: number;
+  /** Some migrated buckets recorded solves but no elapsed times. */
+  timedCompletedCount: number;
   mistakesCount: number;
   hintsUsedCount: number;
   /** Difficulties with recorded activity, ordered easiest → hardest, unknowns last. */
@@ -46,12 +49,13 @@ function decodeKeyPart(v: string): string {
   }
 }
 
-export function summarizeStats(stats: SudokuStatsV3, opts: { includeZen: boolean }): StatsSummary {
+export function summarizeStats(stats: SudokuStatsV3, opts: { includeZen: boolean; mode?: 'free' | 'daily' }): StatsSummary {
   let startedCount = 0;
   let completedCount = 0;
   let abandonedCount = 0;
   let playTimeMs = 0;
   let completedTimeMs = 0;
+  let timedCompletedCount = 0;
   let mistakesCount = 0;
   let hintsUsedCount = 0;
   const byDifficultyMap = new Map<string, StatsDifficultyRow>();
@@ -59,6 +63,7 @@ export function summarizeStats(stats: SudokuStatsV3, opts: { includeZen: boolean
   for (const dev of Object.values(stats.devices)) {
     for (const [bucketKey, bucket] of Object.entries(dev.buckets)) {
       const parts = bucketKey.split('::');
+      if (opts.mode && parts[0] !== opts.mode) continue;
       const isZen = (parts[4] ?? '0') === '1';
       if (!opts.includeZen && isZen) continue;
 
@@ -67,6 +72,8 @@ export function summarizeStats(stats: SudokuStatsV3, opts: { includeZen: boolean
       abandonedCount += bucket.abandonedCount;
       playTimeMs += bucket.completed.totalTimeMs + bucket.abandoned.totalTimeMs;
       completedTimeMs += bucket.completed.totalTimeMs;
+      const timed = bucket.completed.totalTimeMs > 0 ? bucket.completedCount : 0;
+      timedCompletedCount += timed;
       mistakesCount += bucket.completed.totalMistakesCount + bucket.abandoned.totalMistakesCount;
       hintsUsedCount += bucket.completed.totalHintsUsedCount + bucket.abandoned.totalHintsUsedCount;
 
@@ -76,10 +83,12 @@ export function summarizeStats(stats: SudokuStatsV3, opts: { includeZen: boolean
         startedCount: 0,
         completedCount: 0,
         completedTimeMs: 0,
+        timedCompletedCount: 0,
       };
       row.startedCount += bucket.startedCount;
       row.completedCount += bucket.completedCount;
       row.completedTimeMs += bucket.completed.totalTimeMs;
+      row.timedCompletedCount += timed;
       byDifficultyMap.set(difficulty, row);
     }
   }
@@ -99,6 +108,7 @@ export function summarizeStats(stats: SudokuStatsV3, opts: { includeZen: boolean
     abandonedCount,
     playTimeMs,
     completedTimeMs,
+    timedCompletedCount,
     mistakesCount,
     hintsUsedCount,
     byDifficulty,

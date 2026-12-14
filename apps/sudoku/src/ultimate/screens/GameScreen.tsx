@@ -1,15 +1,16 @@
 import React from 'react';
-import { Animated, AppState, Easing, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { Animated, AppState, Easing, Image, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { UltimateSettingsScreen } from './SettingsScreen';
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   BookOpen,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
-  CircleX,
-  Clock,
+  Eraser,
   Copy,
   Edit3,
   Flame,
@@ -18,27 +19,30 @@ import {
   Info,
   Lightbulb,
   Lock,
-  LogOut,
+  House,
   Maximize2,
-  Menu,
+  Pause,
   Play,
+  Redo2,
   RotateCcw,
+  Settings2,
+  X,
   Trophy,
   Undo2,
 } from 'lucide-react-native';
 
 import { computeScoreMs, getRunTimerElapsedMs, nowUtcDateKey } from '@cynnix-studios/sudoku-core';
-import { theme } from '@cynnix-studios/ui';
 
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { SudokuGrid } from '../../components/SudokuGrid';
-import { usePlayerStore } from '../../state/usePlayerStore';
+import { hasReadLogicHint, usePlayerStore } from '../../state/usePlayerStore';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import type { MakeTheme } from '../../theme/makeTheme';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
+import { resultSummary } from './game/resultSummary';
 import { nextCorrection, NO_CORRECTION } from './game/fixedTooltipCorrection';
 import {
   CLASSIC_RULE_LINE,
@@ -51,7 +55,6 @@ import { MakeCard } from '../../components/make/MakeCard';
 import { GridCustomizerModal } from '../components/GridCustomizerModal';
 import {
   MISTAKE_DISPLAY_DEFAULT,
-  UI_SIZING_LIMITS,
   getGridHighlightSettings,
   getGameplaySettings,
   getMistakeDisplay,
@@ -63,7 +66,7 @@ import {
 import { updateLocalSettings } from '../../services/settings';
 import { feedbackDigitPlaced, feedbackMistake, feedbackWin } from '../../services/audio';
 import { refreshAchievements } from '../../services/achievements';
-import { ACHIEVEMENT_DEFS } from '../../services/achievementsModel';
+import { ALL_AWARDS, puzzleFingerprint } from '../../services/achievementsModel';
 import { readLockModePreference, writeLockModePreference } from '../../services/lockModePreference';
 import { isDevToolsAllowed } from '../../services/runtimeEnv';
 import { markDailyCompleted, readDailyCompletionIndex } from '../../services/dailyCompletion';
@@ -75,16 +78,23 @@ import {
   isRankableUtcDate,
   isSupabaseConfigured,
 } from '../../services/leaderboard';
-import { ensureDefaultLeaderboardName } from '../../services/leaderboardName';
+import { ensureDefaultLeaderboardName, previewLeaderboardName } from '../../services/leaderboardName';
 import { trackEvent } from '../../services/telemetry';
 import { zenActiveFor } from '../../services/zenMode';
+import { completedGroup, playLayout } from './game/playLayout';
+import { PlayPrompt, type PlayMessage } from './game/PlayPrompt';
 import { MakeDigitPad } from '../components/MakeDigitPad';
+import { sceneArt } from '../components/sceneArt';
+import { activeAccountId } from '../../services/accountScope';
+import { writeLocalSave } from '../../services/saves';
 import { OnboardingCoachTip } from './onboarding/OnboardingCoachTip';
 import { VariantRuleCard } from './onboarding/VariantRuleCard';
-import { runDailyCompletion } from './game/dailyCompletionPipeline';
+import { recordPersonalBest, type PersonalBestUpdate } from '../../services/personalBests';
+import { DailyResult } from './game/DailyResult';
+import { runDailyCompletion, type DailyCompletionOutcome } from './game/dailyCompletionPipeline';
 import { resolveDailyRankAfterCompletion } from './game/dailyRankResolution';
 import { canCheckSelectedCell } from './game/checkHints';
-import { hintModeChips, oneTimeHelperRows } from './game/hintDrawerModel';
+import { HINT_HELP, hintCost, hintModeChips, oneTimeHelperRows, toolbarHint } from './game/hintDrawerModel';
 import { mistakeDisplayGating, solutionWrongCells } from './game/mistakeDisplayGating';
 import { wrongEntryFlashCell } from './game/wrongEntryFlash';
 import { announceForScreenReaders, trapFocusWithin } from './game/overlayAccessibility';
@@ -115,48 +125,45 @@ function Divider({ color }: { color: string }) {
   return <View style={{ height: 1, backgroundColor: color, opacity: 0.9 }} />;
 }
 
-/**
- * One stat on the end-of-run card (Time / Mistakes / Hints). Module scope like the other
- * card pieces: the screen re-renders once a second while the timer runs.
- */
-function ResultStatTile({
-  icon,
-  label,
-  value,
-  valueColor,
-  accessibilityLabel,
-  theme: makeTheme,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  valueColor: string;
-  accessibilityLabel: string;
-  theme: MakeTheme;
-}) {
+type UnlockedAchievement = { id: string; name: string; earnedText: string };
+
+function ResultAchievements({ items }: { items: readonly UnlockedAchievement[] }) {
+  const { theme: makeTheme } = useMakeTheme();
+  const [expanded, setExpanded] = React.useState(false);
+  const label = items.length === 1 ? '1 achievement unlocked' : `${items.length} achievements unlocked`;
+  const Chevron = expanded ? ChevronUp : ChevronDown;
   return (
-    <View
-      accessible
-      accessibilityLabel={accessibilityLabel}
-      style={{
-        flex: 1,
-        alignItems: 'center',
-        gap: 4,
-        paddingVertical: 12,
-        paddingHorizontal: 4,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: makeTheme.card.border,
-        backgroundColor: makeTheme.input.background,
-      }}
-    >
-      {icon}
-      <MakeText weight="bold" style={{ fontSize: 20, color: valueColor, fontVariant: ['tabular-nums'] }}>
-        {value}
-      </MakeText>
-      <MakeText tone="muted" style={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' }}>
-        {label}
-      </MakeText>
+    <View style={{ width: '100%', borderTopWidth: 1, borderColor: makeTheme.card.border }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={label}
+        onPress={() => setExpanded((open) => !open)}
+        style={({ pressed }) => ({
+          flexDirection: 'row',
+          alignItems: 'center',
+          minHeight: 58,
+          gap: 12,
+          paddingVertical: 10,
+          opacity: pressed ? 0.7 : 1,
+        })}
+      >
+        <Award size={21} color={makeTheme.text.secondary} />
+        <MakeText weight="semibold" style={{ flex: 1, fontSize: 15 }}>{label}</MakeText>
+        <Chevron size={18} color={makeTheme.text.secondary} />
+      </Pressable>
+      {expanded ? (
+        <View style={{ gap: 14, paddingLeft: 33, paddingBottom: 12 }}>
+          {items.map((item) => (
+            <View key={item.id} accessible accessibilityLabel={`Achievement unlocked: ${item.name}. ${item.earnedText}`} style={{ gap: 3 }}>
+              <MakeText weight="semibold" style={{ fontSize: 15 }}>{item.name}</MakeText>
+              {item.earnedText ? (
+                <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 20 }}>{item.earnedText}</MakeText>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -206,6 +213,18 @@ function CelebrationBadge({ size, color, timings }: { size: number; color: strin
 
   return (
     <View style={{ width: badge, height: badge, alignItems: 'center', justifyContent: 'center' }}>
+      {timings.animate ? Array.from({ length: 10 }, (_, index) => {
+        const angle = index * Math.PI / 5;
+        const distance = badge * (index % 2 ? 0.78 : 0.94);
+        const travel = (axis: number) => pulse.interpolate({ inputRange: [0, 1], outputRange: [axis * badge * 0.42, axis * distance] });
+        return (
+          <Animated.View key={index} pointerEvents="none" style={{
+            position: 'absolute', width: 4, height: index % 2 ? 4 : 9, borderRadius: 3, backgroundColor: color,
+            opacity: pulse.interpolate({ inputRange: [0, 0.18, 1], outputRange: [0, 1, 0] }),
+            transform: [{ translateX: travel(Math.sin(angle)) }, { translateY: travel(-Math.cos(angle)) }, { rotate: angle + 'rad' }],
+          }} />
+        );
+      }) : null}
       {/* Static halo: present in both motion modes so the badge never depends on animation to read. */}
       <View
         pointerEvents="none"
@@ -433,6 +452,14 @@ function SwitchRow({
       accessibilityRole="switch"
       accessibilityLabel={label}
       accessibilityState={{ checked: value, disabled }}
+      {...(Platform.OS === 'web' ? {
+        'aria-checked': value,
+        onKeyDown: (event: React.KeyboardEvent) => {
+          if (disabled || event.key !== ' ' || event.target !== event.currentTarget) return;
+          event.preventDefault();
+          if (!event.repeat) onToggle();
+        },
+      } : null)}
       onPress={onToggle}
       disabled={disabled}
       style={(state) => {
@@ -487,30 +514,32 @@ function SwitchRow({
 
 export function UltimateGameScreen({
   gameType,
+  blocked,
   onExitToMenu,
   onStartFreePlay,
+  onNewGame,
+  onPractice,
+  onViewRankings,
 }: {
   /** Kept for API compatibility; the redesigned header no longer shows the player name. */
   username: string;
   gameType: 'classic' | 'daily';
+  blocked: boolean;
   onExitToMenu: () => void;
-  /** Flips the nav layer to a classic free-play game surface (the store is already dealt). */
+  onPractice: () => void;
+  onViewRankings: (dateKey: string) => void;
+  /** Checks for a saved Classic game before starting Free Play from a Daily. */
   onStartFreePlay: () => void;
+  onNewGame?: () => void;
 }) {
   const { width, height } = useWindowDimensions();
   const isMd = width >= 768;
-  const isLg = width >= 1024;
-  const isXl = width >= 1280;
-  const headerHeight = isMd ? 80 : 64;
+  const settings = useSettingsStore((s) => s.settings);
+  const toggles = settings ? getSettingsToggles(settings) : null;
+  const sizing = settings ? getUiSizingSettings(settings) : null;
+  const layout = playLayout(width, height, sizing?.gridSizePct, toggles?.compactKeypad);
+  const headerHeight = layout.header;
   // Make-like centering: tablet feels like max-w-xl; desktop feels like max-w-2xl.
-  const menuMaxWidth = isLg ? 672 : isMd ? 576 : 520;
-  const maxMenuHeight = Math.max(260, Math.floor(height - headerHeight - 16));
-
-  // Match Make spacing: px-2 on mobile, md:px-4.
-  const horizontalPadding = isMd ? 16 : 8;
-  // Make container widths: max-w-2xl, lg:max-w-4xl, xl:max-w-5xl.
-  const containerMaxWidth = isXl ? 1024 : isLg ? 896 : 672;
-
   const difficulty = usePlayerStore((s) => s.difficulty);
   const variant = usePlayerStore((s) => normalizePlayVariant(s.variantId));
   const puzzle = usePlayerStore((s) => s.puzzle);
@@ -528,12 +557,22 @@ export function UltimateGameScreen({
   const completionClientSubmissionId = usePlayerStore((s) => s.completionClientSubmissionId);
   const dailyDateKey = usePlayerStore((s) => s.dailyDateKey);
   const canUndo = usePlayerStore((s) => s.undoStack.length > 0);
+  const canRedo = usePlayerStore((s) => s.redoStack.length > 0);
+  const zenModeAtStart = usePlayerStore((s) => s.zenModeAtStart);
+  const zenModeEnabled = zenActiveFor(gameType === 'daily' ? 'daily' : 'free', zenModeAtStart ?? !!toggles?.zenMode);
 
   const selectCell = usePlayerStore((s) => s.selectCell);
   const inputDigit = usePlayerStore((s) => s.inputDigit);
   // Sound/haptics for digit entry. Deliberately driven by diffing the store around
   // the call rather than by an effect on `mistakes`/`runStatus`: restoring a saved
   // game sets both from the save file, which would fire a mistake sound on load.
+  const [hintLogic, setHintLogic] = React.useState<(PlayMessage & { target?: number | null }) | null>(null);
+  const [milestone, setMilestone] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!milestone) return;
+    const timer = setTimeout(() => setMilestone(null), 1350);
+    return () => clearTimeout(timer);
+  }, [milestone]);
   const inputDigitWithFeedback = React.useCallback(
     (d: Digit, meta?: Parameters<typeof inputDigit>[1]) => {
       const before = usePlayerStore.getState();
@@ -542,8 +581,13 @@ export function UltimateGameScreen({
       if (after.mistakes > before.mistakes) feedbackMistake();
       else if (after.runStatus === 'completed' && before.runStatus !== 'completed') feedbackWin();
       else if (after.puzzle !== before.puzzle) feedbackDigitPlaced();
+      const coached = hintLogic?.target != null && hintLogic.target === before.selectedIndex &&
+        before.puzzle !== after.puzzle && after.puzzle[hintLogic.target] === d;
+      setMilestone(after.runStatus === 'running' && after.mistakes === before.mistakes
+        ? (coached ? `Nice work · ${hintLogic.title}` : completedGroup(before.puzzle, after.puzzle, before.selectedIndex))
+        : null);
     },
-    [inputDigit],
+    [inputDigit, hintLogic],
   );
   const clearCell = usePlayerStore((s) => s.clearCell);
   const toggleNotesMode = usePlayerStore((s) => s.toggleNotesMode);
@@ -557,6 +601,7 @@ export function UltimateGameScreen({
   const hintHighlightNextMove = usePlayerStore((s) => s.hintHighlightNextMove);
   const wrongEntryFlash = usePlayerStore((s) => s.wrongEntryFlash);
   const clearWrongEntryFlash = usePlayerStore((s) => s.clearWrongEntryFlash);
+  const isReplay = usePlayerStore((s) => s.isReplay);
   const newPuzzle = usePlayerStore((s) => s.newPuzzle);
   const pauseRun = usePlayerStore((s) => s.pauseRun);
   const resumeRun = usePlayerStore((s) => s.resumeRun);
@@ -564,6 +609,11 @@ export function UltimateGameScreen({
   const devForceFail = usePlayerStore((s) => s.devForceFail);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [gridCustomizerOpen, setGridCustomizerOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [confirmRestart, setConfirmRestart] = React.useState(false);
+  const modalOpen = blocked || gridCustomizerOpen || settingsOpen;
+  const playArea = React.useRef<View | null>(null);
   // Mirror latest Make: when the app auto-pauses due to background/visibility change,
   // show a dedicated "Welcome Back" overlay that hides the puzzle until the user explicitly resumes.
   const [autoResumeNeeded, setAutoResumeNeeded] = React.useState(false);
@@ -573,25 +623,22 @@ export function UltimateGameScreen({
   const [lockMode, setLockMode] = React.useState(false);
   const [lockedDigit, setLockedDigit] = React.useState<Digit | null>(null);
 
-  // Make parity: lock mode preference is remembered locally (and can be reset via Developer Menu).
+  // Only persist explicit changes. Mounting a game must not overwrite a saved preference
+  // before the asynchronous read finishes.
+  const lockChanged = React.useRef(false);
   React.useEffect(() => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
-    if (g?.__VISUAL_TEST__ === true) return;
-    void (async () => {
-      const pref = await readLockModePreference();
-      if (typeof pref === 'boolean') setLockMode(pref);
-    })();
+    if ((globalThis as { __VISUAL_TEST__?: boolean }).__VISUAL_TEST__) return;
+    void readLockModePreference().then((value) => {
+      if (!lockChanged.current && typeof value === 'boolean') setLockMode(value);
+    }).catch(() => {});
   }, []);
 
-  React.useEffect(() => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
-    if (g?.__VISUAL_TEST__ === true) return;
-    // Storage can be blocked or full; losing a lock-mode preference is not worth
-    // an unhandled rejection.
-    void writeLockModePreference(lockMode).catch(() => {});
-  }, [lockMode]);
+  function toggleLock() {
+    lockChanged.current = true;
+    setLockedDigit(null);
+    setLockMode(!lockMode);
+    void writeLockModePreference(!lockMode).catch(() => {});
+  }
 
   // Track latest runStatus to avoid stale closures in background listeners.
   const runStatusRef = React.useRef(runStatus);
@@ -679,7 +726,8 @@ export function UltimateGameScreen({
     pauseRun();
   }, [pauseRun]);
 
-  const elapsedSeconds = Math.floor(getRunTimerElapsedMs(runTimer, nowMs) / 1000);
+  const rawTimeMs = getRunTimerElapsedMs(runTimer, completedAtMs ?? nowMs);
+  const elapsedSeconds = Math.floor(rawTimeMs / 1000);
   const timeLabel = formatElapsedSecondsMMSS(elapsedSeconds);
   const difficultyLabel = capitalizeDifficulty(difficulty);
 
@@ -692,16 +740,19 @@ export function UltimateGameScreen({
   // completion via refreshAchievements (persisted + de-duplicated inside the
   // service, so a badge can only ever be "new" once). Fail-soft: an evaluation
   // failure just means no unlock line — the win card never depends on it.
-  const [unlockedNow, setUnlockedNow] = React.useState<ReadonlyArray<{ id: string; name: string; earnedText: string }>>([]);
+  const [unlockedNow, setUnlockedNow] = React.useState<readonly UnlockedAchievement[]>([]);
+  const [rewardSummary, setRewardSummary] = React.useState<string | null>(null);
   const achievementsEvaluatedRef = React.useRef(false);
   React.useEffect(() => {
     if (!isComplete) {
       achievementsEvaluatedRef.current = false;
       setUnlockedNow([]);
+      setRewardSummary(null);
       return;
     }
     if (achievementsEvaluatedRef.current) return;
     achievementsEvaluatedRef.current = true;
+    const completed = usePlayerStore.getState();
     const facts = {
       mode: gameType === 'daily' ? ('daily' as const) : ('free' as const),
       variantId: variant,
@@ -710,12 +761,23 @@ export function UltimateGameScreen({
       hintsUsedCount,
       completedAtMs: completedAtMs ?? nowMs,
       dailyDateKey: gameType === 'daily' ? dailyDateKey : null,
+      puzzleKey: puzzleFingerprint({
+        variantId: variant, puzzle: completed.puzzle, givensMask: completed.givensMask, killerCages: completed.killerCages,
+      }),
+      isReplay,
+      zen: zenModeEnabled,
+      rawTimeMs,
     };
     void refreshAchievements({ runFacts: facts })
       .then((r) => {
+        // A quick New Puzzle can finish before storage returns the previous game's awards.
+        const current = usePlayerStore.getState();
+        if (current.runStatus !== 'completed' || current.runId !== completed.runId ||
+            current.completedAtMs !== completedAtMs || current.profile !== completed.profile) return;
+        setRewardSummary(r.rewardSummary);
         if (r.newlyUnlocked.length === 0) return;
         const names = r.newlyUnlocked.map((u) => {
-          const def = ACHIEVEMENT_DEFS.find((d) => d.id === u.id);
+          const def = ALL_AWARDS.find((d) => d.id === u.id);
           return { id: u.id, name: def?.name ?? u.id, earnedText: def?.earnedText ?? '' };
         });
         setUnlockedNow(names);
@@ -726,123 +788,127 @@ export function UltimateGameScreen({
         );
       })
       .catch(() => {});
-  }, [isComplete, gameType, variant, difficulty, mistakes, hintsUsedCount, completedAtMs, nowMs, dailyDateKey]);
+  }, [isComplete, gameType, variant, difficulty, mistakes, hintsUsedCount, completedAtMs, nowMs, dailyDateKey,
+    isReplay, rawTimeMs, zenModeEnabled]);
   const [shareCopyState, setShareCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
   const winTimings = celebrationTimings({ reducedMotion });
 
-  // Whether this run's ranked score actually reached the server, shown on the win card.
-  // 'queued' is the honest state that used to be silent: the score is safe on this device and
-  // will be retried, but it is NOT on the leaderboard yet — finishing a ranked daily and
-  // silently not counting is exactly what makes players stop trusting the game.
-  const [dailySubmitOutcome, setDailySubmitOutcome] = React.useState<'submitted' | 'queued' | null>(null);
+  const player = usePlayerStore((s) => s.profile);
+  const userId = player?.mode === 'supabase' ? player.userId : undefined;
+  const owner = userId ? 'account:' + userId : 'guest:' + (player?.mode === 'guest' ? player.guestId : '');
+  const [publicName, setPublicName] = React.useState<{ userId: string; day: string; label: string } | null>(null);
+  const firstMoves = usePlayerStore((s) => s.undoStack.length < 4);
+  React.useEffect(() => {
+    if (!userId || gameType !== 'daily' || !dailyDateKey || isComplete || !firstMoves || !isRankableUtcDate(dailyDateKey)) return;
+    let active = true;
+    void (async () => {
+      const index = await readDailyCompletionIndex();
+      if (!active || index.byDateKey[dailyDateKey]) return;
+      const label = await previewLeaderboardName(userId);
+      if (label && active) setPublicName({ userId, day: dailyDateKey, label });
+    })().catch(() => undefined);
+    return () => { active = false; };
+  }, [userId, dailyDateKey, gameType, isComplete, firstMoves]);
+  const preview = gameType === 'daily' && firstMoves && publicName && publicName.userId === userId && publicName.day === dailyDateKey
+    ? publicName.label : null;
+  const [best, setBest] = React.useState<PersonalBestUpdate | null>(null);
+  const [dailySubmitOutcome, setDailySubmitOutcome] = React.useState<DailyCompletionOutcome['status'] | null>(null);
+  const [rank, setRank] = React.useState<number | null>(null);
+  const scoreMs = computeScoreMs({ raw_time_ms: rawTimeMs, mistakes_count: mistakes, hint_breakdown: hintBreakdown });
+  const completion = React.useRef<{ id: string; owner: string; attempts: number; pending: boolean } | null>(null);
 
   React.useEffect(() => {
-    if (!isComplete) setDailySubmitOutcome(null);
-  }, [isComplete]);
+    if (!isComplete) {
+      completion.current = null;
+      setBest(null);
+      setDailySubmitOutcome(null);
+      setDailyStreak(null);
+      setRank(null);
+      return;
+    }
+    if ((globalThis as { __VISUAL_TEST__?: boolean }).__VISUAL_TEST__) return;
+    if (gameType === 'daily' && (variant !== 'classic' || !dailyDateKey)) return;
+    // Store completions have a stable id. Keep the same fallback across storage retries too.
+    const id = completionClientSubmissionId ?? completion.current?.id ?? createClientSubmissionId();
+    if (completion.current?.id !== id) completion.current = { id, owner, attempts: 0, pending: false };
+    const entry = completion.current;
+    if (entry.owner !== owner) {
+      setRank(null);
+      setBest(null);
+      setDailyStreak(null);
+      setDailySubmitOutcome('unconfirmed');
+      return;
+    }
+    if (entry.pending || entry.attempts >= 3) return;
+    entry.pending = true;
+    entry.attempts += 1;
 
-  // Persist daily completion state for the redesigned Daily Challenges screen.
-  const wroteCompletionRef = React.useRef(false);
-  const completionAttemptsRef = React.useRef(0);
-  React.useEffect(() => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
-    if (g?.__VISUAL_TEST__ === true) return;
-    if (gameType !== 'daily') return;
-    // Belt and braces: the ranked daily leaderboard is classic-only. The server scores a classic
-    // board and the wire format has no field for a variant, so a variant run must never reach it.
-    // Today it cannot — Sudoku X is only reachable through Free Play, which sets gameType
-    // 'classic', and loadDaily always installs a classic board — but that is two indirect facts
-    // holding the line. This makes it one direct one that survives a nav change.
-    if (variant !== 'classic') return;
-    if (!isComplete) return;
+    const { profile } = usePlayerStore.getState();
+    const samePlayer = () => {
+      const active = usePlayerStore.getState().profile;
+      return active?.mode === 'supabase' ? 'account:' + active.userId === owner
+        : 'guest:' + (active?.mode === 'guest' ? active.guestId : '') === owner;
+    };
+    const current = () => {
+      const state = usePlayerStore.getState();
+      return samePlayer() && completion.current === entry && state.runStatus === 'completed' && state.completionClientSubmissionId === completionClientSubmissionId;
+    };
+    const recordTime = (mode: 'free' | 'daily') => {
+      void recordPersonalBest({
+        profile, mode, variantId: variant, difficulty, rawTimeMs, completedAtMs,
+        clientSubmissionId: completionClientSubmissionId, isReplay,
+        zen: mode === 'free' && zenModeEnabled,
+      }).then((update) => { if (current()) setBest(update); });
+    };
+    if (gameType === 'classic') {
+      recordTime('free');
+      return;
+    }
     if (!dailyDateKey) return;
-    if (wroteCompletionRef.current) return;
-    wroteCompletionRef.current = true;
-
-    const rawTimeMs = getRunTimerElapsedMs(runTimer, completedAtMs ?? nowMs);
-    const scoreMs = computeScoreMs({
-      raw_time_ms: rawTimeMs,
-      mistakes_count: mistakes,
-      hint_breakdown: hintBreakdown,
-    });
 
     void (async () => {
-      // The same id complete_puzzle carried as correlation_id, so daily_rank_resolved below can be
-      // joined to the completion it belongs to.
-      const clientSubmissionId = completionClientSubmissionId ?? createClientSubmissionId();
-
-      // Ordering, replay handling and error containment live in runDailyCompletion (unit tested):
-      // the ranked submission is queued before the date is marked complete and before any network
-      // call, replays never overwrite the first run's stats, and nothing here can throw.
-      // Score is computed server-side from raw_time_ms/mistakes/hints (client is untrusted).
       const outcome = await runDailyCompletion(
         {
-          readDailyCompletionIndex,
-          markDailyCompleted,
-          enqueuePendingDailySubmission,
+          readDailyCompletionIndex: () => readDailyCompletionIndex(userId ?? null),
+          markDailyCompleted: (args) => markDailyCompleted(args, userId ?? null),
           flushPendingDailySubmissions,
-          canSubmitNow: () => isSupabaseConfigured() && usePlayerStore.getState().profile?.mode === 'supabase',
+          enqueuePendingDailySubmission: (score) => enqueuePendingDailySubmission(score, userId),
+          canSubmitNow: () => isSupabaseConfigured() && !!userId && samePlayer(),
         },
         {
-          dateKey: dailyDateKey,
-          completedAtMs: completedAtMs ?? nowMs,
-          rawTimeMs,
-          scoreMs,
-          mistakesCount: mistakes,
-          hintsUsedCount,
-          clientSubmissionId,
-          hintBreakdown,
+          dateKey: dailyDateKey, completedAtMs: completedAtMs ?? nowMs, rawTimeMs, scoreMs,
+          mistakesCount: mistakes, hintsUsedCount, clientSubmissionId: id, hintBreakdown,
         },
       );
-
-      // Storage corruption / quota / auth failures used to reject silently and, because the guard
-      // ref was already set, never retry. Release the guard so a later render can try again — a few
-      // times only, so a permanently broken storage layer does not spin once a second.
+      if (current()) setDailySubmitOutcome(outcome.status);
       if (outcome.status === 'error') {
-        completionAttemptsRef.current += 1;
-        if (completionAttemptsRef.current < 3) wroteCompletionRef.current = false;
+        // Storage can be temporarily unavailable. The clock tick retries this id at most twice.
+        entry.pending = false;
         return;
       }
-
-      // Ranked-submission status for the win card. Replays and archive days are not ranked
-      // submissions at all, so they show nothing rather than a misleading "queued".
-      if (isRankableUtcDate(dailyDateKey)) {
-        if (outcome.status === 'submitted') setDailySubmitOutcome('submitted');
-        else if (outcome.status === 'queued') setDailySubmitOutcome('queued');
+      if (outcome.status === 'queued' || outcome.status === 'submitted') recordTime('daily');
+      if (outcome.status === 'submitted' && userId && samePlayer()) {
+        void ensureDefaultLeaderboardName(userId);
+        void resolveDailyRankAfterCompletion(
+          {
+            fetchOwnRow: () => getDailyAroundYou({ utcDate: dailyDateKey, tab: 'score', window: 0, expectedUserId: userId }),
+            track: (event) => samePlayer() ? trackEvent(event) : undefined,
+          },
+          { status: outcome.status, dateKey: dailyDateKey, clientSubmissionId: id },
+        ).then((result) => { if (current()) setRank(result.rank); });
       }
 
-      // A first-ever submission just created this player's leaderboard profile with a
-      // server-invented "Player-AB12". Swap it for a name derived from their account right
-      // away, so even their first row on the board reads like a person. Fail-soft; a name the
-      // player chose is never overwritten (see ensureDefaultLeaderboardName).
-      if (outcome.status === 'submitted') void ensureDefaultLeaderboardName();
-
-      // daily_rank_resolved (owner ruling 2026-08-05): complete_puzzle said ranked=null because the
-      // rank does not exist until the server accepts the score. Once the submission actually went
-      // through, ask the leaderboard for our own row and report the resolved rank. Entirely
-      // fail-soft (unit tested in dailyRankResolution.ts): a miss just means no event this session.
-      void resolveDailyRankAfterCompletion(
-        {
-          fetchOwnRow: () => getDailyAroundYou({ utcDate: dailyDateKey, tab: 'score', window: 0 }),
-          track: trackEvent,
-        },
-        { status: outcome.status, dateKey: dailyDateKey, clientSubmissionId },
-      );
-
-      // Streak for the win card, read back from the stored completion index AFTER this run was
-      // written to it — so the number on screen is the same one the Daily screen will show.
-      // Archive days do not count towards the streak (the calendar says so), so a replay of an
-      // older date shows no streak at all rather than today's unrelated number.
       const todayKey = nowUtcDateKey(Date.now());
-      if (dailyDateKey !== todayKey) return;
+      if (dailyDateKey !== todayKey || outcome.status === 'replay') return;
       try {
-        const index = await readDailyCompletionIndex();
-        setDailyStreak({ dateKey: todayKey, value: computeDailyStreak({ todayKey, byDateKey: index.byDateKey }) });
+        const index = await readDailyCompletionIndex(userId ?? null);
+        if (current()) setDailyStreak({ dateKey: todayKey, value: computeDailyStreak({ todayKey, byDateKey: index.byDateKey }) });
       } catch {
-        // Unreadable storage: show no streak rather than a made-up one.
+        // No verified streak is available.
       }
     })();
-  }, [completedAtMs, completionClientSubmissionId, dailyDateKey, gameType, hintBreakdown, hintsUsedCount, isComplete, mistakes, nowMs, runTimer, variant]);
+  }, [completedAtMs, completionClientSubmissionId, dailyDateKey, difficulty, gameType, hintBreakdown,
+    hintsUsedCount, isComplete, isReplay, mistakes, nowMs, rawTimeMs, scoreMs, variant, zenModeEnabled, userId, owner]);
 
   // Shareable daily result. Built from the givens mask only — see dailyShareText.ts: the solution is
   // not an input, so the block cannot leak an answer. Free Play has no shared date to compare, so
@@ -854,12 +920,15 @@ export function UltimateGameScreen({
     return buildDailyShareText({
       dateKey: dailyDateKey,
       difficultyLabel,
-      elapsedMs: getRunTimerElapsedMs(runTimer, completedAtMs ?? nowMs),
+      elapsedMs: rawTimeMs,
+      scoreMs,
+      replay: isReplay || dailySubmitOutcome === 'replay',
       mistakes,
       hintsUsed: hintsUsedCount,
       givensMask,
     });
-  }, [completedAtMs, dailyDateKey, difficultyLabel, gameType, givensMask, hintsUsedCount, isComplete, mistakes, nowMs, runTimer]);
+  }, [dailyDateKey, dailySubmitOutcome, difficultyLabel, gameType, givensMask, hintsUsedCount,
+    isComplete, isReplay, mistakes, rawTimeMs, scoreMs]);
 
   const onSharePress = React.useCallback(() => {
     if (!shareText) return;
@@ -874,28 +943,31 @@ export function UltimateGameScreen({
   }, [shareText]);
 
   React.useEffect(() => {
-    if (shareCopyState === 'idle') return;
+    // A blocked clipboard leaves selectable text. Give the player time to select and copy it.
+    if (!isComplete) {
+      setShareCopyState('idle');
+      return;
+    }
+    if (shareCopyState !== 'copied') return;
     const t = setTimeout(() => setShareCopyState('idle'), 2500);
     return () => clearTimeout(t);
-  }, [shareCopyState]);
+  }, [isComplete, shareCopyState]);
 
   const openMenu = React.useCallback(() => {
     setMenuOpen(true);
+    setConfirmRestart(false);
     setAutoResumeNeeded(false);
     pauseRun();
   }, [pauseRun]);
 
   const closeMenu = React.useCallback(() => {
     setMenuOpen(false);
+    setConfirmRestart(false);
+    setAutoResumeNeeded(false);
     resumeRun();
   }, [resumeRun]);
 
   const [hintCandidates, setHintCandidates] = React.useState<{ cell: number; candidates: ReadonlySet<number>; untilMs: number } | null>(null);
-  // `taught` separates a real technique lesson (title is the technique's name) from the honest
-  // "there is no step here" message, which is deliberately not charged as a hint.
-  // `tag` overrides the overlay's small header line: the same card also serves the one-time check
-  // hints, whose results are not logic lessons and must not be labelled as one.
-  const [hintLogic, setHintLogic] = React.useState<{ title: string; body: string; taught: boolean; footer: string | null; tag?: string } | null>(null);
   const [escalateStep, setEscalateStep] = React.useState<0 | 1 | 2>(0);
 
   // Wrong-entry flash retirement. The store stamps the flash when a mistake is counted; this
@@ -910,87 +982,38 @@ export function UltimateGameScreen({
     return () => clearTimeout(t);
   }, [clearWrongEntryFlash, wrongEntryFlash]);
 
-  // Web: allow Esc to close the in-game menu (even when the grid isn't focused).
+  // Escape dismisses restart confirmation first. Auto-pause requires explicit resume.
   React.useEffect(() => {
     if (Platform.OS !== 'web') return;
     if (typeof window === 'undefined') return;
-    if (!menuOpen) return;
+    if (!menuOpen || modalOpen) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
-      closeMenu();
+      if (confirmRestart) setConfirmRestart(false);
+      else closeMenu();
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeMenu, menuOpen]);
+  }, [closeMenu, menuOpen, modalOpen, confirmRestart]);
 
-  // Menu slide animation (Make: slide-down panel). Tests force reduced motion.
-  const menuAnim = React.useRef(new Animated.Value(0)).current;
-  const [menuPanelHeight, setMenuPanelHeight] = React.useState(520);
-  // The panel stays mounted (it must keep measuring its own height), so once it has finished
-  // sliding away it is marked inert: no pointer events, no tab stops, not in the accessibility
-  // tree. Before this, "closed" was only a transform, and the invisible Restart button sat two Tab
-  // stops from the header — pressing Enter there wiped the run with no confirmation.
-  const [menuInert, setMenuInert] = React.useState(true);
-  React.useEffect(() => {
-    const duration = reducedMotion ? 0 : 300;
-    if (menuOpen) setMenuInert(false);
-    const animation = Animated.timing(menuAnim, {
-      toValue: menuOpen ? 1 : 0,
-      duration,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: Platform.OS !== 'web',
-    });
-    animation.start(({ finished }) => {
-      if (finished && !menuOpen) setMenuInert(true);
-    });
-    return () => animation.stop();
-  }, [menuAnim, menuOpen, reducedMotion]);
-
-  const menuTranslateY = menuAnim.interpolate({
-    inputRange: [0, 1],
-    // Use measured height so the menu fully hides when closed (no "leftover strip").
-    // Closed: fully off-screen above.
-    // Open: explicitly positioned just below the header (never "behind" it).
-    outputRange: [-Math.max(0, menuPanelHeight), headerHeight],
-  });
-
+  const [rulesExpanded, setRulesExpanded] = React.useState(false);
   const [gameplayExpanded, setGameplayExpanded] = React.useState(false);
-  const [gridCustomizerOpen, setGridCustomizerOpen] = React.useState(false);
 
   // Focus handling for the blocking overlays. They are plain absolutely-positioned views rather
   // than modals, so nothing moved keyboard focus into them and Tab kept walking the board behind
   // the scrim. trapFocusWithin moves focus in, keeps Tab inside, and restores it on close (web only).
   const terminalOverlayRef = React.useRef<View | null>(null);
-  const autoResumeOverlayRef = React.useRef<View | null>(null);
   const menuPanelRef = React.useRef<View | null>(null);
-  const logicHintRef = React.useRef<View | null>(null);
 
   React.useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    if (!isComplete && !isFailed) return;
-    return trapFocusWithin(terminalOverlayRef.current);
-  }, [isComplete, isFailed]);
-
-  React.useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    if (!autoResumeNeeded) return;
-    return trapFocusWithin(autoResumeOverlayRef.current);
-  }, [autoResumeNeeded]);
-
-  React.useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    if (!menuOpen) return;
-    return trapFocusWithin(menuPanelRef.current);
-  }, [menuOpen]);
-
-  React.useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    if (!hintLogic) return;
-    return trapFocusWithin(logicHintRef.current);
-  }, [hintLogic]);
+    if (Platform.OS !== 'web' || modalOpen) return;
+    if (isComplete || isFailed) return trapFocusWithin(terminalOverlayRef.current);
+    if (autoResumeNeeded || menuOpen) return trapFocusWithin(menuPanelRef.current);
+    return undefined;
+  }, [isComplete, isFailed, menuOpen, autoResumeNeeded, modalOpen, confirmRestart]);
 
   // The end of a run is silent for screen readers otherwise: the overlay just appears and further
   // digit input is ignored by the store with no explanation.
@@ -999,12 +1022,8 @@ export function UltimateGameScreen({
     else if (isFailed) announceForScreenReaders('Game over. You ran out of lives.');
   }, [isComplete, isFailed]);
 
-  const settings = useSettingsStore((s) => s.settings);
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
-  const toggles = settings ? getSettingsToggles(settings) : null;
   const gameplay = settings ? getGameplaySettings(settings) : null;
-  // Zen is Free Play only — a Daily run ignores the saved toggle entirely (see services/zenMode).
-  const zenModeEnabled = zenActiveFor(gameType === 'daily' ? 'daily' : 'free', !!toggles?.zenMode);
   // Header lives model (mirrors usePlayerStore's getLivesLimit): Zen implies Unlimited; 11 = Unlimited.
   const livesLimit = zenModeEnabled ? 11 : gameplay?.livesLimit ?? 11;
   const livesInfinite = livesLimit === 11;
@@ -1029,9 +1048,9 @@ export function UltimateGameScreen({
     () => parityMarksFor(variant, solution as unknown as number[]),
     [variant, solution],
   );
-  const headerTitle = gameType === 'daily' ? 'Daily Challenge' : variant === 'classic' ? 'Free Play' : variantLabel;
+  const headerTitle = gameType === 'daily' ? 'Daily Challenge' : variantLabel;
   const headerDate = gameType === 'daily' ? formatDailyHeaderDate(dailyDateKey) : null;
-  const headerSubtitle = headerDate ? `${difficultyLabel} · ${headerDate}` : difficultyLabel;
+  const headerSubtitle = headerDate ? `${difficultyLabel} · ${headerDate}` : isReplay ? `${difficultyLabel} · Replay` : difficultyLabel;
   // Clear ephemeral hint affordances when selection changes or after a short timeout.
   React.useEffect(() => {
     if (!hintCandidates) return;
@@ -1045,22 +1064,15 @@ export function UltimateGameScreen({
     return () => clearInterval(t);
   }, [hintCandidates, selectedIndex]);
 
+  // Hints and accumulated steps belong to one position, including its notes.
   React.useEffect(() => {
-    // If the user changes hint mode, reset the escalate chain.
     setEscalateStep(0);
-  }, [gameplay?.hintMode]);
+    setHintLogic(null);
+    setHintCandidates(null);
+  }, [gameplay?.hintMode, puzzle, notes]);
 
   const onHintPress = React.useCallback(() => {
-    if (!gameplay) {
-      // Default to direct if settings haven't loaded yet.
-      hintRevealCellValue();
-      setHintCandidates(null);
-      setHintLogic(null);
-      setEscalateStep(0);
-      return;
-    }
-
-    const mode = gameplay.hintMode;
+    const mode = gameplay?.hintMode ?? 'logic';
 
     function doDirect() {
       hintRevealCellValue();
@@ -1077,14 +1089,15 @@ export function UltimateGameScreen({
       setHintCandidates(null);
       if (res.kind === 'unavailable') {
         // No step exists on this board. Say so — nothing was charged for it.
-        setHintLogic({ title: res.title, body: res.body, taught: false, footer: null });
+        setHintLogic({ title: res.title, body: res.body });
         return false;
       }
       setHintLogic({
         title: res.title,
         body: res.body,
-        taught: true,
-        footer: res.focusCell != null ? 'Close this to see the square it points at, selected on the board.' : null,
+        prompt: res.prompt,
+        step: res,
+        target: res.placesDigit ? res.focusCell : null,
       });
       return true;
     }
@@ -1114,19 +1127,13 @@ export function UltimateGameScreen({
 
     // Escalate: logic → candidates → reveal
     if (escalateStep === 0) {
-      if (doLogic()) {
-        setEscalateStep(1);
-        return;
-      }
-      // Nothing to teach on this board: escalate straight to candidates rather than making the
-      // player press again for a step that does not exist. If that fails too, the honest message
-      // doLogic() just posted stays on screen.
-      if (doAssist()) setEscalateStep(2);
+      // An unavailable explanation is free. The next tap explicitly requests Assist.
+      doLogic();
+      setEscalateStep(1);
       return;
     }
     if (escalateStep === 1) {
-      setEscalateStep(2);
-      doAssist();
+      if (doAssist()) setEscalateStep(2);
       return;
     }
     doDirect();
@@ -1143,13 +1150,13 @@ export function UltimateGameScreen({
    */
   const runOneShotHint = React.useCallback(
     (kind: 'check_selected_cell' | 'check_whole_board' | 'highlight_next_move') => {
-      if (menuOpen) closeMenu();
+      if (menuOpen || autoResumeNeeded) closeMenu();
 
       if (kind === 'check_selected_cell') {
         const res = hintCheckSelectedCell();
         if (!res) return;
         setHintCandidates(null);
-        setHintLogic({ title: res.title, body: res.body, taught: true, footer: null, tag: 'Check hint' });
+        setHintLogic({ title: res.title, body: res.body });
         return;
       }
 
@@ -1157,7 +1164,7 @@ export function UltimateGameScreen({
         const res = hintCheckWholeBoard();
         if (!res) return;
         setHintCandidates(null);
-        setHintLogic({ title: res.title, body: res.body, taught: res.kind === 'counted', footer: null, tag: 'Check hint' });
+        setHintLogic({ title: res.title, body: res.body });
         return;
       }
 
@@ -1168,13 +1175,14 @@ export function UltimateGameScreen({
         // No overlay — but a screen-reader player must still learn that the selection moved.
         setHintCandidates(null);
         setHintLogic(null);
+        if (res.cell !== selectedIndex) setEscalateStep(0);
         announceForScreenReaders('Selected the square where the next move is.');
         return;
       }
       // Honest degradation (nothing was charged): say why there is nothing to point at.
-      setHintLogic({ title: res.title, body: res.body, taught: false, footer: null, tag: 'Hint' });
+      setHintLogic({ title: res.title, body: res.body });
     },
-    [closeMenu, hintCheckSelectedCell, hintCheckWholeBoard, hintHighlightNextMove, menuOpen],
+    [autoResumeNeeded, closeMenu, hintCheckSelectedCell, hintCheckWholeBoard, hintHighlightNextMove, menuOpen, selectedIndex],
   );
 
   // The per-square check needs one of the player's own entries selected; the drawer row is
@@ -1188,9 +1196,11 @@ export function UltimateGameScreen({
   // Direct and Assist act on the selected square, so they need one. Logic reads the whole board and
   // selects the square it is talking about itself — requiring a selection first would make the
   // teaching hint the only one you have to set up before you can ask for it.
-  const hintNeedsSelectedCell =
-    gameplay?.hintMode === 'logic' ? false : gameplay?.hintMode === 'escalate' ? escalateStep > 0 : true;
-  const sizing = settings ? getUiSizingSettings(settings) : null;
+  const hint = toolbarHint(gameplay?.hintMode ?? 'logic', escalateStep, !!toggles?.autoCandidates);
+  const hintDisabled = hint.action !== 'logic' &&
+    (selectedIndex == null || givensMask[selectedIndex] || (hint.action === 'assist' && !!puzzle[selectedIndex]));
+  const paid = usePlayerStore(hasReadLogicHint);
+  const hintLabel = gameType === 'daily' && !(paid && hint.action === 'logic') ? hint.label + ' ' + hint.cost : hint.label;
   const gridHighlights = settings ? getGridHighlightSettings(settings) : null;
 
   // Mistake display (Settings-screen choice; deliberately NOT a drawer control — checking
@@ -1212,652 +1222,319 @@ export function UltimateGameScreen({
     [displayGating, puzzle, solution, givensMask],
   );
 
-  // --- Grid + keypad sizing ---
-  // Goal (Midnight Focus layout requirement):
-  // - the default game view (board + keypad + tools) must fit WITHOUT scrolling on any viewport
-  //   from 320x568 up: the board sizes itself to min(available width, available height minus
-  //   header/keypad/tools chrome), staying square (aspect ratio 1)
-  // - grid never exceeds viewport width (no horizontal scroll)
-  // - keypad matches the grid's overall width
-  const contentMaxWidth = Math.min(containerMaxWidth, Math.max(0, Math.floor(width - horizontalPadding * 2)));
-  // Sizing constants:
-  // - board card padding: p-2 (8) / md:p-3 (12)
-  // - controls padding: px-3 (12) / md:px-6 (24)
-  const boardCardPad = isMd ? 12 : 8;
-  // Card chrome: padding on both sides + the MakeCard 1px border on both sides.
-  const boardCardChrome = 2 * boardCardPad + 2;
-  // Board chrome inside the card: 2px frame edge ×2 + 2px box separators ×2 (must match SudokuGrid).
-  const boardChrome = 8;
-  // Fixed heights for the rows below the board (must match MakeDigitPad / the tools row below).
-  const padKeyHeight = isMd ? 64 : 48;
-  const toolButtonHeight = isMd ? 64 : 56;
-  const boardPadGap = isMd ? 16 : 12; // gap between board card and keypad
-  const padToolsGap = isMd ? 12 : 8; // gap between keypad and tools row
-  const shortcutsHintHeight = isMd ? 29 : 0; // keyboard-shortcuts hint line (+ its gap), md only
-  const contentTopPad = isMd ? 16 : 12;
-  const contentBottomPad = theme.spacing.md;
-  // Compute a base cell size that fits the viewport (both axes) at scale=1.0, then apply Make-style scaling.
-  // Board outer size = 9*cell + boardChrome. Card outer size = board outer size + boardCardChrome.
-  // Important: avoid `floor()` so the board can fill the available width exactly (prevents a ring gap around the grid).
-  const rawCellFromViewport = (contentMaxWidth - boardCardChrome - boardChrome) / 9;
-  // Vertical budget: everything except the board card itself.
-  const availableBoardOuter =
-    height -
-    headerHeight -
-    contentTopPad -
-    contentBottomPad -
-    boardPadGap -
-    padKeyHeight -
-    padToolsGap -
-    toolButtonHeight -
-    shortcutsHintHeight;
-  const rawCellFromHeight = (availableBoardOuter - boardCardChrome - boardChrome) / 9;
-  const baseCellFromViewport = Math.max(20, Math.min(96, Math.min(rawCellFromViewport, rawCellFromHeight)));
-  const stackBaseWidth = 9 * baseCellFromViewport + boardChrome + boardCardChrome;
-  const stackBaseHeight =
-    9 * baseCellFromViewport + boardChrome + boardCardChrome + boardPadGap + padKeyHeight + padToolsGap + toolButtonHeight + shortcutsHintHeight;
-  const desiredScale = (sizing?.gridSizePct ?? UI_SIZING_LIMITS.gridSizePct.default) / 100;
-  const availableStackHeight = Math.max(0, height - headerHeight - contentTopPad - contentBottomPad);
-  // Cap the user's grid-size scale so the scaled stack still fits both axes (no scrolling).
-  const maxScaleToFit = Math.min(
-    stackBaseWidth > 0 ? contentMaxWidth / stackBaseWidth : 1,
-    stackBaseHeight > 0 ? availableStackHeight / stackBaseHeight : 1,
-  );
-  const effectiveScale = Math.min(desiredScale, maxScaleToFit);
-  // Header content should not exceed the effective game area width (grid stack after scaling).
-  const headerContentMaxWidth = Math.max(0, Math.floor(stackBaseWidth * effectiveScale));
+  const counts = React.useMemo(() => {
+    const values = Array.from({ length: 10 }, () => 0);
+    for (const d of puzzle) if (d >= 1 && d <= 9) values[d] = (values[d] ?? 0) + 1;
+    return values;
+  }, [puzzle]);
+  const canErase = selectedIndex != null && !givensMask[selectedIndex] &&
+    (!!puzzle[selectedIndex] || !!notes[selectedIndex]?.size);
+  const showingHint = hint.action === 'logic' && !!hintLogic?.prompt;
+  const playTools = [
+    { text: 'Undo', icon: Undo2, disabled: !canUndo, onPress: undo },
+    ...(canRedo ? [{ text: 'Redo', icon: Redo2, onPress: redo }] : []),
+    { text: 'Erase', icon: Eraser, disabled: !canErase, onPress: clearCell },
+    { text: 'Notes', icon: Edit3, label: notesMode ? 'Notes on' : 'Notes off', active: notesMode, onPress: toggleNotesMode },
+    { id: 'hint', text: showingHint ? 'Hide hint' : hintLabel, icon: Lightbulb, disabled: hintDisabled, active: showingHint,
+      onPress: showingHint ? () => setHintLogic(null) : onHintPress },
+  ];
+  const hideCoach = !!preview || !!hintLogic || !!milestone || !!hintCandidates || lockMode;
 
   const menuHoverBg = resolvedThemeType === 'light' ? 'rgba(15,23,42,0.05)' : 'rgba(255,255,255,0.08)';
-  // Behind-card fill to reduce board bleed-through between stacked menu cards (Make's menu sits on a strong blurred scrim).
-  const menuUnderlayBg = resolvedThemeType === 'light' ? 'rgba(15,23,42,0.10)' : 'rgba(0,0,0,0.35)';
   const menuHoverBgSoft = resolvedThemeType === 'light' ? 'rgba(15,23,42,0.035)' : 'rgba(255,255,255,0.05)';
 
+  // The autosave is debounced. A quick Play again must persist the terminal
+  // position before a new run can take over its slot. Writes are serialized
+  // by boardSlots with any earlier save still in flight.
+  const boardOwner = React.useRef(activeAccountId());
+  const replacingResult = React.useRef(false);
+  const [resultSave, setResultSave] = React.useState<'idle' | 'saving' | 'error'>('idle');
+  const saveThenPlay = async (play: () => void) => {
+    const finished = usePlayerStore.getState();
+    if (replacingResult.current || (finished.runStatus !== 'completed' && finished.runStatus !== 'failed')) return;
+    if (activeAccountId() !== boardOwner.current) return onExitToMenu();
+    replacingResult.current = true;
+    setResultSave('saving');
+    try {
+      await writeLocalSave();
+    } catch {
+      setResultSave('error');
+      replacingResult.current = false;
+      return;
+    }
+    replacingResult.current = false;
+    setResultSave('idle');
+    if (activeAccountId() !== boardOwner.current || usePlayerStore.getState().runId !== finished.runId) return;
+    play();
+  };
 
-  // Reset transient run UI and deal the daily again — used by the end-of-run card in both
-  // endings (primary "Restart" after a loss, quiet option after a win).
+  const resetRunControls = () => {
+    setLockedDigit(null);
+    setHintCandidates(null);
+    setHintLogic(null);
+    setEscalateStep(0);
+    setAutoResumeNeeded(false);
+  };
+
   const restartDailyRun = () => {
-    setLockedDigit(null);
-    setLockMode(false);
-    setHintCandidates(null);
-    setHintLogic(null);
-    setEscalateStep(0);
-    setAutoResumeNeeded(false);
-    const key = usePlayerStore.getState().dailyDateKey;
-    if (key) void usePlayerStore.getState().loadDaily(key);
-    else void usePlayerStore.getState().loadTodayDaily();
+    resetRunControls();
+    usePlayerStore.getState().restartDaily();
   };
 
-  // Deal a fresh free-play board at this run's difficulty and flip the nav layer to the
-  // classic game surface — "New Puzzle" on a daily's end-of-run card. newPuzzle already
-  // clears the daily state in the store; onStartFreePlay keeps the screen prop honest.
   const startNewFreePlayRun = () => {
-    setLockedDigit(null);
-    setLockMode(false);
-    setHintCandidates(null);
-    setHintLogic(null);
-    setEscalateStep(0);
-    setAutoResumeNeeded(false);
-    newPuzzle(difficulty, { variantId: variant, subVariantId: subVariantIdForVariant(variant) });
-    onStartFreePlay();
+    resetRunControls();
+    if (gameType === 'daily') {
+      // Check for a saved game before leaving the Daily.
+      onStartFreePlay();
+    } else {
+      newPuzzle(difficulty, { variantId: variant, subVariantId: subVariantIdForVariant(variant) });
+    }
   };
 
+  const tryAgain = () => {
+    if (gameType === 'daily') return restartDailyRun();
+    resetRunControls();
+    usePlayerStore.getState().restartFreePlay();
+  };
+
+  const dailyWin = isComplete && gameType === 'daily' && dailyDateKey;
+  const compactWin = !!dailyWin && height < 720;
+  const mainAction = dailyWin ? 'View rankings' : resultSave === 'error' ? 'Retry save' : isFailed ? 'Try Again' : 'Play again';
+  const result = isComplete || isFailed ? resultSummary({ isComplete, mistakes, hintsUsedCount, zenModeEnabled, timeLabel }) : null;
+
+  if (settingsOpen) return <UltimateSettingsScreen onBack={() => setSettingsOpen(false)} />;
+
+  const paused = menuOpen || autoResumeNeeded;
   return (
     <MakeScreen scroll={false} style={{ padding: 0 }}>
-      {/* Win / Lose modals (Make parity): show a blocking overlay when the run ends. */}
-      {isComplete || isFailed ? (
-        <Pressable
+      {result ? (
+        <View
           ref={terminalOverlayRef}
-          accessibilityRole="none"
+          role="dialog"
+          aria-modal
           accessibilityViewIsModal
-          style={{
-            position: 'absolute',
-            left: 0,
-            right: 0,
-            // Cover the header too: it must not stay interactive behind the terminal overlay
-            // (its menu button would otherwise toggle an invisible panel underneath).
-            top: 0,
-            bottom: 0,
-            zIndex: 90,
-            backgroundColor: 'rgba(0,0,0,0.78)',
-            justifyContent: 'center',
-            alignItems: 'center',
-            padding: 16,
-            ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(18px)' } as unknown as object) : null),
-          }}
+          accessibilityLabel={isComplete ? 'Puzzle complete' : 'Game over'}
+          style={{ position: 'absolute', inset: 0, zIndex: 90, backgroundColor: makeTheme.backgroundGradient[0] }}
         >
-          {Platform.OS !== 'web' ? <BlurView intensity={24} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
-          {/* The win card carries more than the old placeholder did (stats, streak, share block), so
-              it scrolls rather than being clipped on short viewports. */}
+          {/* Let the entire result scroll when the player expands awards or enlarges text. */}
           <ScrollView
-            style={{ width: '100%', maxHeight: Math.max(240, height - 32) }}
-            contentContainerStyle={{ alignItems: 'center', justifyContent: 'center', flexGrow: 1 }}
+            style={{ flex: 1 }}
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: compactWin ? 10 : 20 }}
           >
-            <View style={{ width: '100%', maxWidth: 460, alignSelf: 'center' }}>
-            <MakeCard
-              style={{
-                borderRadius: 20,
-                padding: isMd ? 24 : 18,
-                // Winning takes the warm accent the theme reserves for celebration; losing keeps the
-                // destructive red. The two endings must never be mistakable for each other.
-                // (accentWarm is a 6-digit hex in every theme, so the alpha suffix is safe.)
-                borderColor: isComplete ? `${makeTheme.accentWarm}66` : makeTheme.destructive.border,
-              }}
-            >
-              <View style={{ alignItems: 'center', gap: 14 }}>
-                {/* Hero: badge, verdict, context chip. */}
-                <View style={{ alignItems: 'center', gap: 8 }}>
-                  {isComplete ? (
-                    <CelebrationBadge size={isMd ? 44 : 38} color={makeTheme.accentWarm} timings={winTimings} />
-                  ) : (
-                    <View
-                      style={{
-                        width: isMd ? 79 : 68,
-                        height: isMd ? 79 : 68,
-                        borderRadius: 999,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        backgroundColor: makeTheme.destructive.background,
-                        borderWidth: 1,
-                        borderColor: makeTheme.destructive.border,
-                      }}
-                    >
-                      <AlertTriangle width={isMd ? 38 : 32} height={isMd ? 38 : 32} color={makeTheme.board.errorDigit} />
-                    </View>
-                  )}
-                  <MakeText
-                    weight="bold"
-                    style={{
-                      fontSize: isMd ? 28 : 23,
-                      textAlign: 'center',
-                      color: isComplete ? makeTheme.accentWarm : makeTheme.text.primary,
-                    }}
-                  >
-                    {isComplete ? 'Puzzle Complete!' : 'Game Over'}
-                  </MakeText>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      paddingHorizontal: 12,
-                      paddingVertical: 5,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: makeTheme.card.border,
-                      backgroundColor: makeTheme.input.background,
-                    }}
-                  >
-                    <MakeText tone="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
-                      {zenModeEnabled ? headerTitle : `${headerTitle} · ${difficultyLabel}`}
-                    </MakeText>
-                  </View>
-                  {isFailed ? (
-                    <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center' }}>
-                      You ran out of lives.
-                    </MakeText>
-                  ) : null}
-                </View>
+            <View style={{ width: '100%', maxWidth: 420, minHeight: Math.min(650, Math.max(0, height - 40)) }}>
+              {gameType === 'classic' && height >= 640 ? (
+                <Image source={sceneArt['first-light']} resizeMode="cover"
+                  accessible={false} style={{ width: '100%', height: Math.min(172, height * 0.18), borderRadius: 18, marginBottom: 8 }} />
+              ) : null}
+              <MakeText weight="medium" tone="secondary" style={{ textAlign: 'center', fontSize: 15, paddingVertical: 10 }}>
+                {[gameType === 'daily' ? 'Daily Challenge' : variantLabel, headerDate, difficultyLabel, zenModeEnabled && 'Zen']
+                  .filter(Boolean).join(' · ')}
+              </MakeText>
 
-                {zenModeEnabled ? (
-                  <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
-                    Mistakes: {mistakes} • Hints: {hintsUsedCount} • Time: {timeLabel}
-                  </MakeText>
+              <View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: compactWin ? 8 : 26, gap: compactWin ? 7 : 14 }}>
+                {isComplete ? (
+                  <CelebrationBadge size={compactWin || gameType === 'classic' ? 30 : isMd ? 50 : 44} color={makeTheme.accentWarm} timings={winTimings} />
                 ) : (
-                  <View style={{ flexDirection: 'row', width: '100%', gap: 8 }}>
-                    <ResultStatTile
-                      theme={makeTheme}
-                      icon={<Clock width={15} height={15} color={makeTheme.text.muted} />}
-                      label="Time"
-                      value={timeLabel}
-                      valueColor={makeTheme.text.primary}
-                      accessibilityLabel={`Time: ${timeLabel}`}
-                    />
-                    <ResultStatTile
-                      theme={makeTheme}
-                      icon={<CircleX width={15} height={15} color={makeTheme.text.muted} />}
-                      label="Mistakes"
-                      value={String(mistakes)}
-                      valueColor={mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.primary}
-                      accessibilityLabel={`Mistakes: ${mistakes}`}
-                    />
-                    <ResultStatTile
-                      theme={makeTheme}
-                      icon={<Lightbulb width={15} height={15} color={makeTheme.text.muted} />}
-                      label="Hints"
-                      value={String(hintsUsedCount)}
-                      valueColor={makeTheme.text.primary}
-                      accessibilityLabel={`Hints used: ${hintsUsedCount}`}
-                    />
-                  </View>
+                  <AlertTriangle size={48} color={makeTheme.feedback.errorText} />
                 )}
-
-                {/* Streak is only shown once it has been read back from the stored completion index,
-                    and only for today's daily — archive replays do not count towards it. */}
-                {isComplete && dailyStreak != null && dailyStreak.dateKey === dailyDateKey && dailyStreak.value > 0 ? (
-                  <View
-                    accessible
-                    accessibilityLabel={`Daily streak: ${dailyStreak.value} ${dailyStreak.value === 1 ? 'day' : 'days'}`}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 6,
-                      paddingHorizontal: 14,
-                      paddingVertical: 7,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: `${makeTheme.accentWarm}66`,
-                      backgroundColor: `${makeTheme.accentWarm}1A`,
-                    }}
-                  >
-                    <Flame width={14} height={14} color={makeTheme.accentWarm} />
-                    <MakeText weight="semibold" style={{ fontSize: 12, color: makeTheme.accentWarm }}>
-                      {dailyStreak.value === 1 ? '1 day streak' : `${dailyStreak.value} day streak`}
-                    </MakeText>
-                  </View>
-                ) : null}
-
-                {/* Ranked-submission status. The 'queued' line is the fix for the silent-failure
-                    gap: a score that has not reached the leaderboard must say so. */}
-                {isComplete && dailySubmitOutcome === 'queued' ? (
+                <MakeText accessibilityRole="header" weight="bold" style={{ fontSize: isMd ? 36 : 31, textAlign: 'center' }}>
+                  {result.headline}
+                </MakeText>
+                {isFailed ? <MakeText tone="secondary" style={{ fontSize: 16 }}>Out of lives. Try this puzzle again.</MakeText> : null}
+                <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 5 }}>
+                  <MakeText accessibilityLabel={`Mistakes: ${mistakes}`} tone="secondary" style={{ fontSize: 16 }}>
+                    {result.mistakes}
+                  </MakeText>
+                  <MakeText accessibilityLabel={`Hints used: ${hintsUsedCount}`} tone="secondary" style={{ fontSize: 16 }}>
+                    {result.hints}
+                  </MakeText>
+                </View>
+                {dailyWin ? (
+                  <DailyResult day={dailyWin} rawTimeMs={rawTimeMs} scoreMs={scoreMs} mistakes={mistakes} status={dailySubmitOutcome}
+                    rank={rank} guest={!userId} />
+                ) : result.time ? (
                   <MakeText
-                    tone="secondary"
-                    accessibilityLiveRegion="polite"
-                    style={{ fontSize: 12, textAlign: 'center', lineHeight: 17 }}
+                    accessibilityLabel={`Time: ${timeLabel}`}
+                    weight="semibold"
+                    style={{ fontSize: isFailed ? 26 : 48, letterSpacing: -1, fontVariant: ['tabular-nums'] }}
                   >
-                    Your score is saved on this device and hasn’t reached the leaderboard yet.
-                    It will be submitted automatically next time the game connects.
+                    {result.time}
                   </MakeText>
                 ) : null}
-
-                {/* Achievements this run earned, grouped in one section with each badge's
-                    plain-English deed. Static — the unlock is information, not decoration,
-                    so it renders identically under reduced motion. */}
-                {isComplete && unlockedNow.length > 0 ? (
-                  <View
-                    style={{
-                      width: '100%',
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: makeTheme.card.border,
-                      backgroundColor: makeTheme.input.background,
-                      padding: 12,
-                      gap: 10,
-                    }}
-                  >
-                    <MakeText
-                      tone="muted"
-                      style={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase', textAlign: 'center' }}
-                    >
-                      {unlockedNow.length === 1 ? 'Achievement unlocked' : `${unlockedNow.length} achievements unlocked`}
-                    </MakeText>
-                    {unlockedNow.map((u) => (
-                      <View
-                        key={u.id}
-                        accessible
-                        accessibilityLabel={`Achievement unlocked: ${u.name}. ${u.earnedText}`}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
-                      >
-                        <View
-                          style={{
-                            width: 28,
-                            height: 28,
-                            borderRadius: 999,
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            backgroundColor: `${makeTheme.accentWarm}1F`,
-                          }}
-                        >
-                          <Trophy width={14} height={14} color={makeTheme.accentWarm} />
-                        </View>
-                        <View style={{ flex: 1, gap: 1 }}>
-                          <MakeText weight="semibold" style={{ fontSize: 13, color: makeTheme.text.primary }}>
-                            {u.name}
-                          </MakeText>
-                          {u.earnedText ? (
-                            <MakeText tone="muted" style={{ fontSize: 11, lineHeight: 15 }}>
-                              {u.earnedText}
-                            </MakeText>
-                          ) : null}
-                        </View>
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
-
-                <View style={{ width: '100%', gap: 10, marginTop: 2 }}>
-                  <Divider color={makeTheme.card.border} />
-                  {gameType === 'classic' ? (
-                    <MakeButton
-                      title={isFailed ? 'Try Again' : 'New Puzzle'}
-                      accessibilityLabel={isFailed ? 'Try Again' : 'New Puzzle'}
-                      onPress={() => {
-                        setLockedDigit(null);
-                        setLockMode(false);
-                        setHintCandidates(null);
-                        setHintLogic(null);
-                        setEscalateStep(0);
-                        // The new run starts running: never leave a stale "Welcome Back" overlay armed over it.
-                        setAutoResumeNeeded(false);
-                        // Stay on the variant being played: "New Puzzle" in a Sudoku X run must
-                        // deal another Sudoku X board, not quietly drop back to classic.
-                        newPuzzle(difficulty, { variantId: variant, subVariantId: subVariantIdForVariant(variant) });
-                      }}
-                      elevation="flat"
-                      radius={12}
-                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-                    />
-                  ) : isComplete ? (
-                    // A finished daily is done for the day: keep-playing is the main action,
-                    // and it deals a fresh free-play board rather than replaying today's puzzle.
-                    <MakeButton
-                      title="New Puzzle"
-                      accessibilityLabel="New Puzzle"
-                      onPress={startNewFreePlayRun}
-                      elevation="flat"
-                      radius={12}
-                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-                    />
-                  ) : (
-                    // A failed daily: retrying today's puzzle is the main action.
-                    <MakeButton
-                      title="Restart"
-                      accessibilityLabel="Restart"
-                      onPress={restartDailyRun}
-                      elevation="flat"
-                      radius={12}
-                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-                    />
-                  )}
-
-                  {gameType === 'classic' ? (
-                    <MakeButton
-                      title="Exit to Menu"
-                      accessibilityLabel="Exit to Menu"
-                      variant="ghost"
-                      elevation="flat"
-                      radius={12}
-                      onPress={() => onExitToMenu()}
-                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-                    />
-                  ) : (
-                    <View style={{ flexDirection: 'row', gap: 8 }}>
-                      {isComplete ? (
-                        <MakeButton
-                          title="Restart"
-                          accessibilityLabel="Restart"
-                          variant="ghost"
-                          elevation="flat"
-                          radius={12}
-                          onPress={restartDailyRun}
-                          style={{ flex: 1 }}
-                          contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 12 }}
-                        />
-                      ) : (
-                        <MakeButton
-                          title="New Puzzle"
-                          accessibilityLabel="New Puzzle"
-                          variant="ghost"
-                          elevation="flat"
-                          radius={12}
-                          onPress={startNewFreePlayRun}
-                          style={{ flex: 1 }}
-                          contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 12 }}
-                        />
-                      )}
-                      <MakeButton
-                        title="Exit to Menu"
-                        accessibilityLabel="Exit to Menu"
-                        variant="ghost"
-                        elevation="flat"
-                        radius={12}
-                        onPress={() => onExitToMenu()}
-                        style={{ flex: 1 }}
-                        contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 12 }}
-                      />
-                    </View>
-                  )}
-                </View>
-
-                {/* Share is an aside, not an action: a compact copy pill under the buttons. */}
-                {shareText ? (
-                  <View style={{ width: '100%', gap: 6, alignItems: 'center' }}>
-                    {Platform.OS === 'web' ? (
-                      <MakeButton
-                        title={shareCopyState === 'copied' ? 'Copied' : shareCopyState === 'failed' ? 'Copy blocked' : 'Share result'}
-                        accessibilityLabel={
-                          shareCopyState === 'copied'
-                            ? 'Result copied'
-                            : shareCopyState === 'failed'
-                              ? 'Copy blocked, select the text below'
-                              : 'Share result'
-                        }
-                        variant="secondary"
-                        elevation="flat"
-                        radius={999}
-                        onPress={onSharePress}
-                        contentGap={6}
-                        leftIcon={
-                          shareCopyState === 'copied' ? (
-                            <Check width={14} height={14} color={makeTheme.accentWarm} />
-                          ) : (
-                            <Copy width={14} height={14} color={makeTheme.text.secondary} />
-                          )
-                        }
-                        titleStyle={{ fontSize: 12 }}
-                        contentStyle={{ height: 32, paddingVertical: 0, paddingHorizontal: 14, borderColor: makeTheme.card.border }}
-                      />
-                    ) : null}
-                    {/* Off the web there is no clipboard to write to, and a blocked copy needs a
-                        manual route: show the block itself so it can be selected. */}
-                    {Platform.OS !== 'web' || shareCopyState === 'failed' ? (
-                      <MakeText selectable tone="secondary" style={{ fontSize: 12, lineHeight: 18, textAlign: 'center' }}>
-                        {shareText}
+                {best || dailyStreak ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 12 }}>
+                    {isComplete && best ? (
+                      <MakeText weight="semibold" accessibilityLiveRegion="polite"
+                        style={{ fontSize: 15, color: makeTheme.accent, textAlign: 'center' }}>
+                        {best.kind === 'first' ? 'First recorded time' : 'New personal best'}
+                        {best.previousMs != null && best.previousMs - best.rawTimeMs >= 100
+                          ? ' · ' + ((best.previousMs - best.rawTimeMs) / 1000).toFixed(1) + 's faster' : ''}
                       </MakeText>
                     ) : null}
-                    <MakeText tone="muted" style={{ fontSize: 10, textAlign: 'center', lineHeight: 14 }}>
-                      Spoiler-free: no digits, just how much of each block you filled in yourself.
-                    </MakeText>
+                    {isComplete && dailyStreak && dailyStreak.dateKey === dailyDateKey && dailyStreak.value > 0 ? (
+                      <View
+                        accessible
+                        accessibilityLabel={`Daily streak: ${dailyStreak.value} ${dailyStreak.value === 1 ? 'day' : 'days'}`}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                      >
+                        <Flame size={17} color={makeTheme.accentWarm} />
+                        <MakeText weight="medium" tone="secondary" style={{ fontSize: 15 }}>{dailyStreak.value}-day streak</MakeText>
+                      </View>
+                    ) : null}
                   </View>
                 ) : null}
               </View>
-            </MakeCard>
+
+              {isComplete && unlockedNow.length > 0 ? <ResultAchievements items={unlockedNow} /> : null}
+              {isComplete && rewardSummary ? (
+                <MakeText tone="secondary" accessibilityLiveRegion="polite" style={{ fontSize: 14, textAlign: 'center', lineHeight: 20 }}>
+                  {rewardSummary}
+                </MakeText>
+              ) : null}
+
+              <View style={{ marginTop: compactWin ? 10 : 24, gap: 6 }}>
+                {resultSave === 'error' ? (
+                  <MakeText accessibilityRole="alert" style={{ color: makeTheme.feedback.errorText, textAlign: 'center' }}>
+                    Could not save this result. Free up storage and try again.
+                  </MakeText>
+                ) : null}
+                <MakeButton
+                  title={mainAction}
+                  accessibilityLabel={mainAction}
+                  disabled={resultSave === 'saving'}
+                  onPress={dailyWin ? () => onViewRankings(dailyWin) : () => void saveThenPlay(isFailed ? tryAgain : startNewFreePlayRun)}
+                  elevation="flat"
+                  radius={14}
+                  titleStyle={{ fontSize: 17 }}
+                  contentStyle={{ minHeight: 54 }}
+                />
+                <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 4 }}>
+                  {onNewGame || dailyWin ? (
+                    <MakeButton title="New game" accessibilityLabel="New game" variant="ghost" onPress={onNewGame ?? startNewFreePlayRun}
+                      disabled={resultSave === 'saving'}
+                      titleStyle={{ fontSize: 14, color: makeTheme.text.secondary }}
+                      contentStyle={{ minHeight: 46, paddingHorizontal: 6 }} />
+                  ) : null}
+                  {dailyWin && dailySubmitOutcome === 'error' ? (
+                    <MakeButton title="Retry save" accessibilityLabel="Retry save" variant="ghost"
+                      onPress={() => {
+                        const entry = completion.current;
+                        if (!entry || entry.pending || entry.owner !== owner) return;
+                        entry.attempts = 0;
+                        setDailySubmitOutcome(null);
+                        setNowMs(Date.now());
+                      }}
+                      contentStyle={{ minHeight: 46, paddingHorizontal: 6 }} />
+                  ) : dailyWin ? (
+                    <MakeButton
+                      title={resultSave === 'error' ? 'Retry save' : 'Replay'}
+                      accessibilityLabel={resultSave === 'error' ? 'Retry save' : 'Restart'}
+                      variant="ghost"
+                      disabled={resultSave === 'saving' || dailySubmitOutcome == null}
+                      onPress={() => void saveThenPlay(restartDailyRun)}
+                      titleStyle={{ fontSize: 14, color: makeTheme.text.secondary }}
+                      contentStyle={{ minHeight: 46, paddingHorizontal: 6 }}
+                    />
+                  ) : null}
+                  {shareText && Platform.OS === 'web' ? (
+                    <MakeButton
+                      title={shareCopyState === 'copied' ? 'Copied' : shareCopyState === 'failed' ? 'Copy blocked' : 'Share'}
+                      accessibilityLabel={
+                        shareCopyState === 'copied'
+                          ? 'Result copied'
+                          : shareCopyState === 'failed'
+                            ? 'Copy blocked, select the text below'
+                            : 'Share result'
+                      }
+                      accessibilityHint="Copies a spoiler-free result without any puzzle digits."
+                      variant="ghost"
+                      onPress={onSharePress}
+                      contentGap={6}
+                      leftIcon={width < 375 ? undefined :
+                        shareCopyState === 'copied' ? (
+                          <Check size={16} color={makeTheme.accent} />
+                        ) : (
+                          <Copy size={16} color={makeTheme.text.secondary} />
+                        )
+                      }
+                      titleStyle={{ fontSize: 14, color: makeTheme.text.secondary }}
+                      contentStyle={{ minHeight: 46, paddingHorizontal: 6 }}
+                    />
+                  ) : null}
+                  <MakeButton
+                    title="Home"
+                    accessibilityLabel="Exit to Menu"
+                    disabled={resultSave === 'saving'}
+                    variant="ghost"
+                    onPress={onExitToMenu}
+                    titleStyle={{ fontSize: 15, color: makeTheme.text.secondary }}
+                    contentStyle={{ minHeight: 46, paddingHorizontal: 6 }}
+                  />
+                </View>
+                {shareText && (Platform.OS !== 'web' || shareCopyState === 'failed') ? (
+                  <MakeText selectable tone="secondary" style={{ fontSize: 14, lineHeight: 20, textAlign: 'center' }}>
+                    {shareText}
+                  </MakeText>
+                ) : null}
+              </View>
             </View>
           </ScrollView>
-        </Pressable>
+        </View>
       ) : null}
 
-      {/* Header (fixed) */}
-      <View style={{ position: 'absolute', left: 0, right: 0, top: 0, zIndex: 40 }}>
-        <View style={{ backgroundColor: makeTheme.card.background, borderBottomWidth: 1, borderBottomColor: makeTheme.card.border }}>
-          <BlurView intensity={18} tint="dark" style={{ position: 'absolute', inset: 0 }} />
-          <View style={{ height: headerHeight, paddingHorizontal: isMd ? 24 : 12, justifyContent: 'center' }}>
-            <View style={{ maxWidth: headerContentMaxWidth, alignSelf: 'center', width: '100%' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: isMd ? 16 : 10 }}>
-                {/* Left: menu + title/subtitle (subtitle hidden in Zen Mode) */}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: isMd ? 16 : 8, flexShrink: 1, minWidth: 0 }}>
-                  <Pressable
-                    accessibilityRole="button"
-                    // Show "Resume" only when the in-game menu panel is open.
-                    // When the app auto-pauses due to backgrounding/visibility, we still show "Menu" to avoid the
-                    // header icon appearing to "flip" unexpectedly while the player is actively playing.
-                    accessibilityLabel={menuOpen ? 'Resume' : 'Menu'}
-                    onPress={() => (menuOpen ? closeMenu() : openMenu())}
-                    style={(state) => ({
-                      width: 44,
-                      height: 44,
-                      borderRadius: 12,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                          backgroundColor:
-                            Platform.OS === 'web' && 'hovered' in state && (state as unknown as { hovered?: boolean }).hovered
-                              ? makeTheme.card.background
-                              : 'transparent',
-                      opacity: state.pressed ? 0.85 : 1,
-                      ...(Platform.OS === 'web'
-                        ? ({
-                            transition: 'background-color 200ms ease, opacity 150ms ease',
-                          } as unknown as object)
-                        : null),
-                    })}
-                  >
-                    {menuOpen ? (
-                      <Play width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />
-                    ) : (
-                      <Menu width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />
-                    )}
-                  </Pressable>
-
-                  {/* Title + one-line subtitle (difficulty · date for daily; difficulty only for free play) */}
-                  <View style={{ flexShrink: 1 }}>
-                    <MakeText weight="semibold" numberOfLines={1} style={{ fontSize: isMd ? 16 : 14 }}>
-                      {headerTitle}
-                    </MakeText>
-                    {zenModeEnabled ? null : (
-                      <MakeText tone="muted" numberOfLines={1} style={{ fontSize: 12 }}>
-                        {headerSubtitle}
-                      </MakeText>
-                    )}
-                  </View>
-                </View>
-
-                {/* Right: hearts (finite lives) or mistakes count (unlimited lives), above the timer */}
-                {zenModeEnabled ? null : (
-                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
-                    {livesInfinite ? (
-                      <View
-                        accessible
-                        accessibilityLabel={`Mistakes: ${mistakes}`}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-                      >
-                        <AlertTriangle
-                          width={isMd ? 16 : 14}
-                          height={isMd ? 16 : 14}
-                          color={mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.muted}
-                        />
-                        <MakeText
-                          weight="semibold"
-                          style={{
-                            fontSize: isMd ? 14 : 13,
-                            fontVariant: ['tabular-nums'],
-                            color: mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.secondary,
-                          }}
-                        >
-                          {mistakes}
-                        </MakeText>
-                      </View>
-                    ) : (
-                      <View
-                        accessible
-                        accessibilityLabel={`Lives: ${livesRemaining} of ${livesLimit} remaining`}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}
-                      >
-                        {Array.from({ length: livesLimit }).map((_, i) => {
-                          const lost = i >= livesRemaining;
-                          return (
-                            <View key={String(i)} style={{ opacity: lost ? 0.35 : 1 }}>
-                              <Heart
-                                width={isMd ? 16 : 14}
-                                height={isMd ? 16 : 14}
-                                color={lost ? makeTheme.text.muted : makeTheme.accentWarm}
-                                fill={lost ? 'none' : makeTheme.accentWarm}
-                              />
-                            </View>
-                          );
-                        })}
-                      </View>
-                    )}
-
-                    <View accessible accessibilityLabel={`Time: ${timeLabel}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                      <Clock width={isMd ? 16 : 14} height={isMd ? 16 : 14} color={makeTheme.text.muted} />
-                      <MakeText
-                        weight="semibold"
-                        style={{ fontSize: isMd ? 16 : 14, color: makeTheme.accent, fontVariant: ['tabular-nums'] }}
-                      >
-                        {timeLabel}
-                      </MakeText>
-                    </View>
-                  </View>
-                )}
-              </View>
-            </View>
+      <View style={{
+        display: paused || result ? 'none' : 'flex',
+        position: 'absolute', left: 0, right: 0, top: 0, zIndex: 40,
+        paddingHorizontal: layout.padding, height: headerHeight, justifyContent: 'center',
+      }}>
+        <View style={{ width: layout.width, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <MakeText weight="semibold" numberOfLines={1} style={{ fontSize: isMd ? 25 : width < 360 ? 17 : 21 }}>
+              {headerTitle}
+            </MakeText>
+            <MakeText tone="secondary" numberOfLines={1} style={{ fontSize: 14 }}>
+              {zenModeEnabled ? 'Zen · ' + headerSubtitle : headerSubtitle}
+            </MakeText>
           </View>
+          {lockMode ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Turn off lock mode"
+              accessibilityHint={lockedDigit ? `Locked to ${lockedDigit}` : 'Choose a digit to lock'}
+              onPress={toggleLock}
+              style={{ minHeight: 44, minWidth: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+            >
+              <Lock size={17} color={makeTheme.accent} />
+              {lockedDigit ? <MakeText weight="semibold" style={{ color: makeTheme.accent }}>{lockedDigit}</MakeText> : null}
+            </Pressable>
+          ) : null}
+          {!zenModeEnabled && !livesInfinite ? (
+            <View accessible accessibilityLabel={`Lives: ${livesRemaining} of ${livesLimit} remaining`}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Heart size={15} fill={makeTheme.accentWarm} color={makeTheme.accentWarm} />
+              <MakeText>{livesRemaining}</MakeText>
+            </View>
+          ) : null}
+          {!zenModeEnabled ? (
+            <MakeText accessibilityLabel={`Time: ${timeLabel}`} weight="semibold"
+              style={{ fontSize: isMd ? 20 : 17, color: makeTheme.text.secondary, fontVariant: ['tabular-nums'] }}>
+              {timeLabel}
+            </MakeText>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Menu"
+            accessibilityHint="Pause or resume the puzzle and change gameplay options"
+            onPress={openMenu}
+            style={({ pressed }) => ({
+              height: 44, width: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center',
+              backgroundColor: pressed ? menuHoverBg : makeTheme.button.secondaryBackground,
+            })}
+          >
+            <Pause size={21} color={makeTheme.text.primary} />
+          </Pressable>
         </View>
       </View>
-
-      {/* Overlay when menu open */}
-      {menuOpen ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close menu"
-          onPress={closeMenu}
-          style={{
-            position: 'absolute',
-            left: 0,
-            right: 0,
-            top: headerHeight,
-            bottom: 0,
-            zIndex: 20,
-          }}
-        >
-          {/* Make parity: strong dim + blur backdrop so the game doesn't bleed through menu gaps */}
-          <View style={{ position: 'absolute', inset: 0 }}>
-            {Platform.OS !== 'web' ? <BlurView intensity={32} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
-            <View
-              style={{
-                position: 'absolute',
-                inset: 0,
-                backgroundColor: 'rgba(0,0,0,0.78)',
-                ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(18px)' } as unknown as object) : null),
-              }}
-            />
-          </View>
-        </Pressable>
-      ) : null}
-
-      {/* Logic hint overlay (Make: Logic) */}
-      {hintLogic ? (
-        <Pressable
-          ref={logicHintRef}
-          accessibilityRole="button"
-          accessibilityLabel="Close logic hint"
-          onPress={() => setHintLogic(null)}
-          style={{
-            position: 'absolute',
-            left: 0,
-            right: 0,
-            top: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.60)',
-            zIndex: 70,
-            justifyContent: 'center',
-            padding: 16,
-          }}
-        >
-          <Pressable accessibilityRole="none" onPress={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 420, alignSelf: 'center' }}>
-            <MakeCard style={{ borderRadius: 16 }}>
-              <View style={{ padding: 16, gap: 10 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Lightbulb width={16} height={16} color={makeTheme.accent} />
-                  <MakeText tone="muted" style={{ fontSize: 12 }}>
-                    {hintLogic.tag ?? (hintLogic.taught ? 'Logic hint · technique' : 'Logic hint')}
-                  </MakeText>
-                </View>
-                <MakeText weight="bold" style={{ fontSize: 18 }}>
-                  {hintLogic.title}
-                </MakeText>
-                <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18 }}>
-                  {hintLogic.body}
-                </MakeText>
-                {hintLogic.footer ? (
-                  <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16 }}>
-                    {hintLogic.footer}
-                  </MakeText>
-                ) : null}
-                <MakeButton title="Got it" accessibilityLabel="Got it" onPress={() => setHintLogic(null)} elevation="flat" contentStyle={{ height: 40 }} />
-              </View>
-            </MakeCard>
-          </Pressable>
-        </Pressable>
-      ) : null}
 
       <GridCustomizerModal
         open={gridCustomizerOpen}
@@ -1866,798 +1543,481 @@ export function UltimateGameScreen({
         deviceId={deviceId}
       />
 
-      {/* Slide-down menu (simplified first pass) */}
-      <Animated.View
-        ref={menuPanelRef}
-        pointerEvents={menuInert ? 'none' : 'auto'}
-        accessibilityElementsHidden={menuInert}
-        importantForAccessibility={menuInert ? 'no-hide-descendants' : 'auto'}
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          top: 0,
-          zIndex: 30,
-          transform: [{ translateY: menuTranslateY }],
-          // Web: visibility:hidden also removes the panel's controls from the tab order, while
-          // keeping layout (the panel must still measure its own height).
-          ...(Platform.OS === 'web' ? ({ visibility: menuInert ? 'hidden' : 'visible' } as unknown as object) : null),
-        }}
-      >
-        {/* Important: keep this container transparent.
-            The menu UI itself (buttons/cards) already renders its own glass background.
-            A solid full-width background here creates the "purple slab + sharp line" artifact. */}
-        <View
-          onLayout={(e) => {
-            const h = e.nativeEvent.layout.height;
-            if (typeof h === 'number' && Number.isFinite(h) && h > 0) setMenuPanelHeight(Math.ceil(h));
-          }}
-        >
-          <ScrollView
-            style={{ maxHeight: maxMenuHeight }}
-            contentContainerStyle={{ paddingHorizontal: isMd ? 24 : 16, paddingVertical: isMd ? 24 : 16 }}
-          >
-            <View style={{ width: '100%', maxWidth: menuMaxWidth, alignSelf: 'center' }}>
-              {/* Underlay fills the gaps between cards so the board doesn't show through the menu stack. */}
-              <View
-                pointerEvents="none"
-                style={{
-                  position: 'absolute',
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  borderRadius: 18,
-                  backgroundColor: menuUnderlayBg,
-                }}
-              />
-              <View style={{ gap: 12 }}>
-              {/* Run summary: keeps time/mistakes/hints reachable now that the header is compact. */}
-              {zenModeEnabled ? null : (
-                <MakeCard style={{ borderRadius: 12 }}>
-                  <View style={{ paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row' }}>
-                    <View accessible accessibilityLabel={`Time: ${timeLabel}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        Time
-                      </MakeText>
-                      <MakeText weight="semibold" style={{ fontSize: 16, color: makeTheme.accent, fontVariant: ['tabular-nums'] }}>
-                        {timeLabel}
-                      </MakeText>
-                    </View>
-                    <View accessible accessibilityLabel={`Mistakes: ${mistakes}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        Mistakes
-                      </MakeText>
-                      <MakeText
-                        weight="semibold"
-                        style={{
-                          fontSize: 16,
-                          color: mistakes > 0 ? makeTheme.board.errorDigit : makeTheme.text.primary,
-                          fontVariant: ['tabular-nums'],
-                        }}
-                      >
-                        {mistakes}
-                      </MakeText>
-                    </View>
-                    <View accessible accessibilityLabel={`Hints used: ${hintsUsedCount}`} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-                      <MakeText tone="muted" style={{ fontSize: 12 }}>
-                        Hints
-                      </MakeText>
-                      <MakeText weight="semibold" style={{ fontSize: 16, fontVariant: ['tabular-nums'] }}>
-                        {hintsUsedCount}
-                      </MakeText>
-                    </View>
-                  </View>
-                </MakeCard>
-              )}
-
-              {/* Action buttons */}
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <MakeButton
-                  accessibilityLabel="Resume"
-                  title={isMd ? 'Resume' : ''}
-                  onPress={closeMenu}
-                  style={{ flex: 1 }}
-                  leftIcon={<Play width={18} height={18} color={makeTheme.button.textOnPrimary} />}
-                  contentStyle={{ height: 44 }}
-                />
-                <MakeButton
-                  accessibilityLabel="Restart"
-                  title={isMd ? 'Restart' : ''}
-                  variant="secondary"
-                  onPress={() => {
-                    // Make parity: restarting clears transient input modes / hint UI.
-                    setLockedDigit(null);
-                    setLockMode(false);
-                    setHintCandidates(null);
-                    setHintLogic(null);
-                    setEscalateStep(0);
-                    setAutoResumeNeeded(false);
-                    if (gameType === 'daily') {
-                      const key = usePlayerStore.getState().dailyDateKey;
-                      if (key) void usePlayerStore.getState().loadDaily(key);
-                      else void usePlayerStore.getState().loadTodayDaily();
-                    } else {
-                      usePlayerStore
-                        .getState()
-                        .newPuzzle(difficulty, { variantId: variant, subVariantId: subVariantIdForVariant(variant) });
-                    }
-                    closeMenu();
-                  }}
-                  style={{ flex: 1 }}
-                  leftIcon={<RotateCcw width={18} height={18} color={makeTheme.text.primary} />}
-                  contentStyle={{ height: 44 }}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Exit"
-                  onPress={() => {
-                    // Exit must leave the run paused (openMenu already paused it): do NOT go
-                    // through closeMenu(), which resumes the timer and would count menu/away
-                    // time as play time.
-                    setMenuOpen(false);
-                    onExitToMenu();
-                  }}
-                  style={(state) => ({
-                    flex: 1,
-                    height: 44,
-                    borderRadius: 16,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexDirection: 'row',
-                    gap: 10,
-                    backgroundColor: makeTheme.destructive.background,
-                    borderWidth: 1,
-                    borderColor: makeTheme.destructive.border,
-                    opacity: state.pressed ? 0.92 : 1,
-                    ...(Platform.OS === 'web'
-                      ? ({
-                          transition: 'opacity 150ms ease',
-                        } as unknown as object)
-                      : null),
-                  })}
-                >
-                  <LogOut width={18} height={18} color={makeTheme.destructive.text} />
-                  {isMd ? (
-                    <MakeText weight="semibold" style={{ color: makeTheme.destructive.text }}>
-                      Exit
-                    </MakeText>
-                  ) : null}
+      {paused && !result ? (
+        <View ref={menuPanelRef} role="dialog" aria-modal accessibilityViewIsModal accessibilityLabel="Paused"
+          style={{ position: 'absolute', inset: 0, zIndex: 50, backgroundColor: makeTheme.backgroundGradient[0] }}>
+          <ScrollView key={confirmRestart ? 'restart' : 'pause'}
+            contentContainerStyle={{ flexGrow: 1, padding: isMd ? 28 : 16, alignItems: 'center' }}>
+            <View style={{ width: '100%', maxWidth: 470, gap: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48 }}>
+                <MakeText accessibilityRole="header" weight="bold" style={{ flex: 1, fontSize: 26 }}>
+                  {autoResumeNeeded ? 'Welcome Back!' : 'Paused'}
+                </MakeText>
+                <Pressable accessibilityRole="button" accessibilityLabel={confirmRestart ? 'Cancel restart' : 'Close menu'}
+                  accessibilityHint={confirmRestart ? 'Return to the paused puzzle' : 'Resume playing'}
+                  onPress={confirmRestart ? () => setConfirmRestart(false) : closeMenu}
+                  style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                  <X size={22} color={makeTheme.text.secondary} />
                 </Pressable>
               </View>
-
-              {/* Rules: the variant's rule is always one tap away, not only a first-play card. */}
-              <MakeCard style={{ borderRadius: 12 }}>
-                <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <BookOpen width={20} height={20} color={makeTheme.accent} />
-                    <MakeText>{`Rules — ${variantLabel}`}</MakeText>
-                  </View>
-                  <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18 }}>
-                    {CLASSIC_RULE_LINE}
+              {confirmRestart ? (
+                <View style={{ gap: 18, paddingTop: 20 }}>
+                  <MakeText accessibilityRole="header" weight="semibold" style={{ fontSize: 23 }}>Restart this puzzle?</MakeText>
+                  <MakeText tone="secondary" style={{ fontSize: 16, lineHeight: 23 }}>
+                    Your entries and notes will be cleared. The original clues will stay the same.
                   </MakeText>
-                  {variantExtraRule ? (
-                    <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18 }}>
-                      {variantExtraRule}
-                    </MakeText>
+                  <MakeButton title="Keep playing" onPress={closeMenu} elevation="flat" contentStyle={{ minHeight: 52 }} />
+                  <MakeButton title="Restart puzzle" accessibilityLabel="Restart puzzle" variant="ghost"
+                    titleStyle={{ color: makeTheme.destructive.text }} contentStyle={{ minHeight: 48 }}
+                    onPress={() => {
+                      setLockedDigit(null);
+                      tryAgain();
+                      setConfirmRestart(false);
+                      setMenuOpen(false);
+                    }} />
+                </View>
+              ) : (
+                <>
+                  {autoResumeNeeded ? (
+                    <MakeText tone="secondary">Your game paused while you were away.</MakeText>
                   ) : null}
-                </View>
-              </MakeCard>
-
-              {/* Collapsible sections */}
-              <MakeCard style={{ borderRadius: 12 }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Gameplay Assists"
-                onPress={() => setGameplayExpanded((v) => !v)}
-                style={(state) => ({
-                  paddingHorizontal: 16,
-                  paddingVertical: 12,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                          backgroundColor:
-                            Platform.OS === 'web' && 'hovered' in state && (state as unknown as { hovered?: boolean }).hovered ? menuHoverBg : 'transparent',
-                })}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <Gamepad2 width={20} height={20} color={makeTheme.accent} />
-                  <MakeText>Gameplay Assists</MakeText>
-                </View>
-                {gameplayExpanded ? <ChevronUp width={20} height={20} color={makeTheme.text.muted} /> : <ChevronDown width={20} height={20} color={makeTheme.text.muted} />}
-              </Pressable>
-              {gameplayExpanded ? (
-                <View style={{ paddingHorizontal: 16, paddingBottom: 14, gap: 10 }}>
-                  <Divider color={makeTheme.card.border} />
-                  {!settings || !toggles || !gameplay ? (
-                    <MakeText tone="muted" style={{ fontSize: 12 }}>
-                      Loading settings…
-                    </MakeText>
-                  ) : (
-                    <View style={{ paddingTop: 12, gap: 10 }}>
-                      <SwitchRow
-                        theme={makeTheme}
-                        hoverBg={menuHoverBg}
-                        hoverBgSoft={menuHoverBgSoft}
-                        label="Auto-advance"
-                        icon={ArrowRight}
-                        labelRight={
-                          <MenuInfoHelp
-                            theme={makeTheme}
-                            label="Auto-advance help"
-                            text="After you type a number, selection moves to the next cell. Hold Shift to move backward."
-                          />
-                        }
-                        value={toggles.autoAdvance}
-                        onToggle={() => {
-                          const next = setSettingsToggles(settings, { autoAdvance: !toggles.autoAdvance }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                          updateLocalSettings(next);
-                        }}
-                      />
-
-                      {/* Hint mode: four segmented chips, inline (the old "Hint Type" fake dropdown
-                          opened a modal picker — three layers to change one setting). One hint
-                          button, one behaviour; the current mode is visibly selected. Persistence
-                          is unchanged: setGameplaySettings → updateLocalSettings. */}
-                      <View style={{ gap: 8 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                          <Lightbulb width={14} height={14} color={makeTheme.accent} />
-                          <MakeText weight="semibold" tone="secondary">
-                            Hint mode
-                          </MakeText>
-                          <MenuInfoHelp
-                            theme={makeTheme}
-                            label="Hint mode help"
-                            text="Choose how Hint helps: Direct places a correct digit. Logic highlights a solvable cell. Assist shows candidates and safe numbers. Escalate steps through help levels."
-                          />
-                        </View>
-
-                        <View style={{ flexDirection: 'row', gap: 6 }}>
-                          {hintModeChips(gameplay.hintMode).map((chip) => (
-                            <Pressable
-                              key={chip.mode}
-                              accessibilityRole="radio"
-                              accessibilityLabel={chip.label}
-                              accessibilityState={{ checked: chip.selected }}
-                              onPress={() => {
-                                const next = setGameplaySettings(settings, { hintMode: chip.mode }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
-                                updateLocalSettings(next);
-                              }}
-                              style={({ pressed }) => ({
-                                flex: 1,
-                                height: 36,
-                                borderRadius: 10,
-                                borderWidth: 1,
-                                borderColor: chip.selected ? makeTheme.accent : makeTheme.card.border,
-                                backgroundColor: makeTheme.card.background,
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                opacity: pressed ? 0.92 : 1,
-                              })}
-                            >
-                              <MakeText
-                                weight="semibold"
-                                style={{ fontSize: 12, color: chip.selected ? makeTheme.accent : makeTheme.text.secondary }}
-                              >
-                                {chip.label}
-                              </MakeText>
-                            </Pressable>
-                          ))}
-                        </View>
-                      </View>
-
-                      {/* One-time helpers: visible rows, not nested behind a picker. Each acts
-                          immediately (runOneShotHint closes the drawer, resuming the run, first). */}
-                      <Divider color={makeTheme.card.border} />
-                      <View style={{ gap: 8 }}>
-                        <MakeText weight="semibold" tone="secondary">
-                          One-time helpers
-                        </MakeText>
-                        <MakeText tone="muted" style={{ fontSize: 12 }}>
-                          Used right away — each adds a score penalty like any hint.
-                        </MakeText>
-                        {oneTimeHelperRows({ checkCellAvailable }).map((row) => (
-                          <Pressable
-                            key={row.kind}
-                            accessibilityRole="button"
-                            accessibilityLabel={row.label}
-                            accessibilityState={{ disabled: row.disabled }}
-                            disabled={row.disabled}
-                            onPress={() => runOneShotHint(row.kind)}
-                            style={({ pressed }) => ({
-                              paddingHorizontal: 12,
-                              paddingVertical: 10,
-                              borderRadius: 12,
-                              borderWidth: 1,
-                              borderColor: makeTheme.card.border,
-                              backgroundColor: makeTheme.card.background,
-                              opacity: row.disabled ? 0.55 : pressed ? 0.92 : 1,
-                            })}
-                          >
-                            <MakeText weight="semibold" style={{ color: makeTheme.text.primary }}>
-                              {row.label}
-                            </MakeText>
-                            <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16, marginTop: 2 }}>
-                              {row.description}
-                            </MakeText>
-                          </Pressable>
-                        ))}
-                      </View>
+                  <View style={{ gap: 5, paddingVertical: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <MakeText weight="semibold" style={{ flex: 1, fontSize: 20 }}>{headerTitle}</MakeText>
+                      {!zenModeEnabled ? (
+                        <MakeText weight="semibold" accessibilityLabel={`Time: ${timeLabel}`}
+                          style={{ fontSize: 20, fontVariant: ['tabular-nums'] }}>{timeLabel}</MakeText>
+                      ) : null}
                     </View>
-                  )}
-                </View>
-              ) : null}
-            </MakeCard>
-
-              <MakeCard style={{ borderRadius: 12 }}>
-                <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 10 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <Maximize2 width={20} height={20} color={makeTheme.accent} />
-                    <MakeText>Grid Customization</MakeText>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      <MakeText tone="secondary">{zenModeEnabled ? headerSubtitle + ' · Zen' : headerSubtitle}</MakeText>
+                      <MakeText tone="secondary" accessibilityLabel={`Mistakes: ${mistakes}`}>· {mistakes} {mistakes === 1 ? 'mistake' : 'mistakes'}</MakeText>
+                      <MakeText tone="secondary" accessibilityLabel={`Hints used: ${hintsUsedCount}`}>· {hintsUsedCount} {hintsUsedCount === 1 ? 'hint' : 'hints'}</MakeText>
+                    </View>
                   </View>
-                  <MakeText tone="secondary" style={{ fontSize: 13 }}>
-                    Adjust grid size, digit size, note size, and highlight settings with a full-screen preview.
-                  </MakeText>
-                  <MakeButton
-                    accessibilityLabel="Customize Grid"
-                    title="Customize Grid"
-                    onPress={() => setGridCustomizerOpen(true)}
-                    elevation="flat"
-                    leftIcon={<Maximize2 width={18} height={18} color={makeTheme.button.textOnPrimary} />}
-                    contentStyle={{ height: 44 }}
-                  />
-                </View>
-              </MakeCard>
-              </View>
+                  <MakeButton title={autoResumeNeeded ? 'Resume Game' : 'Resume'} accessibilityLabel={autoResumeNeeded ? 'Resume Game' : 'Resume'}
+                    onPress={closeMenu} leftIcon={<Play size={18} color={makeTheme.button.textOnPrimary} />}
+                    elevation="flat" contentStyle={{ minHeight: 52 }} />
+                  <View style={{ gap: 1 }}>
+                    <View>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Rules — ${variantLabel}`}
+                        accessibilityState={{ expanded: rulesExpanded }}
+                        onPress={() => setRulesExpanded((v) => !v)}
+                        style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, gap: 10 }}
+                      >
+                        <BookOpen size={20} color={makeTheme.accent} />
+                        <MakeText style={{ flex: 1 }}>{`Rules — ${variantLabel}`}</MakeText>
+                        {rulesExpanded ? <ChevronUp size={20} color={makeTheme.text.muted} /> : <ChevronDown size={20} color={makeTheme.text.muted} />}
+                      </Pressable>
+                      {rulesExpanded ? (
+                        <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}>
+                          <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 20 }}>{CLASSIC_RULE_LINE}</MakeText>
+                          {variantExtraRule ? (
+                            <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 20 }}>{variantExtraRule}</MakeText>
+                          ) : null}
+                          {Platform.OS === 'web' ? (
+                            <MakeText tone="muted" style={{ fontSize: 13, lineHeight: 19 }}>
+                              N for notes · U to undo · R to redo · Delete to erase · Esc to close a hint or pause
+                            </MakeText>
+                          ) : null}
+                        </View>
+                      ) : null}
+                    </View>
+                    <Divider color={makeTheme.card.border} />
+                    <View>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Gameplay Assists"
+                        accessibilityState={{ expanded: gameplayExpanded }}
+                        onPress={() => setGameplayExpanded((v) => !v)}
+                        style={(state) => ({
+                          paddingHorizontal: 16,
+                          paddingVertical: 12,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          backgroundColor: Platform.OS === 'web' && 'hovered' in state && state.hovered ? menuHoverBg : 'transparent',
+                        })}
+                      >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                          <Gamepad2 width={20} height={20} color={makeTheme.accent} />
+                          <MakeText>Gameplay Assists</MakeText>
+                        </View>
+                        {gameplayExpanded ? <ChevronUp width={20} height={20} color={makeTheme.text.muted} /> : <ChevronDown width={20} height={20} color={makeTheme.text.muted} />}
+                      </Pressable>
+                      {gameplayExpanded ? (
+                        <View style={{ paddingHorizontal: 16, paddingBottom: 14, gap: 10 }}>
+                          <Divider color={makeTheme.card.border} />
+                          {!settings || !toggles || !gameplay ? (
+                            <MakeText tone="muted" style={{ fontSize: 12 }}>
+                              Loading settings…
+                            </MakeText>
+                          ) : (
+                            <View style={{ gap: 6 }}>
+                              <SwitchRow
+                                theme={makeTheme}
+                                hoverBg={menuHoverBg}
+                                hoverBgSoft={menuHoverBgSoft}
+                                label="Lock mode"
+                                icon={Lock}
+                                value={lockMode}
+                                onToggle={toggleLock}
+                                labelRight={<MenuInfoHelp theme={makeTheme} label="Lock mode help" text="Choose a digit, then tap empty squares to place it repeatedly." />}
+                              />
+                              {([
+                                ['compactKeypad', 'Single-row keypad'],
+                                ['showDigitCounts', 'Show remaining counts'],
+                              ] as const).map(([key, label]) => (
+                                <SwitchRow
+                                  key={key}
+                                  theme={makeTheme}
+                                  hoverBg={menuHoverBg}
+                                  hoverBgSoft={menuHoverBgSoft}
+                                  label={label}
+                                  value={toggles[key]}
+                                  onToggle={() => updateLocalSettings(setSettingsToggles(settings, { [key]: !toggles[key] },
+                                    { updatedAtMs: Date.now(), updatedByDeviceId: deviceId }))}
+                                />
+                              ))}
+                              <SwitchRow
+                                theme={makeTheme}
+                                hoverBg={menuHoverBg}
+                                hoverBgSoft={menuHoverBgSoft}
+                                label="Auto-advance"
+                                icon={ArrowRight}
+                                labelRight={
+                                  <MenuInfoHelp
+                                    theme={makeTheme}
+                                    label="Auto-advance help"
+                                    text="After you type a number, selection moves to the next cell. Hold Shift to move backward."
+                                  />
+                                }
+                                value={toggles.autoAdvance}
+                                onToggle={() => {
+                                  const next = setSettingsToggles(settings, { autoAdvance: !toggles.autoAdvance }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
+                                  updateLocalSettings(next);
+                                }}
+                              />
+
+                              {/* Hint mode: four segmented chips, inline (the old "Hint Type" fake dropdown
+                                  opened a modal picker — three layers to change one setting). One hint
+                                  button, one behaviour; the current mode is visibly selected. Persistence
+                                  is unchanged: setGameplaySettings → updateLocalSettings. */}
+                              <View style={{ gap: 8 }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                  <Lightbulb width={14} height={14} color={makeTheme.accent} />
+                                  <MakeText weight="semibold" tone="secondary">
+                                    Hint mode
+                                  </MakeText>
+                                  <MenuInfoHelp
+                                    theme={makeTheme}
+                                    label="Hint mode help"
+                                    text={HINT_HELP}
+                                  />
+                                </View>
+
+                                <View style={{ flexDirection: 'row', gap: 6 }}>
+                                  {hintModeChips(gameplay.hintMode).map((chip) => (
+                                    <Pressable
+                                      key={chip.mode}
+                                      accessibilityRole="radio"
+                                      accessibilityLabel={chip.label}
+                                      accessibilityState={{ checked: chip.selected }}
+                                      {...(Platform.OS === 'web' ? { 'aria-checked': chip.selected } : null)}
+                                      onPress={() => {
+                                        const next = setGameplaySettings(settings, { hintMode: chip.mode }, { updatedAtMs: Date.now(), updatedByDeviceId: deviceId });
+                                        updateLocalSettings(next);
+                                      }}
+                                      style={({ pressed }) => ({
+                                        flex: 1,
+                                        height: 36,
+                                        borderRadius: 10,
+                                        borderWidth: 1,
+                                        borderColor: chip.selected ? makeTheme.accent : makeTheme.card.border,
+                                        backgroundColor: makeTheme.card.background,
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        opacity: pressed ? 0.92 : 1,
+                                      })}
+                                    >
+                                      <MakeText
+                                        weight="semibold"
+                                        style={{ fontSize: 12, color: chip.selected ? makeTheme.accent : makeTheme.text.secondary }}
+                                      >
+                                        {chip.label}
+                                      </MakeText>
+                                    </Pressable>
+                                  ))}
+                                </View>
+                              </View>
+
+                              {/* One-time helpers: visible rows, not nested behind a picker. Each acts
+                                  immediately (runOneShotHint closes the drawer, resuming the run, first). */}
+                              <Divider color={makeTheme.card.border} />
+                              <View style={{ gap: 8 }}>
+                                <MakeText weight="semibold" tone="secondary">
+                                  One-time helpers
+                                </MakeText>
+                                <MakeText tone="muted" style={{ fontSize: 12 }}>
+                                  {gameType === 'daily' ? 'Each helper adds time to your Daily score.' : 'Each helper counts as one hint.'}
+                                </MakeText>
+                                {oneTimeHelperRows({ checkCellAvailable }).map((row) => (
+                                  <Pressable
+                                    key={row.kind}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={row.label}
+                                    accessibilityState={{ disabled: row.disabled }}
+                                    disabled={row.disabled}
+                                    onPress={() => runOneShotHint(row.kind)}
+                                    style={({ pressed }) => ({
+                                      paddingHorizontal: 12,
+                                      paddingVertical: 10,
+                                      borderRadius: 12,
+                                      borderWidth: 1,
+                                      borderColor: makeTheme.card.border,
+                                      backgroundColor: makeTheme.card.background,
+                                      opacity: row.disabled ? 0.55 : pressed ? 0.92 : 1,
+                                    })}
+                                  >
+                                    <MakeText weight="semibold" style={{ color: makeTheme.text.primary }}>
+                                      {row.label}{gameType === 'daily' ? ' · ' + hintCost(row.kind) : ''}
+                                    </MakeText>
+                                    <MakeText tone="muted" style={{ fontSize: 12, lineHeight: 16, marginTop: 2 }}>
+                                      {row.description}
+                                    </MakeText>
+                                  </Pressable>
+                                ))}
+                              </View>
+                            </View>
+                          )}
+                        </View>
+                      ) : null}
+                    </View>
+                    {[
+                      { label: 'Practice techniques', icon: BookOpen, action: onPractice },
+                      { label: 'Customize Grid', icon: Maximize2, action: () => setGridCustomizerOpen(true) },
+                      { label: 'Settings', icon: Settings2, action: () => setSettingsOpen(true) },
+                      { label: 'Restart puzzle', name: 'Restart', icon: RotateCcw, action: () => setConfirmRestart(true) },
+                      { label: 'Save and go Home', name: 'Exit', icon: House, action: onExitToMenu },
+                    ].map(({ label, name, icon: Icon, action }) => (
+                      <React.Fragment key={label}>
+                        <Divider color={makeTheme.card.border} />
+                        <Pressable accessibilityRole="button" accessibilityLabel={name ?? label}
+                          accessibilityHint={name === 'Exit' ? label : undefined} onPress={action}
+                          style={({ pressed }) => ({
+                            flexDirection: 'row', paddingHorizontal: 16, minHeight: 51, gap: 10, alignItems: 'center',
+                            backgroundColor: pressed ? menuHoverBg : undefined,
+                          })}>
+                          <Icon size={20} color={makeTheme.accent} />
+                          <MakeText style={{ flex: 1 }}>{label}</MakeText>
+                          <ChevronRight size={19} color={makeTheme.text.muted} />
+                        </Pressable>
+                      </React.Fragment>
+                    ))}
+                  </View>
+                </>
+              )}
             </View>
           </ScrollView>
         </View>
-      </Animated.View>
+      ) : null}
 
-      {/* Content (scrolls; header stays fixed) */}
-      <View style={{ flex: 1, paddingTop: headerHeight }}>
-        {/* Auto-Resume Overlay (latest Make): masks the puzzle after background/visibility auto-pause */}
-        {autoResumeNeeded ? (
-          <Pressable
-            ref={autoResumeOverlayRef}
-            accessibilityRole="none"
-            accessibilityViewIsModal
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              top: 0,
-              bottom: 0,
-              zIndex: 80,
-              // Board must be hidden while paused: same dim + blur treatment as the manual pause menu.
-              backgroundColor: 'rgba(0,0,0,0.78)',
-              justifyContent: 'center',
-              alignItems: 'center',
-              padding: 16,
-              ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(18px)' } as unknown as object) : null),
-            }}
-          >
-            {Platform.OS !== 'web' ? <BlurView intensity={24} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
-
-            <View style={{ width: '100%', maxWidth: 420 }}>
-              <MakeCard style={{ borderRadius: 18 }}>
-                <View style={{ padding: isMd ? 24 : 20, gap: 16 }}>
-                  {/* Icon */}
-                  <View style={{ alignItems: 'center' }}>
-                    <View
-                      style={{
-                        width: isMd ? 80 : 64,
-                        height: isMd ? 80 : 64,
-                        borderRadius: 999,
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <MakeButton
-                        title=""
-                        accessibilityLabel="Resume Game"
-                        onPress={() => {
-                          setAutoResumeNeeded(false);
-                          resumeRun();
-                        }}
-                        radius={999}
-                        elevation="flat"
-                        leftIcon={<Play width={isMd ? 40 : 32} height={isMd ? 40 : 32} color={makeTheme.button.textOnPrimary} />}
-                        contentStyle={{
-                          width: isMd ? 80 : 64,
-                          height: isMd ? 80 : 64,
-                          paddingHorizontal: 0,
-                          paddingVertical: 0,
-                        }}
-                      />
-                    </View>
-                  </View>
-
-                  {/* Title */}
-                  <View style={{ alignItems: 'center', gap: 6 }}>
-                    <MakeText weight="bold" style={{ fontSize: isMd ? 28 : 22, textAlign: 'center' }}>
-                      Welcome Back!
-                    </MakeText>
-                    <MakeText tone="secondary" style={{ fontSize: 14, textAlign: 'center' }}>
-                      Your game was paused while you were away
-                    </MakeText>
-                  </View>
-
-                  {/* Stats Summary */}
-                  <MakeCard style={{ borderRadius: 12 }}>
-                    <View style={{ padding: 12, gap: 10 }}>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <MakeText tone="secondary" style={{ fontSize: 13 }}>
-                          Game Type
-                        </MakeText>
-                        <MakeText style={{ fontSize: 13 }}>
-                          {gameType === 'daily' ? 'Daily Challenge' : variantLabel}
-                        </MakeText>
-                      </View>
-                      {zenModeEnabled ? null : (
-                        <>
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <MakeText tone="secondary" style={{ fontSize: 13 }}>
-                              Difficulty
-                            </MakeText>
-                            <MakeText weight="semibold" style={{ fontSize: 13 }}>
-                              {difficultyLabel}
-                            </MakeText>
-                          </View>
-                          <View style={{ height: 1, backgroundColor: makeTheme.card.border, opacity: 0.8 }} />
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <MakeText tone="secondary" style={{ fontSize: 13 }}>
-                              Time Elapsed
-                            </MakeText>
-                            <MakeText style={{ fontSize: 13, fontVariant: ['tabular-nums'] }}>{timeLabel}</MakeText>
-                          </View>
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <MakeText tone="secondary" style={{ fontSize: 13 }}>
-                              Mistakes
-                            </MakeText>
-                            <MakeText style={{ fontSize: 13, color: mistakes > 3 ? makeTheme.board.errorDigit : makeTheme.text.primary, fontVariant: ['tabular-nums'] }}>
-                              {mistakes}
-                            </MakeText>
-                          </View>
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <MakeText tone="secondary" style={{ fontSize: 13 }}>
-                              Hints Used
-                            </MakeText>
-                            <MakeText style={{ fontSize: 13, fontVariant: ['tabular-nums'] }}>{hintsUsedCount}</MakeText>
-                          </View>
-                        </>
-                      )}
-                    </View>
-                  </MakeCard>
-
-                  {/* Actions */}
-                  <View style={{ gap: 10 }}>
-                    <MakeButton
-                      title="Resume Game"
-                      accessibilityLabel="Resume Game"
-                      onPress={() => {
-                        setAutoResumeNeeded(false);
-                        resumeRun();
-                      }}
-                      elevation="flat"
-                      radius={12}
-                      leftIcon={<Play width={18} height={18} color={makeTheme.button.textOnPrimary} />}
-                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-                      titleStyle={{ lineHeight: 18 }}
-                    />
-                    <MakeButton
-                      title="Exit to Menu"
-                      accessibilityLabel="Exit to Menu"
-                      variant="ghost"
-                      elevation="flat"
-                      radius={12}
-                      onPress={() => {
-                        setAutoResumeNeeded(false);
-                        onExitToMenu();
-                      }}
-                      contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-                      titleStyle={{ lineHeight: 18 }}
-                    />
-                  </View>
-                </View>
-              </MakeCard>
-            </View>
-          </Pressable>
-        ) : null}
-
+      <View style={{ flex: 1, paddingTop: headerHeight, display: paused || result ? 'none' : 'flex' }}>
         <ScrollView
           style={{ flex: 1 }}
-          contentContainerStyle={{
-            paddingHorizontal: horizontalPadding,
-            paddingTop: contentTopPad,
-            paddingBottom: contentBottomPad,
-            alignItems: 'center',
-          }}
+          contentContainerStyle={{ paddingBottom: layout.bottom, alignItems: 'center' }}
         >
-          <View style={{ width: '100%', maxWidth: containerMaxWidth, gap: isMd ? 16 : 12 }}>
-            {/* Victory message is now displayed as a modal overlay (see above) */}
-
-            <View
-              style={{
-                width: stackBaseWidth,
-                alignSelf: 'center',
-                transform: [{ scale: effectiveScale }],
-                ...(Platform.OS === 'web' ? ({ transformOrigin: 'top center' } as unknown as object) : null),
-              }}
-            >
-              {/* Sudoku Board Card (Make parity): rounded-xl, p-2 (mobile) / p-3 (desktop), shadow-xl */}
-              <MakeCard
-                style={[
-                  { borderRadius: 12, padding: isMd ? 12 : 8 },
-                  Platform.select({
-                    web: { boxShadow: '0 14px 36px rgba(0,0,0,0.20)' } as unknown as object,
-                    ios: { shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: 0, height: 8 } },
-                    android: { elevation: 8 },
-                  }),
-                ]}
-              >
-                <SudokuGrid
-                  puzzle={puzzle}
-                  givensMask={givensMask}
-                  variant={variant}
-                  parityMarks={parityMarks}
-                  cages={killerCages}
-                  cageOf={killerCageOf}
-                  notes={notes}
-                  notesMode={notesMode}
-                  selectedIndex={selectedIndex}
-                  uiSizing={sizing ?? undefined}
-                  cellSizePx={baseCellFromViewport}
-                  autoCandidatesEnabled={toggles?.autoCandidates ?? false}
-                  hintCandidates={
-                    hintCandidates && selectedIndex != null && hintCandidates.cell === selectedIndex ? { cell: hintCandidates.cell, candidates: hintCandidates.candidates } : null
-                  }
-                  // Mistake display gates what wrongness is SHOWN (mistakeDisplayGating.ts);
-                  // counting, lives and scoring are untouched by all three modes.
-                  showConflicts={displayGating.showConflicts}
-                  // Wrong-entry flash: paints the cell whose counted mistake just happened via the
-                  // grid's own error treatment, until the store retires it (~1.5s) or the entry is
-                  // undone/corrected — whichever comes first. Steady highlight, no animation, so it
-                  // is identical under reduced motion. Gated off in 'finished' (no ambient
-                  // wrongness UI) and in 'full' (the same cell is already persistently marked via
-                  // errorCells — persistent supersedes the flash, explicitly).
-                  flashCell={
-                    displayGating.flashEnabled
-                      ? wrongEntryFlashCell({
-                          flash: wrongEntryFlash,
-                          puzzle: puzzle as unknown as number[],
-                          solution: solution as unknown as number[],
-                          givensMask,
-                        })
-                      : null
-                  }
-                  // 'full' mode only: every entry that differs from the solution stays marked with
-                  // the same error treatment until corrected. Null in the other modes.
-                  errorCells={solutionWrong}
-                  highlightContrast={gridHighlights?.highlightContrast}
-                  highlightAssistance={gridHighlights?.highlightAssistance}
-                  onSelectCell={(i) => {
+          <View ref={playArea} style={{
+            width: layout.width, flexDirection: layout.sideBySide ? 'row' : 'column',
+            alignItems: 'center', gap: layout.gap,
+          }}>
+            <View testID="puzzle-board" style={{ width: layout.board, height: layout.board }}>
+              <SudokuGrid
+                keyboardScope={menuOpen || modalOpen || autoResumeNeeded || isComplete || isFailed ? null : playArea}
+                puzzle={puzzle}
+                givensMask={givensMask}
+                variant={variant}
+                parityMarks={parityMarks}
+                cages={killerCages}
+                cageOf={killerCageOf}
+                notes={notes}
+                notesMode={notesMode}
+                selectedIndex={selectedIndex}
+                uiSizing={sizing ?? undefined}
+                cellSizePx={variant === 'killer' ? (layout.board - 10) / 9 : layout.cell}
+                autoCandidatesEnabled={toggles?.autoCandidates ?? false}
+                logicHint={hintLogic?.step}
+                hintCandidates={
+                  hintCandidates && selectedIndex != null && hintCandidates.cell === selectedIndex ? { cell: hintCandidates.cell, candidates: hintCandidates.candidates } : null
+                }
+                // Mistake display gates what wrongness is SHOWN (mistakeDisplayGating.ts);
+                // counting, lives and scoring are untouched by all three modes.
+                showConflicts={displayGating.showConflicts}
+                // Wrong-entry flash: paints the cell whose counted mistake just happened via the
+                // grid's own error treatment, until the store retires it (~1.5s) or the entry is
+                // undone/corrected — whichever comes first. Steady highlight, no animation, so it
+                // is identical under reduced motion. Gated off in 'finished' (no ambient
+                // wrongness UI) and in 'full' (the same cell is already persistently marked via
+                // errorCells — persistent supersedes the flash, explicitly).
+                flashCell={
+                  displayGating.flashEnabled
+                    ? wrongEntryFlashCell({
+                        flash: wrongEntryFlash,
+                        puzzle: puzzle as unknown as number[],
+                        solution: solution as unknown as number[],
+                        givensMask,
+                      })
+                    : null
+                }
+                // 'full' mode only: every entry that differs from the solution stays marked with
+                // the same error treatment until corrected. Null in the other modes.
+                errorCells={solutionWrong}
+                highlightContrast={gridHighlights?.highlightContrast}
+                highlightAssistance={gridHighlights?.highlightAssistance}
+                onNavigateCell={(i) => {
+                  if (selectedIndex === i) return;
+                  setHintCandidates(null);
+                  setHintLogic(null);
+                  setEscalateStep(0);
+                  selectCell(i);
+                }}
+                onSelectCell={(i) => {
+                  if (selectedIndex !== i) {
                     setHintCandidates(null);
-                    // Lock mode (Make behavior):
-                    // - tapping a filled cell locks to that digit
-                    // - tapping any editable cell places/toggles the locked digit (notes mode respected)
-                    selectCell(i);
-                    if (!lockMode) return;
+                    setHintLogic(null);
+                    setEscalateStep(0);
+                  }
+                  // Lock mode (Make behavior):
+                  // - tapping a filled cell locks to that digit
+                  // - tapping any editable cell places/toggles the locked digit (notes mode respected)
+                  selectCell(i);
+                  if (!lockMode) return;
 
-                    const cellValue = puzzle[i] ?? 0;
-                    // Critical: tapping a filled cell should NEVER mutate the grid; it only updates the lock selection.
-                    // Previously, tapping a user-filled cell would call inputDigit with the same value and toggle/erase it.
-                    if (cellValue !== 0) {
-                      setLockedDigit(cellValue as Digit);
-                      return;
-                    }
+                  const cellValue = puzzle[i] ?? 0;
+                  // Critical: tapping a filled cell should NEVER mutate the grid; it only updates the lock selection.
+                  // Previously, tapping a user-filled cell would call inputDigit with the same value and toggle/erase it.
+                  if (cellValue !== 0) {
+                    setLockedDigit(cellValue as Digit);
+                    return;
+                  }
 
-                    const digitToUse = lockedDigit as Digit | null;
-                    if (digitToUse == null) return;
-                    if (givensMask[i]) return;
-                    if (runStatus === 'completed') return;
+                  const digitToUse = lockedDigit as Digit | null;
+                  if (digitToUse == null) return;
+                  if (givensMask[i]) return;
+                  if (runStatus === 'completed') return;
 
-                    inputDigitWithFeedback(digitToUse);
-                  }}
-                  onDigit={(d, meta) => {
-                    if (lockMode) {
-                      // In lock mode, digit input chooses the locked digit instead of editing the selected cell.
-                      setLockedDigit((prev) => (prev === d ? null : d));
-                      return;
-                    }
-                    inputDigitWithFeedback(d, meta);
-                  }}
-                  onClear={clearCell}
-                  onToggleNotesMode={toggleNotesMode}
-                  onUndo={undo}
-                  onRedo={redo}
-                  onEscape={() => {
-                    if (menuOpen) closeMenu();
-                  }}
-                />
-              </MakeCard>
-              {/* First-play variant rule card, anchored within this container (never fixed+measured). */}
-              <VariantRuleCard variant={variant} />
-              <View style={{ marginTop: boardPadGap }}>
-                <MakeDigitPad
-                  widthPx={stackBaseWidth}
-                  contentPaddingPx={isMd ? 24 : 12}
-                  lockMode={lockMode}
-                  lockedDigit={lockedDigit}
-                  highlightDigits={hintCandidates?.candidates ?? null}
-                  digitCounts={React.useMemo(() => {
-                    const counts = Array.from({ length: 10 }, () => 0);
-                    for (const v of puzzle) {
-                      if (v >= 1 && v <= 9) counts[v] = (counts[v] ?? 0) + 1;
-                    }
-                    return counts;
-                  }, [puzzle])}
-                  // Tapping the digit already in the selected cell clears that cell (the only touch
-                  // clear affordance in the design), so that key must never be locked out by the
-                  // "all nine placed" rule — a wrong ninth entry would otherwise trap itself.
-                  selectedCellDigit={selectedIndex != null && !givensMask[selectedIndex] ? puzzle[selectedIndex] ?? null : null}
-                  disabled={isComplete || (!lockMode && selectedIndex == null)}
-                  onDigit={(d) => {
-                    if (lockMode) {
-                      setLockedDigit((prev) => (prev === d ? null : d));
-                      return;
-                    }
-                    setHintCandidates(null);
-                    inputDigitWithFeedback(d);
-                  }}
-                />
-                {/* First-game coach tip, anchored within this container (never fixed+measured). */}
-                <OnboardingCoachTip anchor="digitPad" />
-              </View>
-
-              {/* Toolbar: 4 labeled controls (Hint, Undo, Notes, Lock); active toggles are solid accent */}
-              <View style={{ marginTop: padToolsGap, paddingHorizontal: isMd ? 24 : 12, gap: isMd ? 12 : 8 }}>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <MakeButton
-                    title=""
-                    accessibilityLabel="Hint"
-                    variant="secondary"
-                    elevation="flat"
-                    radius={6}
-                    onPress={onHintPress}
-                    disabled={isComplete || (hintNeedsSelectedCell && selectedIndex == null)}
-                    leftIcon={
-                      <View style={{ alignItems: 'center', gap: 2 }}>
-                        <Lightbulb width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />
-                        <MakeText weight="semibold" style={{ fontSize: isMd ? 11 : 10, lineHeight: isMd ? 13 : 12, color: makeTheme.text.secondary }}>
-                          Hint
-                        </MakeText>
-                      </View>
-                    }
-                    style={{ flex: 1 }}
-                    contentStyle={{
-                      height: toolButtonHeight,
-                      paddingVertical: 0,
-                      paddingHorizontal: 0,
-                      borderColor: makeTheme.card.border,
-                    }}
-                  />
-                  <MakeButton
-                    title=""
-                    accessibilityLabel="Undo"
-                    variant="secondary"
-                    elevation="flat"
-                    radius={6}
-                    onPress={undo}
-                    disabled={!canUndo || isComplete}
-                    leftIcon={
-                      <View style={{ alignItems: 'center', gap: 2 }}>
-                        <Undo2 width={isMd ? 24 : 20} height={isMd ? 24 : 20} color={makeTheme.text.primary} />
-                        <MakeText weight="semibold" style={{ fontSize: isMd ? 11 : 10, lineHeight: isMd ? 13 : 12, color: makeTheme.text.secondary }}>
-                          Undo
-                        </MakeText>
-                      </View>
-                    }
-                    style={{ flex: 1 }}
-                    contentStyle={{
-                      height: toolButtonHeight,
-                      paddingVertical: 0,
-                      paddingHorizontal: 0,
-                      borderColor: makeTheme.card.border,
-                    }}
-                  />
-                  <MakeButton
-                    title=""
-                    accessibilityLabel={notesMode ? 'Notes on' : 'Notes off'}
-                    variant="secondary"
-                    elevation="flat"
-                    radius={6}
-                    onPress={toggleNotesMode}
-                    disabled={isComplete}
-                    leftIcon={
-                      <View style={{ alignItems: 'center', gap: 2 }}>
-                        <Edit3
-                          width={isMd ? 24 : 20}
-                          height={isMd ? 24 : 20}
-                          color={notesMode ? makeTheme.button.textOnPrimary : makeTheme.text.primary}
-                        />
-                        <MakeText
-                          weight="semibold"
-                          style={{
-                            fontSize: isMd ? 11 : 10,
-                            lineHeight: isMd ? 13 : 12,
-                            color: notesMode ? makeTheme.button.textOnPrimary : makeTheme.text.secondary,
-                          }}
-                        >
-                          Notes
-                        </MakeText>
-                      </View>
-                    }
-                    style={{ flex: 1 }}
-                    contentStyle={{
-                      height: toolButtonHeight,
-                      paddingVertical: 0,
-                      paddingHorizontal: 0,
-                      borderColor: notesMode ? makeTheme.accent : makeTheme.card.border,
-                      ...(notesMode ? ({ backgroundColor: makeTheme.accent } as const) : null),
-                    }}
-                  />
-                  <MakeButton
-                    title=""
-                    accessibilityLabel={lockMode ? 'Lock mode on' : 'Lock mode off'}
-                    variant="secondary"
-                    elevation="flat"
-                    radius={6}
-                    disabled={isComplete}
-                    onPress={() => {
-                      setLockMode((v) => {
-                        const next = !v;
-                        if (!next) setLockedDigit(null);
-                        return next;
-                      });
-                    }}
-                    leftIcon={
-                      <View style={{ alignItems: 'center', gap: 2 }}>
-                        <Lock
-                          width={isMd ? 24 : 20}
-                          height={isMd ? 24 : 20}
-                          color={lockMode ? makeTheme.button.textOnPrimary : makeTheme.text.primary}
-                        />
-                        <MakeText
-                          weight="semibold"
-                          style={{
-                            fontSize: isMd ? 11 : 10,
-                            lineHeight: isMd ? 13 : 12,
-                            color: lockMode ? makeTheme.button.textOnPrimary : makeTheme.text.secondary,
-                          }}
-                        >
-                          Lock
-                        </MakeText>
-                      </View>
-                    }
-                    style={{ flex: 1 }}
-                    contentStyle={{
-                      height: toolButtonHeight,
-                      paddingVertical: 0,
-                      paddingHorizontal: 0,
-                      borderColor: lockMode ? makeTheme.accent : makeTheme.card.border,
-                      ...(lockMode ? ({ backgroundColor: makeTheme.accent } as const) : null),
-                    }}
-                  />
-                  {/* First-game coach tips, anchored within the toolbar row next to their targets. */}
-                  <OnboardingCoachTip anchor="hint" />
-                  <OnboardingCoachTip anchor="notes" />
-                </View>
-
-                {isMd ? (
-                  <MakeText tone="muted" numberOfLines={1} style={{ fontSize: 12, lineHeight: 17, textAlign: 'center' }}>
-                    Notes: N · Undo: U · Redo: R · Clear: Backspace/Delete · Close menu: Esc
-                  </MakeText>
-                ) : null}
-              </View>
+                  inputDigitWithFeedback(digitToUse);
+                }}
+                onDigit={(d, meta) => {
+                  if (lockMode) {
+                    // In lock mode, digit input chooses the locked digit instead of editing the selected cell.
+                    setLockedDigit((prev) => (prev === d ? null : d));
+                    return;
+                  }
+                  inputDigitWithFeedback(d, meta);
+                }}
+                onClear={clearCell}
+                onToggleNotesMode={toggleNotesMode}
+                onUndo={undo}
+                onRedo={redo}
+                onEscape={() => {
+                  if (menuOpen) closeMenu();
+                  else if (hintLogic) setHintLogic(null);
+                  else if (hintCandidates) setHintCandidates(null);
+                  else openMenu();
+                }}
+              />
             </View>
+            <View style={{ width: layout.panel }}>
+              <View testID="play-guidance" style={{ height: layout.prompt, justifyContent: 'center', paddingVertical: 3 }}>
+                {hintLogic ? (
+                  <PlayPrompt
+                    key={hintLogic.body}
+                    message={hintLogic}
+                    dismissLabel="Close hint"
+                    dismiss={() => setHintLogic(null)}
+                  />
+                ) : milestone ? (
+                  <MakeText accessibilityLiveRegion="polite" weight="semibold" style={{ color: makeTheme.accent, textAlign: 'center' }}>
+                    {milestone}
+                  </MakeText>
+                ) : hintCandidates ? (
+                  <MakeText accessibilityLiveRegion="polite" style={{ textAlign: 'center', fontSize: 15 }}>
+                    Possible digits · {Array.from(hintCandidates.candidates).join(', ')}
+                  </MakeText>
+                ) : lockMode && !lockedDigit ? (
+                    <MakeText tone="secondary" style={{ textAlign: 'center', fontSize: 14 }}>
+                      Choose a digit, then tap empty squares.
+                    </MakeText>
+                ) : preview ? (
+                  <MakeText tone="secondary" accessibilityLiveRegion="polite" style={{ fontSize: 14, textAlign: 'center' }}>
+                    {preview}
+                  </MakeText>
+                ) : (
+                  <VariantRuleCard variant={variant} />
+                )}
+                <OnboardingCoachTip anchor="digitPad" hidden={hideCoach} />
+                <OnboardingCoachTip anchor="notes" hidden={hideCoach} />
+                <OnboardingCoachTip anchor="hint" hidden={hideCoach} />
+              </View>
 
-            {/* Solve status placeholder (real completion UI will be ported later) */}
-            {solution.length === 0 ? <MakeText tone="muted">Loading puzzle…</MakeText> : null}
+              <View style={{ flexDirection: 'row', marginBottom: layout.toolGap }}>
+                {playTools.map(({ id, text, label, icon: Icon, active, disabled, onPress }) => {
+                  const inactive = disabled || isComplete || isFailed;
+                  const color = active ? (id === 'hint' && resolvedThemeType !== 'light' ? makeTheme.accentWarm : makeTheme.accent)
+                    : makeTheme.text.secondary;
+                  return (
+                    <Pressable
+                      key={id ?? text}
+                      accessibilityRole="button"
+                      accessibilityLabel={label ?? text}
+                      accessibilityState={{ disabled: inactive, selected: active }}
+                      disabled={inactive}
+                      onPress={onPress}
+                      style={(state) => ({
+                        flex: id === 'hint' && text.length >= 8 ? 1.35 : 1, height: layout.tools, borderRadius: 10, gap: 3,
+                        alignItems: 'center', justifyContent: 'center',
+                        backgroundColor: active || state.pressed || ('hovered' in state && state.hovered) ? menuHoverBg : 'transparent',
+                        opacity: inactive ? 0.5 : state.pressed ? 0.7 : 1,
+                      })}
+                    >
+                      <Icon size={layout.tools < 50 ? 19 : 22} color={color} />
+                      <MakeText weight="semibold" style={{ color, fontSize: text.length > 8 ? 11 : 13, lineHeight: 16, textAlign: 'center' }}>
+                        {text}
+                      </MakeText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <MakeDigitPad
+                single={layout.single}
+                columns={layout.columns}
+                width={layout.panel}
+                keyHeight={layout.keyHeight}
+                gap={layout.single ? 3 : layout.keyGap}
+                showCounts={!!toggles?.showDigitCounts}
+                lockMode={lockMode}
+                lockedDigit={lockedDigit}
+                highlightDigits={hintCandidates?.candidates}
+                digitCounts={counts}
+                selectedCellDigit={selectedIndex != null && !givensMask[selectedIndex] ? puzzle[selectedIndex] : null}
+                disabled={isComplete || isFailed || (!lockMode && selectedIndex == null)}
+                onDigit={(d) => {
+                  if (lockMode) {
+                    setLockedDigit((prev) => (prev === d ? null : d));
+                    return;
+                  }
+                  setHintCandidates(null);
+                  inputDigitWithFeedback(d);
+                }}
+              />
+            </View>
           </View>
+          {solution.length === 0 ? <MakeText tone="muted">Loading puzzle…</MakeText> : null}
         </ScrollView>
       </View>
     </MakeScreen>
   );
 }
-
-

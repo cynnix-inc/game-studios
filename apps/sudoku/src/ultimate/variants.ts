@@ -71,7 +71,7 @@ export const VARIANT_DEFINITIONS: Record<UltimateVariant, VariantDefinition> = {
     name: 'Killer Sudoku',
     icon: '🗡️',
     description:
-      'Normal Sudoku rules, plus dotted cages that must add up to their corner number, with no digit repeated inside a cage. No starting numbers at all.',
+      'Normal Sudoku rules apply. The digits in each dotted cage must add up to its corner number, with no repeats in the cage.',
     shortDescription: 'Cages that add up',
     popularityRank: 2,
     comingSoon: false,

@@ -7,11 +7,13 @@ test('ultimate UI: can start free play and see the grid', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Free Play play' }).click();
+  await page.getByRole('button', { name: 'New Game' }).click();
+  await page.getByRole('button', { name: 'Change puzzle type' }).click();
   await expect(page.getByText('Choose Your Puzzle')).toBeVisible();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
   await expect(page.getByText('Select Difficulty')).toBeVisible();
   await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Start puzzle' }).click();
 
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 });
@@ -25,9 +27,11 @@ test('ultimate UI: free play creates a resumable in-progress save', async ({ pag
   await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
 
   // Start a game
-  await page.getByRole('button', { name: 'Free Play play' }).click();
+  await page.getByRole('button', { name: 'New Game' }).click();
+  await page.getByRole('button', { name: 'Change puzzle type' }).click();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
   await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Start puzzle' }).click();
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
   // Give autosave a moment to persist.
@@ -36,12 +40,15 @@ test('ultimate UI: free play creates a resumable in-progress save', async ({ pag
   // Reload and ensure Resume is available.
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
-  const resume = page.getByRole('button', { name: 'Free Play resume' });
+  const resume = page.getByRole('button', { name: 'Continue' });
   await expect(resume).toBeVisible();
 
-  // Regression guard: hovering Resume should not crash (tooltip uses a portal on web).
+  // Hovering Continue must leave the game summary visible.
   await resume.hover();
-  await expect(page.getByText('Game in Progress')).toBeVisible();
+  const summary = page.getByTestId('free-play-summary');
+  await expect(summary).toBeInViewport({ ratio: 1 });
+  await expect(summary).toContainText('Classic');
+  await expect(summary).toContainText(/Skilled · 0 of \d+ filled/);
 });
 
 test('ultimate UI: in-game menu opens and shows main sections', async ({ page }) => {
@@ -52,9 +59,11 @@ test('ultimate UI: in-game menu opens and shows main sections', async ({ page })
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Free Play play' }).click();
+  await page.getByRole('button', { name: 'New Game' }).click();
+  await page.getByRole('button', { name: 'Change puzzle type' }).click();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
   await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Start puzzle' }).click();
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
   // Open in-game menu (header button)
@@ -103,15 +112,15 @@ test('ultimate UI: zen mode hides header status (Make parity)', async ({ page })
 
   // Zen is chosen as a mode in Free Play setup (it is no longer a Settings
   // switch), so pick it on the way into the game.
-  await page.getByRole('button', { name: 'Free Play play' }).click();
+  await page.getByRole('button', { name: 'New Game' }).click();
+  await page.getByRole('button', { name: 'Change puzzle type' }).click();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
-  await page.getByRole('button', { name: 'Mode Zen' }).click();
+  await page.getByRole('switch', { name: 'Zen mode' }).click();
   await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Start puzzle' }).click();
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
   // Header status rows should be hidden in Zen mode.
   await expect(page.getByText('Mistakes')).toHaveCount(0);
   await expect(page.getByText('Time')).toHaveCount(0);
 });
-
-

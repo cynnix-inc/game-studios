@@ -40,6 +40,17 @@ describe('daily payload validation', () => {
     expect(assertDailyManifest(manifest)).toEqual(manifest);
   });
 
+  test('retains certified levels and ignores unsupported display metadata independently', () => {
+    const entries = [
+      { date_key: '2026-07-06', url: 'daily/2026-07-06.json', difficulty: 'fiendish' },
+      { date_key: '2026-07-07', url: 'daily/2026-07-07.json', difficulty: 'unknown' },
+      { date_key: '2026-07-08', url: 'daily/2026-07-08.json' },
+    ];
+    const parsed = assertDailyManifest({ schema_version: 1, entries });
+    expect(parsed.entries.map(entry => entry.difficulty)).toEqual(['fiendish', undefined, undefined]);
+    expect(parsed.entries.map(entry => entry.url)).toEqual(entries.map(entry => entry.url));
+  });
+
   test('rejects a manifest with invalid date_key', () => {
     const bad = { schema_version: 1, entries: [{ date_key: '2025-1-2', url: 'x' }] };
     expect(() => assertDailyManifest(bad)).toThrow(/date_key/i);

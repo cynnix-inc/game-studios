@@ -1,14 +1,21 @@
 import { useSettingsStore } from '../../state/useSettingsStore';
+import { setAccountOwner } from '../accountScope';
+jest.mock('@cynnix-studios/game-foundation', () => ({
+  createSaveService: () => ({ local: { read: async () => null } }),
+}));
 
 jest.mock('../sync', () => ({
   pullSave: jest.fn(async () => ({ ok: true, data: null })),
   pushSave: jest.fn(async () => ({ ok: true, applied: false, reason: 'not_configured' })),
 }));
 
-import { syncSettingsOnce } from '../settings';
+import { loadLocalSettings, syncSettingsOnce } from '../settings';
+import { pushSave } from '../sync';
 
 describe('syncSettingsOnce', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    setAccountOwner('player-a');
+    await loadLocalSettings();
     useSettingsStore.setState({
       settings: {
         schemaVersion: 1,
@@ -25,6 +32,7 @@ describe('syncSettingsOnce', () => {
 
   test('when pushSave is not_configured, syncStatus returns to idle (not ok)', async () => {
     await syncSettingsOnce();
+    expect(pushSave).toHaveBeenCalledWith('settings', expect.objectContaining({ updatedAtMs: 1 }), 'player-a');
     const s = useSettingsStore.getState();
     expect(s.syncStatus).toBe('idle');
     expect(s.lastError).toBeNull();

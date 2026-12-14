@@ -1,4 +1,4 @@
-import { createTypedSupabaseClient } from '@cynnix-studios/supabase';
+import { createTypedSupabaseClient, getSupabasePublicEnv } from '@cynnix-studios/supabase';
 import {
   foldMovesToState,
   makeDailyPuzzleKey,
@@ -12,7 +12,8 @@ import {
 import { fetchWithTimeout } from '@cynnix-studios/game-foundation';
 
 import { usePlayerStore } from '../state/usePlayerStore';
-import { getAccessToken } from './auth';
+import { getAccessToken, getStoredAccessSession } from './auth';
+import { activeAccountId } from './accountScope';
 
 const GAME_KEY = 'sudoku';
 
@@ -120,7 +121,35 @@ export type SyncResult =
   | { ok: true; applied: false; reason: 'not_authenticated' | 'missing_device_id' | 'no_puzzle' | 'not_configured' }
   | { ok: false; error: { code: string; message: string } };
 
-export async function pullSave(slot: string): Promise<{ ok: true; data: unknown | null } | { ok: false; error: { code: string; message: string } }> {
+type PullResult = { ok: true; data: unknown | null } | { ok: false; error: { code: string; message: string } };
+
+async function tokenForOwner(owner: string) {
+  const session = await getStoredAccessSession();
+  return session?.userId === owner && activeAccountId() === owner ? session.token : null;
+}
+
+export async function pullSave(slot: string, owner?: string): Promise<PullResult> {
+  if (owner !== undefined) {
+    // Bind the request to the verified token. A shared client's next request could
+    // otherwise pick up a different session while the account switch is underway.
+    const token = await tokenForOwner(owner);
+    const unauthorized = { ok: false, error: { code: 'not_authenticated', message: 'Account changed' } } as const;
+    if (!token || owner !== activeAccountId()) return unauthorized;
+    try {
+      const { url, anonKey } = getSupabasePublicEnv();
+      const query = new URLSearchParams({ select: 'data', game_key: 'eq.' + GAME_KEY, slot: 'eq.' + slot });
+      const response = await fetchWithTimeout(url.replace(/\/$/, '') + '/rest/v1/saves?' + query.toString(), {
+        method: 'GET', headers: { apikey: anonKey, authorization: 'Bearer ' + token },
+      }, { timeoutMs: 10_000, maxAttempts: 1, idempotent: true });
+      if (!response.ok) throw new Error('Read failed');
+      const rows: unknown = await response.json();
+      if (owner !== activeAccountId()) return unauthorized;
+      if (!Array.isArray(rows) || rows.length > 1 || (rows.length && rows[0]?.data == null)) throw new Error('Invalid save');
+      return { ok: true, data: rows[0]?.data ?? null };
+    } catch {
+      return { ok: false, error: { code: 'pull_failed', message: 'Failed to pull remote save' } };
+    }
+  }
   // Ensure supabase is configured and the user is authenticated for RLS read.
   const token = await getAccessToken();
   if (!token) return { ok: false, error: { code: 'not_authenticated', message: 'Not signed in' } };
@@ -137,12 +166,12 @@ export async function pullSave(slot: string): Promise<{ ok: true; data: unknown 
   return { ok: true, data: (data?.data as unknown) ?? null };
 }
 
-export async function pushSave(slot: string, data: unknown): Promise<SyncResult> {
+export async function pushSave(slot: string, data: unknown, owner?: string): Promise<SyncResult> {
   const base = process.env.EXPO_PUBLIC_SUPABASE_FUNCTIONS_URL;
   if (!base) return { ok: true, applied: false, reason: 'not_configured' };
 
-  const token = await getAccessToken();
-  if (!token) return { ok: true, applied: false, reason: 'not_authenticated' };
+  const token = owner === undefined ? await getAccessToken() : await tokenForOwner(owner);
+  if (!token || (owner !== undefined && activeAccountId() !== owner)) return { ok: true, applied: false, reason: 'not_authenticated' };
 
   const payload = {
     game_key: GAME_KEY,
@@ -165,6 +194,7 @@ export async function pushSave(slot: string, data: unknown): Promise<SyncResult>
       { timeoutMs: 10_000, maxAttempts: 3, idempotent: true },
     );
 
+    if (owner !== undefined && activeAccountId() !== owner) return { ok: true, applied: false, reason: 'not_authenticated' };
     if (!res.ok) {
       const status = res.status;
       let detail: string | null = null;

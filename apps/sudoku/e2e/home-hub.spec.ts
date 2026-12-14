@@ -9,36 +9,45 @@ test('home: renders Make menu and navigates within the new screen state machine'
   // Account control (unauthenticated path)
   await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible();
 
-  // Daily challenge card + actions
+  // Today's puzzle and the archive each have one destination.
   await expect(page.getByText('Daily Challenge')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Daily play' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Daily calendar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Daily Challenge' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Archive' })).toBeVisible();
 
-  // Free Play card + actions
-  await expect(page.getByText('Free Play')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Free Play setup' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Free Play play' })).toBeVisible();
+  // Only one chooser on first launch. No fake save or extra sign-in banner.
+  await expect(page.getByText('Choose a puzzle to begin.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Saved games' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New Game' })).toHaveText('New Game');
 
-  // Icon tiles
-  await expect(page.getByRole('button', { name: 'Leaderboard' })).toBeVisible();
+  // Named navigation links
+  await expect(page.getByRole('button', { name: 'Rankings' })).toHaveText('Rankings');
   await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Stats' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Progress' })).toHaveText('Progress');
+  await expect(page.getByRole('button', { name: 'Archive' })).toHaveText('Archive');
 
   // Navigation: Free Play -> difficulty -> game
-  await page.getByRole('button', { name: 'Free Play play' }).click();
+  await page.getByRole('button', { name: 'New Game' }).click();
+  await page.getByRole('button', { name: 'Change puzzle type' }).click();
   await expect(page.getByText('Choose Your Puzzle')).toBeVisible();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
   await expect(page.getByText('Select Difficulty')).toBeVisible();
   await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Start puzzle' }).click();
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
   // Exit back to menu using in-game menu
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('button', { name: 'Exit' }).click();
   await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveText('Continue');
+  await expect(page.getByTestId('free-play-summary')).toContainText('Classic');
+  await expect(page.getByTestId('free-play-summary')).toContainText('Skilled · 0 of');
+  await expect(page.getByRole('button', { name: 'New Game' })).toHaveText('New Game');
+  await expect(page.getByRole('button', { name: 'Saved games' })).toHaveCount(0);
 
   // Navigation: Daily Challenge -> daily challenges screen (calendar button)
-  await page.getByRole('button', { name: 'Daily calendar' }).click();
+  await page.getByRole('button', { name: 'Archive' }).click();
   await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
   // The calendar is the hero now (This Week strip removed); today is pre-selected
   // so the single Play button reads 'Play today' on a fresh profile.
@@ -46,7 +55,7 @@ test('home: renders Make menu and navigates within the new screen state machine'
 
   // Navigation: Leaderboard and Settings
   await page.goto('/');
-  await page.getByRole('button', { name: 'Leaderboard' }).click();
+  await page.getByRole('button', { name: 'Rankings' }).click();
   await expect(page.getByText('Leaderboard', { exact: true })).toBeVisible();
 
   await page.goto('/');
@@ -54,7 +63,25 @@ test('home: renders Make menu and navigates within the new screen state machine'
   await expect(page.getByText('Settings', { exact: true })).toBeVisible();
 });
 
-// The 'journey buttons are disabled (coming soon)' test was removed with the
-// Journey card itself: a COMING SOON card with disabled buttons was vaporware
-// (owner ruling 2026-08-06). The concept lives on in the plan as the technique
-// campaign; a test returns when there is a real screen to drive.
+test('home: a remembered setup starts immediately and still allows choosing another puzzle', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('lastFreePlaySetup', JSON.stringify({ variantId: 'sudoku-x', difficulty: 'novice' }));
+  });
+  await page.goto('/');
+  const summary = page.getByTestId('free-play-summary');
+  await expect(summary).toContainText('Sudoku X');
+  await expect(summary).toContainText('Novice');
+  await expect(summary).not.toContainText('filled');
+  await expect(page.getByRole('button', { name: 'Saved games' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'New Game' }).click();
+  await page.getByRole('button', { name: 'Change puzzle type' }).click();
+  await expect(page.getByText('Choose Your Puzzle')).toBeVisible();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(page.getByText('Select Difficulty')).toBeVisible();
+  await page.getByRole('button', { name: 'Back' }).click();
+  const quick = page.getByRole('button', { name: 'Play again' });
+  await expect(quick).toHaveText('Play again');
+  await quick.click();
+  await expect(page.getByLabel('Sudoku X grid')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Cell row .*diagonal/ })).toHaveCount(17);
+});

@@ -8,18 +8,21 @@ import {
   TIER_SIGNATURE_TECHNIQUES,
   type Difficulty,
   type FreePlayPackV1,
-} from '@cynnix-studios/sudoku-core';
+} from '../packages/sudoku-core/src/index';
 
 /**
- * Builds the bundled Free Play packs.
+ * Builds the bundled Free Play packs, or a fresh set of same-origin web refills.
  *
  * Run: `pnpm gen:freeplay-packs`. On a machine where corepack is broken (see
  * CLAUDE.md), the equivalent from the repo root is:
  *
- *   NODE_PATH=apps/sudoku/node_modules ./node_modules/.bin/tsx \
- *     scripts/generate-freeplay-packs.ts
+ *   ./node_modules/.bin/tsx scripts/generate-freeplay-packs.ts
  *
- * (the workspace root has no link to `@cynnix-studios/sudoku-core`; the app does).
+ * For the public refill packs, append `--refill refill-v1 --count 40`. Use a new
+ * version for each new set. It determines the seeds, IDs and cacheable URLs.
+ * The manifest is switched only after all six packs pass the same checks as
+ * bundled puzzles, so an interrupted run leaves the previous set usable.
+ *
  * Takes about 90s for the default 20 puzzles per tier, almost all of it Expert.
  *
  * Every puzzle written here is certified by the technique solver at the pack's
@@ -77,6 +80,7 @@ type Args = {
   /** Brute-force search-tree budget per puzzle (see `searchNodes`). 0 disables. */
   maxSearchNodes: number;
   difficulties: Difficulty[] | null;
+  refill: boolean;
 };
 
 const ALL_DIFFICULTIES: readonly Difficulty[] = [
@@ -110,10 +114,19 @@ function parseArgs(argv: string[]): Args {
     maxCandidates: 400,
     maxSearchNodes: 2_000,
     difficulties: null,
+    refill: false,
   };
 
+  let refillVersion: string | undefined;
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
+    if (a === '--refill') {
+      refillVersion = argv[++i];
+      if (!refillVersion || !/^[a-z0-9][a-z0-9_-]*$/i.test(refillVersion)) {
+        throw new Error('--refill requires a version, for example refill-v1');
+      }
+      continue;
+    }
     if (a === '--out' || a === '--outDir') {
       out.outDir = argv[++i] ?? out.outDir;
       continue;
@@ -160,6 +173,13 @@ function parseArgs(argv: string[]): Args {
     }
   }
 
+  if (refillVersion) {
+    if (out.difficulties) throw new Error('A web refill must include all six difficulties.');
+    out.refill = true;
+    out.version = out.prefix = refillVersion;
+    out.seedNamespace = refillVersion;
+    out.outDir = path.join('apps/sudoku/public/puzzles/freeplay', refillVersion);
+  }
   return out;
 }
 
@@ -331,7 +351,6 @@ async function existingBytes(outDirAbs: string, difficulty: Difficulty): Promise
 }
 
 function log(line: string): void {
-  // eslint-disable-next-line no-console
   console.log(line);
 }
 
@@ -466,6 +485,10 @@ async function main() {
     );
   }
 
+  if (args.refill) {
+    const packs = Object.fromEntries(diffs.map((d) => [d, { version: args.version, url: `${args.version}/${d}.json` }]));
+    await fs.writeFile(path.join(outDirAbs, '..', 'manifest.json'), JSON.stringify({ schema_version: 1, packs }, null, 2) + '\n');
+  }
   log('');
   log(`[freeplay-packs] wrote ${diffs.length} pack(s) to ${outDirAbs} (version=${args.version}, seeds=${namespace}:<tier>:<n>)`);
   log('');

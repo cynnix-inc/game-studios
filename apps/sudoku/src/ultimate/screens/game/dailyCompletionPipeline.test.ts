@@ -26,7 +26,7 @@ function makeDeps(overrides: Partial<DailyCompletionDeps> = {}) {
     }),
     flushPendingDailySubmissions: jest.fn(async () => {
       calls.push('flush');
-      return { ok: true, flushed: 1 };
+      return { ok: true, flushed: 1, deliveries: new Map([[args.clientSubmissionId, 'ranked' as const]]) };
     }),
     canSubmitNow: jest.fn(() => true),
     ...overrides,
@@ -62,7 +62,7 @@ describe('runDailyCompletion (F32): the ranked score is queued before anything c
   });
 
   it('keeps the submission queued when delivery fails', async () => {
-    const { deps } = makeDeps({ flushPendingDailySubmissions: jest.fn(async () => ({ ok: false, flushed: 0 })) });
+    const { deps } = makeDeps({ flushPendingDailySubmissions: jest.fn(async () => ({ ok: false, flushed: 0, deliveries: new Map() })) });
 
     const res = await runDailyCompletion(deps, args);
 
@@ -99,7 +99,14 @@ describe('runDailyCompletion (F34): failures are reported, never thrown', () => 
     await expect(runDailyCompletion(deps, args)).resolves.toEqual({ status: 'error', error: boom });
   });
 
-  it('returns an error outcome when the submission pipeline throws', async () => {
+  it('reports a failed write before claiming a score was queued', async () => {
+    const boom = new Error('storage full');
+    const { deps } = makeDeps({ enqueuePendingDailySubmission: async () => { throw boom; } });
+    await expect(runDailyCompletion(deps, args)).resolves.toEqual({ status: 'error', error: boom });
+    expect(deps.markDailyCompleted).not.toHaveBeenCalled();
+  });
+
+  it('keeps the durable score queued when the network call throws', async () => {
     const boom = new Error('auth exploded');
     const { deps } = makeDeps({
       flushPendingDailySubmissions: jest.fn(async () => {
@@ -107,6 +114,28 @@ describe('runDailyCompletion (F34): failures are reported, never thrown', () => 
       }),
     });
 
-    await expect(runDailyCompletion(deps, args)).resolves.toEqual({ status: 'error', error: boom });
+    await expect(runDailyCompletion(deps, args)).resolves.toEqual({ status: 'queued' });
+    expect(deps.markDailyCompleted).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not attribute another score in the queue to this puzzle', async () => {
+    const { deps } = makeDeps({
+      flushPendingDailySubmissions: async () => ({ ok: true, flushed: 1, deliveries: new Map([['different', 'ranked']]) }),
+    });
+    await expect(runDailyCompletion(deps, args)).resolves.toEqual({ status: 'queued' });
+  });
+
+  it.each(['replay', 'unconfirmed', 'rejected'] as const)('shows the server outcome for this submission (%s)', async (status) => {
+    const { deps } = makeDeps({
+      flushPendingDailySubmissions: async () => ({ ok: true, flushed: 1, deliveries: new Map([[args.clientSubmissionId, status]]) }),
+    });
+    await expect(runDailyCompletion(deps, args)).resolves.toEqual({ status });
+  });
+
+  it('records an archive completion without attempting to submit it', async () => {
+    const { deps } = makeDeps({ enqueuePendingDailySubmission: async () => false });
+    await expect(runDailyCompletion(deps, args)).resolves.toEqual({ status: 'practice' });
+    expect(deps.markDailyCompleted).toHaveBeenCalledTimes(1);
+    expect(deps.flushPendingDailySubmissions).not.toHaveBeenCalled();
   });
 });

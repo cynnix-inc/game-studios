@@ -1,36 +1,113 @@
 import React from 'react';
-import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
-import { ArrowLeft } from 'lucide-react-native';
+import { Platform, Pressable, ScrollView, useWindowDimensions, View, type PressableProps } from 'react-native';
+import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 
-import { theme } from '@cynnix-studios/ui';
-
-import { MakeCard } from '../../components/make/MakeCard';
+import { MakeButton } from '../../components/make/MakeButton';
 import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
-import { MakeButton } from '../../components/make/MakeButton';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
-import { VARIANT_DEFINITIONS, type UltimateVariant, type VariantDefinition } from '../variants';
+import { VARIANT_DEFINITIONS, type UltimateVariant } from '../variants';
+import type { PlayVariant } from './game/variantRules';
 
-const USAGE_KEY = 'variantUsageStats'; // Keep Make parity.
+export const playable = Object.values(VARIANT_DEFINITIONS)
+  .filter((variant) => !variant.comingSoon)
+  .sort((a, b) => a.popularityRank - b.popularityRank);
 
-function readUsageStatsWeb(): Partial<Record<UltimateVariant, number>> {
-  try {
-    const raw = window.localStorage.getItem(USAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') return {};
-    return parsed as Partial<Record<UltimateVariant, number>>;
-  } catch {
-    return {};
-  }
+// Keep both halves of the Killer and Even/Odd rules visible before the player commits.
+export const rules: Partial<Record<UltimateVariant, string>> = {
+  classic: 'Use 1–9 once per row, column and box.',
+  'sudoku-x': 'Both long diagonals also use 1–9.',
+  killer: 'Match each cage total without repeats.',
+  'even-odd': 'Circled cells are even. The rest are odd.',
+  windoku: 'Four shaded boxes also use 1–9.',
+} satisfies Record<PlayVariant, string>;
+
+export function puzzleName(variant: UltimateVariant) {
+  return VARIANT_DEFINITIONS[variant].name.replace(/ Sudoku$/, '');
 }
 
-function writeUsageStatsWeb(stats: Partial<Record<UltimateVariant, number>>) {
-  try {
-    window.localStorage.setItem(USAGE_KEY, JSON.stringify(stats));
-  } catch {
-    // ignore
-  }
+// The two steps share one column. Let the whole screen scroll on short devices or with larger text.
+export function FreePlayStep({
+  title,
+  heading,
+  onBack,
+  children,
+  footer,
+}: {
+  title: string;
+  heading: string;
+  onBack: () => void;
+  children: React.ReactNode;
+  footer: React.ReactNode;
+}) {
+  const { theme } = useMakeTheme();
+  const { width, height } = useWindowDimensions();
+  const compact = height < 740;
+  return (
+    <MakeScreen scroll={false} style={{ padding: 0 }}>
+      <ScrollView
+        contentContainerStyle={{
+          flexGrow: 1,
+          paddingHorizontal: width < 375 ? 16 : 24,
+          paddingVertical: compact ? 12 : 24,
+          alignItems: 'center',
+        }}
+      >
+        <View style={{ width: '100%', maxWidth: 500, flexGrow: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <MakeButton
+              title=""
+              variant="ghost"
+              elevation="flat"
+              accessibilityLabel="Back"
+              leftIcon={<ChevronLeft width={22} height={22} color={theme.text.primary} />}
+              contentStyle={{ minHeight: 46, minWidth: 46 }}
+              onPress={onBack}
+            />
+            <MakeText weight="semibold" style={{ flex: 1, fontSize: 18, textAlign: 'center' }}>
+              {title}
+            </MakeText>
+            <View style={{ width: 46 }} />
+          </View>
+          <MakeText
+            accessibilityRole="header"
+            weight="bold"
+            style={{
+              fontSize: width >= 768 ? 32 : 28,
+              letterSpacing: -0.9,
+              marginTop: compact ? 16 : 36,
+              marginBottom: compact ? 14 : 26,
+            }}
+          >
+            {heading}
+          </MakeText>
+          {children}
+          <View style={{ flexGrow: 1, minHeight: compact ? 16 : 24, maxHeight: 160 }} />
+          {footer}
+        </View>
+      </ScrollView>
+    </MakeScreen>
+  );
+}
+
+export function FreePlayRow({ minHeight, divider = true, ...props }: PressableProps & { minHeight: number; divider?: boolean }) {
+  const { theme } = useMakeTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      {...props}
+      style={(state) => ({
+        minHeight,
+        paddingVertical: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        borderTopWidth: divider ? 1 : 0,
+        borderColor: theme.card.border,
+        backgroundColor: state.pressed || ('hovered' in state && state.hovered) ? theme.card.hoverBackground : 'transparent',
+      })}
+    />
+  );
 }
 
 export function UltimateVariantSelectScreen({
@@ -40,156 +117,40 @@ export function UltimateVariantSelectScreen({
   onBack: () => void;
   onSelectVariant: (variant: UltimateVariant) => void;
 }) {
-  const { width } = useWindowDimensions();
-  const isMd = width >= 768;
-  const { theme: makeTheme } = useMakeTheme();
-
-  const [usageStats, setUsageStats] = React.useState<Partial<Record<UltimateVariant, number>>>(() => ({}));
-
-  React.useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    setUsageStats(readUsageStatsWeb());
-  }, []);
-
-  const handleSelectVariant = React.useCallback(
-    (variant: UltimateVariant) => {
-      const def = VARIANT_DEFINITIONS[variant];
-      if (def.comingSoon) return;
-
-      // Best-effort web persistence (Make behavior).
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const next: Partial<Record<UltimateVariant, number>> = {
-          ...usageStats,
-          [variant]: (usageStats[variant] ?? 0) + 1,
-        };
-        setUsageStats(next);
-        writeUsageStatsWeb(next);
-      }
-
-      onSelectVariant(variant);
-    },
-    [onSelectVariant, usageStats],
-  );
-
-  // Cards are built from the definitions, so a variant appears here the moment it is genuinely
-  // playable and never before. `comingSoon` is the single switch.
-  const playable = React.useMemo(
-    () =>
-      (Object.values(VARIANT_DEFINITIONS) as VariantDefinition[])
-        .filter((d) => !d.comingSoon)
-        .sort((a, b) => a.popularityRank - b.popularityRank),
-    [],
-  );
-
-  const upcomingLabel = React.useMemo(() => {
-    const names = (Object.values(VARIANT_DEFINITIONS) as VariantDefinition[])
-      .filter((d) => d.comingSoon)
-      .sort((a, b) => a.popularityRank - b.popularityRank)
-      .map((d) => d.name.replace(/ Sudoku$/, ''));
-    if (names.length === 0) return null;
-    return `${names.slice(0, 2).join(' · ')}${names.length > 2 ? ' · more' : ''}`;
-  }, []);
+  const { theme } = useMakeTheme();
+  const { height } = useWindowDimensions();
 
   return (
-    <MakeScreen style={{ padding: isMd ? 32 : 16 }} scroll={false}>
-      <View style={{ flex: 1, width: '100%', maxWidth: 672, alignSelf: 'center' }}>
-        {/* Header */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: isMd ? 24 : 16 }}>
-          <MakeButton
-            accessibilityLabel="Back"
-            title="Back"
-            variant="ghost"
-            elevation="flat"
-            onPress={onBack}
-            leftIcon={<ArrowLeft width={20} height={20} color={makeTheme.text.primary} />}
-            contentStyle={{ paddingVertical: 10, paddingHorizontal: 12 }}
-          />
-          <View style={{ flexShrink: 1 }}>
-            <MakeText weight="bold" style={{ fontSize: isMd ? 26 : 22 }}>
-              Choose Your Puzzle
-            </MakeText>
-            <MakeText tone="secondary" style={{ fontSize: 14 }}>
-              Select a sudoku variant to play
-            </MakeText>
-          </View>
-        </View>
-
-        {/* One card per playable variant. */}
-        <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: theme.spacing.md }}>
-          {playable.map((def) => {
-            const plays = usageStats[def.id] ?? 0;
-            return (
-              <MakeCard key={def.id} style={{ borderRadius: 16 }}>
-                <View style={{ padding: isMd ? 24 : 16, gap: 14 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
-                    <MakeText style={{ fontSize: isMd ? 34 : 28 }}>{def.icon}</MakeText>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <MakeText weight="bold" style={{ fontSize: isMd ? 22 : 18 }}>
-                        {def.name}
-                      </MakeText>
-                      <MakeText tone="secondary" style={{ fontSize: 13, marginTop: 2 }}>
-                        {def.shortDescription}
-                      </MakeText>
-                    </View>
-                    {plays > 0 ? (
-                      <View
-                        style={{
-                          borderRadius: 8,
-                          paddingHorizontal: 8,
-                          paddingVertical: 3,
-                          backgroundColor: makeTheme.button.secondaryBackground,
-                          borderWidth: 1,
-                          borderColor: makeTheme.card.border,
-                        }}
-                      >
-                        <MakeText style={{ fontSize: 11, fontVariant: ['tabular-nums'] }}>{plays}x</MakeText>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  <MakeText tone="muted" style={{ fontSize: 13, lineHeight: 18 }}>
-                    {def.description}
-                  </MakeText>
-
-                  <MakeButton
-                    title="Play"
-                    accessibilityLabel={`Play ${def.name}`}
-                    elevation="flat"
-                    radius={12}
-                    onPress={() => handleSelectVariant(def.id)}
-                    contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 18 }}
-                  />
-                </View>
-              </MakeCard>
-            );
-          })}
-
-          {/* Compact teaser for future variants (no placeholder card wall). */}
-          {upcomingLabel ? (
-            <View
-              style={{
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: makeTheme.card.border,
-                paddingVertical: 10,
-                paddingHorizontal: 14,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 6,
-              }}
-            >
-              <MakeText tone="secondary" style={{ fontSize: 13 }} weight="medium">
-                More variants coming
+    <FreePlayStep
+      title="New game"
+      heading="Choose Your Puzzle"
+      onBack={onBack}
+      footer={<MakeText tone="secondary" style={{ fontSize: 14 }}>Next, choose your difficulty.</MakeText>}
+    >
+      {playable.map(({ id, name, shortDescription }) => {
+        const rule = rules[id] ?? shortDescription;
+        const ruleId = `rule-${id}`;
+        return (
+          <FreePlayRow
+            key={id}
+            minHeight={height < 740 ? 72 : 86}
+            accessibilityLabel={`Play ${name}`}
+            accessibilityHint={rule}
+            {...(Platform.OS === 'web' ? { 'aria-describedby': ruleId } : null)}
+            onPress={() => onSelectVariant(id)}
+          >
+            <View style={{ flex: 1, gap: 4 }}>
+              <MakeText weight="semibold" style={{ fontSize: 17 }}>
+                {puzzleName(id)}
               </MakeText>
-              <MakeText tone="muted" style={{ fontSize: 12 }}>
-                {upcomingLabel}
+              <MakeText nativeID={ruleId} tone="secondary" style={{ fontSize: 14, lineHeight: 20 }}>
+                {rule}
               </MakeText>
             </View>
-          ) : null}
-        </ScrollView>
-      </View>
-    </MakeScreen>
+            <ChevronRight width={19} height={19} color={theme.text.secondary} />
+          </FreePlayRow>
+        );
+      })}
+    </FreePlayStep>
   );
 }

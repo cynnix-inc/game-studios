@@ -1,103 +1,66 @@
-/**
- * Real achievements — storage + evaluation service.
- *
- * Local-only in v1 (not cloud-synced; it can ride the stats sync slot later). Unlock
- * timestamps live in their own save slot so they survive independently of the data that
- * proved them (stats are cleared on sign-out; an earned badge stays earned on this device).
- *
- * INTEGRATION POINT (win-time, for the toast): right after a run completes, call
- *
- *   const { newlyUnlocked } = await refreshAchievements({ runFacts: { ... } });
- *
- * with the per-run facts already available at the completion call site
- * (mode/variantId/difficulty/mistakesCount/hintsUsedCount/completedAtMs/dailyDateKey).
- * `newlyUnlocked` is exactly the list to toast. ProfileScreen already calls
- * `refreshAchievements()` with no arguments on open (lazy evaluation), so the win-time
- * hookup is a single call-site addition — no signature changes needed anywhere.
- */
-
-import { createSaveService } from '@cynnix-studios/game-foundation';
-
+import { activeAccountId } from './accountScope';
 import {
-  emptyAchievementsState,
-  evaluateAchievements,
-  mergeUnlocks,
-  parseAchievementsState,
-  type AchievementsStateV1,
-  type CompletedRunFacts,
-  type ProvableUnlock,
+  ALL_AWARDS, emptyAchievementsState, type AchievementsStateV1,
+  type CompletedRunFacts, type ProvableUnlock,
 } from './achievementsModel';
-import { readDailyCompletionIndex, type DailyCompletionIndexV1 } from './dailyCompletion';
+import { readDailyCompletionIndex } from './dailyCompletion';
+import { readProgressData, retainUnsavedRun, updateProgress } from './progression';
+import { emptyProgress, includeCalendar, includePriorStats, includeRun, rewardMessage, type ProgressData } from './progressionModel';
 import { loadLocalStats } from './stats';
-import type { SudokuStatsV3 } from './statsModel';
 
-const GAME_KEY = 'sudoku';
-const SLOT = 'achievements_v1';
-
-const saveService = createSaveService();
-
-/** Never throws: a corrupt or unreadable slot degrades to "nothing unlocked yet". */
 export async function readAchievementsState(): Promise<AchievementsStateV1> {
   try {
-    const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, SLOT);
-    return parseAchievementsState(saved?.data) ?? emptyAchievementsState();
+    return (await readProgressData()).badges;
   } catch {
     return emptyAchievementsState();
   }
 }
 
 export type AchievementsRefreshResult = {
-  /** Post-merge state: everything unlocked, including this refresh's additions. */
   state: AchievementsStateV1;
-  /** Unlocks first proven by THIS refresh — the win-time caller's toast list. */
+  progress: ProgressData;
   newlyUnlocked: ProvableUnlock[];
+  rewardSummary: string | null;
+  saved: boolean;
 };
 
-/**
- * Read current data, compute newly-provable unlocks, persist them, return them.
- * Never throws; every failure path degrades to evaluating whatever could be read.
- */
+/** Capture ownership at the completion call, before any asynchronous reads. */
 export async function refreshAchievements(opts?: {
   runFacts?: CompletedRunFacts;
   nowMs?: number;
 }): Promise<AchievementsRefreshResult> {
-  const state = await readAchievementsState();
-
-  let stats: SudokuStatsV3 | null = null;
+  const owner = activeAccountId();
+  const run = opts?.runFacts;
+  const nowMs = opts?.nowMs ?? run?.completedAtMs ?? Date.now();
+  const warning = 'Progress not saved. Open Your Stats to retry.';
   try {
-    stats = await loadLocalStats();
-  } catch {
-    stats = null;
-  }
-
-  let dailyIndex: DailyCompletionIndexV1 | null = null;
-  try {
-    dailyIndex = await readDailyCompletionIndex();
-  } catch {
-    dailyIndex = null;
-  }
-
-  let provable: ProvableUnlock[] = [];
-  try {
-    provable = evaluateAchievements({
-      nowMs: opts?.nowMs ?? Date.now(),
-      stats,
-      dailyIndex,
-      runFacts: opts?.runFacts ?? null,
+    const { before, after, saved } = await updateProgress(owner, async data => {
+      // Account history is imported separately, from pre-upgrade server evidence only.
+      // Snapshot the old guest totals once, before fresh v2 completions increase them.
+      if (!owner && !data.guestBaseline) {
+        if (run) data.guestBaseline = true;
+        else {
+          const stats = await loadLocalStats(null).catch(() => null);
+          if (stats) {
+            includePriorStats(data, stats, nowMs);
+            data.guestBaseline = true;
+          }
+        }
+      }
+      const calendar = await readDailyCompletionIndex(owner).catch(() => null);
+      includeCalendar(data, calendar);
+      includeRun(data, run);
+    }, { nowMs, retainOnFailure: true });
+    const newlyUnlocked = ALL_AWARDS.flatMap(({ id }) => {
+      const record = after.badges.unlocked[id];
+      return record && !before.badges.unlocked[id] ? [{ id, unlockedAtMs: record.unlockedAtMs }] : [];
     });
+    return {
+      state: after.badges, progress: after, saved, newlyUnlocked,
+      rewardSummary: saved ? rewardMessage(before, after, nowMs) : warning,
+    };
   } catch {
-    // Malformed inputs must never break the Profile screen (or, later, the win flow).
-    provable = [];
+    if (run) retainUnsavedRun(owner, run);
+    return { state: emptyAchievementsState(), progress: emptyProgress(), saved: false, newlyUnlocked: [], rewardSummary: warning };
   }
-
-  const { next, newlyUnlocked } = mergeUnlocks(state, provable);
-  if (newlyUnlocked.length > 0) {
-    try {
-      await saveService.local.write({ gameKey: GAME_KEY, slot: SLOT, data: next });
-    } catch {
-      // Storage full/blocked: show this session's computed unlocks anyway; they are
-      // re-derived from the same evidence on the next refresh.
-    }
-  }
-  return { state: next, newlyUnlocked };
 }

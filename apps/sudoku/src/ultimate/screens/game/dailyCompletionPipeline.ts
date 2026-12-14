@@ -1,4 +1,5 @@
 import type { HintType } from '@cynnix-studios/sudoku-core';
+import type { FlushReport } from '../../../services/leaderboard';
 
 /**
  * What happens after a daily puzzle is solved: record the completion locally and get the ranked
@@ -35,7 +36,7 @@ export type DailyCompletionDeps = {
   }) => Promise<void>;
   enqueuePendingDailySubmission: (submission: DailyCompletionSubmission) => Promise<unknown>;
   /** Attempts delivery of everything queued; queued entries survive failure and are retried later. */
-  flushPendingDailySubmissions: () => Promise<{ ok: boolean; flushed: number }>;
+  flushPendingDailySubmissions: () => Promise<FlushReport>;
   /** False for guests/offline builds: the entry stays queued until sign-in. */
   canSubmitNow: () => boolean;
 };
@@ -53,6 +54,9 @@ export type DailyCompletionArgs = {
 
 export type DailyCompletionOutcome =
   | { status: 'replay' }
+  | { status: 'practice' }
+  | { status: 'rejected' }
+  | { status: 'unconfirmed' }
   | { status: 'submitted' }
   | { status: 'queued' }
   | { status: 'error'; error: unknown };
@@ -73,7 +77,7 @@ export async function runDailyCompletion(deps: DailyCompletionDeps, args: DailyC
     };
 
     // Durable first: from here on the score can always be recovered, even if the app dies.
-    await deps.enqueuePendingDailySubmission(submission);
+    const enqueued = await deps.enqueuePendingDailySubmission(submission);
 
     await deps.markDailyCompleted({
       dateKey: args.dateKey,
@@ -84,12 +88,16 @@ export async function runDailyCompletion(deps: DailyCompletionDeps, args: DailyC
       hintsUsedCount: args.hintsUsedCount,
     });
 
+    if (enqueued === false) return { status: 'practice' };
     if (!deps.canSubmitNow()) return { status: 'queued' };
 
     // The queue is the source of truth: flushing removes entries the server confirmed and keeps the
     // rest for the next attempt. The server de-duplicates on client_submission_id.
-    const res = await deps.flushPendingDailySubmissions();
-    return res.ok && res.flushed > 0 ? { status: 'submitted' } : { status: 'queued' };
+    const res = await deps.flushPendingDailySubmissions().catch(() => null);
+    const delivery = res?.deliveries.get(args.clientSubmissionId);
+    if (delivery === 'ranked') return { status: 'submitted' };
+    if (delivery) return { status: delivery };
+    return { status: 'queued' };
   } catch (error) {
     return { status: 'error', error };
   }

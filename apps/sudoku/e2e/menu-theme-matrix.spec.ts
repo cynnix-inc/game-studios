@@ -4,7 +4,7 @@ import { prepareForVisualSnapshot } from './visual/visualHarness';
 type ThemeType = 'default' | 'light' | 'dark' | 'grayscale' | 'device';
 type DailyStatus = 'play' | 'resume' | 'completed';
 
-const FIXED_TODAY = '2025-01-01';
+const FIXED_TODAY = '2026-08-01';
 
 async function seedMenuState(args: { page: import('@playwright/test').Page; daily: DailyStatus; freeInProgress: boolean }) {
   await args.page.addInitScript(
@@ -22,7 +22,7 @@ async function seedMenuState(args: { page: import('@playwright/test').Page; dail
               gameKey: 'sudoku',
               slot: 'daily:completion_index_v1',
               updatedAtMs: 0,
-              data: { v: 1, byDateKey: { [today]: { completedAtMs: 123 } } },
+              data: { v: 1, byDateKey: { [today]: { completedAtMs: Date.parse(`${today}T11:00:00Z`) } } },
             }),
           );
         } else {
@@ -54,7 +54,7 @@ async function seedMenuState(args: { page: import('@playwright/test').Page; dail
                 mistakes: 1,
                 hintsUsedCount: 0,
                 hintBreakdown: {},
-                runTimer: { startedAtMs: Date.UTC(2025, 0, 1, 12, 0, 0), totalPausedMs: 0, pausedAtMs: Date.UTC(2025, 0, 1, 12, 0, 0) },
+                runTimer: { startedAtMs: Date.UTC(2026, 7, 1, 12, 0, 0), totalPausedMs: 0, pausedAtMs: Date.UTC(2026, 7, 1, 12, 0, 0) },
                 runStatus: 'paused',
               },
             }),
@@ -83,7 +83,7 @@ async function seedMenuState(args: { page: import('@playwright/test').Page; dail
                 mistakes: 2,
                 hintsUsedCount: 1,
                 hintBreakdown: {},
-                runTimer: { startedAtMs: Date.UTC(2025, 0, 1, 11, 40, 0), totalPausedMs: 0, pausedAtMs: Date.UTC(2025, 0, 1, 12, 0, 0) },
+                runTimer: { startedAtMs: Date.UTC(2026, 7, 1, 11, 40, 0), totalPausedMs: 0, pausedAtMs: Date.UTC(2026, 7, 1, 12, 0, 0) },
                 runStatus: 'paused',
                 difficulty: 'skilled',
               },
@@ -114,48 +114,53 @@ async function setTheme(page: import('@playwright/test').Page, theme: ThemeType,
   );
 }
 
-async function expectIconsVisible(page: import('@playwright/test').Page) {
-  // Daily: calendar icon + action button with icon. The action reflects the
-  // card's state, so accept whichever of the three is showing (the Free Play
-  // half below does the same for its own play/resume variants).
-  await expect(page.getByRole('button', { name: 'Daily calendar' })).toBeVisible();
-  const dailyAction = page
-    .getByRole('button', { name: 'Daily play' })
-    .or(page.getByRole('button', { name: 'Daily resume' }))
-    .or(page.getByRole('button', { name: 'Daily completed' }));
-  await expect(dailyAction).toBeVisible();
-  await expect(dailyAction.locator('svg')).toHaveCount(1);
-
-  // Free Play: setup always
-  await expect(page.getByRole('button', { name: 'Free Play setup' })).toBeVisible();
-
-  // Free Play action: either play or resume
-  const freeResume = page.getByRole('button', { name: 'Free Play resume' });
-  const freePlay = page.getByRole('button', { name: 'Free Play play' });
-  const resumeVisible = await freeResume.isVisible().catch(() => false);
-  const playVisible = await freePlay.isVisible().catch(() => false);
-  expect(resumeVisible || playVisible).toBeTruthy();
-  if (resumeVisible) {
-    await expect(freeResume.locator('svg')).toHaveCount(1);
-
-    // Hover tooltip (Make parity): should appear above the resume button and not be clipped.
-    await freeResume.hover();
-    const tipTitle = page.getByText('Game in Progress');
-    await expect(tipTitle).toBeVisible();
-
-    const btnBox = await freeResume.boundingBox();
-    const tipBox = await tipTitle.boundingBox();
-    if (btnBox && tipBox) {
-      // Tooltip should render above the button (allow a tiny tolerance).
-      expect(tipBox.y + tipBox.height).toBeLessThanOrEqual(btnBox.y + 2);
-    }
+async function expectIconsVisible(
+  page: import('@playwright/test').Page,
+  daily: DailyStatus,
+  freeInProgress: boolean,
+) {
+  // A completed Daily leads to the calendar and its first result.
+  const action = page.getByRole('button', { name: { play: 'Daily Challenge', completed: 'Daily solved', resume: 'Resume Daily' }[daily], exact: true });
+  await expect(action).toBeVisible();
+  await expect(action.locator('svg')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^(Daily Challenge|Resume Daily|Daily solved)$/ })).toHaveCount(1);
+  if (daily === 'completed') {
+    await expect(action).toBeEnabled();
+    await expect(action).toContainText('Daily solved');
+  } else {
+    await expect(action).toBeEnabled();
   }
-  if (playVisible) await expect(freePlay).toBeVisible();
+  const primary = page.getByRole('button', { name: freeInProgress ? 'Continue' : 'New Game' });
+  await expect(primary).toBeVisible();
+  await expect(page.getByRole('button', { name: /^New Game$/ })).toHaveCount(1);
+  if (freeInProgress) {
+    await expect(primary).toHaveText('Continue');
+    const start = await page.getByRole('button', { name: 'New Game' }).boundingBox();
+    const dailyBox = await action.boundingBox();
+    expect(start!.y).toBe(dailyBox!.y);
+    expect(start!.x + start!.width).toBeLessThan(dailyBox!.x);
+    expect((await primary.boundingBox())!.y).toBeGreaterThanOrEqual(start!.y + start!.height);
+    await expect(page.getByRole('button', { name: 'New Game' })).toBeVisible();
+    // A persistent summary replaces the hover-only tooltip. It must be
+    // readable before hover as well as after it, including on touch devices.
+    const summary = page.getByTestId('free-play-summary');
+    await expect(summary).toContainText('20 of 81 filled');
+    await expect(summary).toBeInViewport({ ratio: 1 });
+    await primary.hover();
+    await expect(summary).toBeInViewport({ ratio: 1 });
+    const primaryBox = await primary.boundingBox();
+    const summaryBox = await summary.boundingBox();
+    expect(summaryBox!.y + summaryBox!.height).toBeLessThanOrEqual(primaryBox!.y);
+  } else {
+    await expect(primary).toHaveText('New Game');
+    await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+  }
 
-  // Bottom tiles
-  await expect(page.getByRole('button', { name: 'Stats' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Leaderboard' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
+  for (const name of ['Progress', 'Archive', 'Rankings', 'Settings']) {
+    const button = page.getByRole('button', { name });
+    await expect(button).toBeVisible();
+    await expect(button.locator('svg')).toHaveCount(1);
+  }
 }
 
 test.describe('menu: icon states × themes', () => {
@@ -164,7 +169,7 @@ test.describe('menu: icon states × themes', () => {
 
   for (const theme of themes) {
     for (const daily of dailyStates) {
-      // Free in-progress is mutually exclusive with daily resume (single save slot); keep it off in that case.
+      // Exercise the fresh chooser too. This fixture seeds only the active slot.
       const freeInProgress = daily !== 'resume';
       const label = theme === 'device' ? `${theme}.dark` : theme;
 
@@ -176,7 +181,7 @@ test.describe('menu: icon states × themes', () => {
         await page.goto('/');
         await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
 
-        await expectIconsVisible(page);
+        await expectIconsVisible(page, daily, freeInProgress);
       });
     }
 
@@ -188,10 +193,8 @@ test.describe('menu: icon states × themes', () => {
 
         await page.goto('/');
         await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
-        await expectIconsVisible(page);
+        await expectIconsVisible(page, 'play', false);
       });
     }
   }
 });
-
-

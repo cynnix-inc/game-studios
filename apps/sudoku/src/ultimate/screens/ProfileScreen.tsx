@@ -1,6 +1,6 @@
 import React from 'react';
 import { TextInput, View } from 'react-native';
-import { ArrowLeft, Clock, LogOut, Mail, Target, TrendingUp, Trophy, User } from 'lucide-react-native';
+import { ArrowLeft, Clock, Mail, Target, TrendingUp, Trophy, User } from 'lucide-react-native';
 
 import { theme } from '@cynnix-studios/ui';
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
@@ -13,16 +13,17 @@ import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { AchievementsSection } from '../components/achievements/AchievementsSection';
 import { refreshAchievements } from '../../services/achievements';
 import type { AchievementsStateV1 } from '../../services/achievementsModel';
-import { signOutAll } from '../../services/auth';
+import { activeAccountId } from '../../services/accountScope';
+import { progressVersion, subscribeProgress } from '../../services/progression';
+import { AccountSavePanel } from '../components/AccountSavePanel';
 import { isSupabaseConfigured } from '../../services/backendConfig';
-import { clearLocalAccountScopedData } from '../../services/cloudSaveSync';
-import { clearStoredProfile } from '../../services/profileStorage';
+
 import { DISPLAY_NAME_MAX_LENGTH, ensureDefaultLeaderboardName, setMyLeaderboardName } from '../../services/leaderboardName';
 import { loadLocalStats } from '../../services/stats';
 import { summarizeStats, winRatePct, type StatsSummary } from '../../services/statsSummary';
 import { getSettingsToggles } from '../../services/settingsModel';
 import { useSettingsStore } from '../../state/useSettingsStore';
-import { usePlayerStore } from '../../state/usePlayerStore';
+
 
 function displayName(profile: PlayerProfile | null): string {
   if (!profile) return 'Guest';
@@ -47,17 +48,19 @@ function formatDuration(ms: number): string {
 
 export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProfile | null; onBack: () => void }) {
   const { theme: makeTheme } = useMakeTheme();
-  const setProfile = usePlayerStore((s) => s.setProfile);
   const name = displayName(profile);
   const settings = useSettingsStore((s) => s.settings);
   const toggles = settings ? getSettingsToggles(settings) : null;
   const zenModeEnabled = !!toggles?.zenMode;
 
   const signedIn = profile?.mode === 'supabase';
+  const owner = signedIn ? profile.userId : null;
 
   const [loading, setLoading] = React.useState(true);
   const [summary, setSummary] = React.useState<StatsSummary | null>(null);
-  const [achievements, setAchievements] = React.useState<AchievementsStateV1 | null>(null);
+  const progressRevision = React.useSyncExternalStore(subscribeProgress, progressVersion, progressVersion);
+  const [collection, setCollection] = React.useState<{ owner: string | null; state: AchievementsStateV1 }>();
+  const achievements = owner === activeAccountId() && collection?.owner === owner ? collection.state : null;
 
   // Public leaderboard name (players.display_name). Distinct from the account greeting above:
   // this is the string strangers see next to scores. 'none' = no ranked daily submitted yet, so
@@ -107,7 +110,7 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
     return () => {
       alive = false;
     };
-  }, [signedIn, nameLoadNonce]);
+  }, [signedIn, owner, nameLoadNonce]);
 
   const saveLeaderboardName = React.useCallback(async () => {
     if (nameSaving) return;
@@ -127,27 +130,26 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
     });
   }, [nameDraft, nameSaving]);
 
-  // Lazy achievements evaluation on Profile open: computes any newly-provable unlocks
-  // from stats + daily history and persists them (fail-soft inside the service).
-  // Achievements are device-local, so this runs for guests and signed-in players alike.
+  // The account may change while its verified history is being downloaded.
   React.useEffect(() => {
+    if (owner !== activeAccountId()) return;
     let alive = true;
     void (async () => {
       const res = await refreshAchievements();
       if (!alive) return;
-      setAchievements(res.state);
+      setCollection({ owner, state: res.state });
     })();
     return () => {
       alive = false;
     };
-  }, []);
+  }, [owner, progressRevision]);
 
   React.useEffect(() => {
     if (!signedIn) return;
     let alive = true;
     (async () => {
       setLoading(true);
-      const stats = await loadLocalStats();
+      const stats = await loadLocalStats(owner);
       if (!alive) return;
       setSummary(summarizeStats(stats, { includeZen: true }));
       setLoading(false);
@@ -155,7 +157,7 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
     return () => {
       alive = false;
     };
-  }, [signedIn]);
+  }, [signedIn, owner, progressRevision]);
 
   // Zen Mode hides time-pressure numbers (parity with the in-game HUD and Stats screen).
   const statTiles = [
@@ -353,29 +355,7 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
             {/* Real achievements: earned badges with how + when; locked ones with an honest how-to. */}
             <AchievementsSection state={achievements} style={{ marginBottom: 16 }} />
 
-            <MakeButton
-              title="Sign Out"
-              variant="secondary"
-              onPress={async () => {
-                try {
-                  await signOutAll();
-                } catch {
-                  // Offline/server failure: the local session is cleared regardless, so the user
-                  // is genuinely signed out on this device.
-                } finally {
-                  // Account-scoped data must not survive into whoever signs in next on this
-                  // device (in-progress puzzle, queued daily scores, stats).
-                  try {
-                    await clearLocalAccountScopedData();
-                    await clearStoredProfile();
-                  } catch {
-                    // Best-effort cleanup; never block sign-out.
-                  }
-                  setProfile(null);
-                }
-              }}
-              leftIcon={<LogOut width={18} height={18} color={makeTheme.text.primary} />}
-            />
+            <AccountSavePanel key={profile.userId} owner={profile.userId} />
           </>
         ) : (
           <>
@@ -407,7 +387,7 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
               </View>
             </MakeCard>
 
-            {/* Achievements are earned on this device, signed in or not. */}
+            {/* Unattributed device records stay in the guest collection. */}
             <AchievementsSection state={achievements} style={{ marginTop: 16 }} />
           </>
         )}

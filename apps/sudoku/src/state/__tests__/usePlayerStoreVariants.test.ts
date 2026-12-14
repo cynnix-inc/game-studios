@@ -27,16 +27,22 @@ jest.mock('../../services/freeplayPacks', () => ({
       }
       const puzzle = solution.slice();
       for (let i = 0; i < 81; i += 3) puzzle[i] = 0;
-      return { puzzle, solution };
+      return { puzzle, solution, repeat: true };
     },
   },
 }));
 
 import { usePlayerStore } from '../usePlayerStore';
 import { useSettingsStore } from '../useSettingsStore';
+import { setAccountOwner } from '../../services/accountScope';
+import { puzzleFingerprint } from '../../services/achievementsModel';
+import * as killerPacks from '../../services/killerPacks';
+import * as progression from '../../services/progression';
 import {
   MAIN_DIAGONAL_CELLS,
   WINDOKU_BOX_CELLS,
+  cageOfCell,
+  cageSumsFromSolution,
   countWindokuSolutionsUpTo2,
   countXSolutionsUpTo2,
   generateRatedFreePlay,
@@ -92,6 +98,78 @@ function resetStoreForTest() {
 
 beforeEach(() => {
   resetStoreForTest();
+});
+
+test.each(['classic', 'killer'] as const)('%s replay requires a previous solve by this account', variantId => {
+  const deal = killerPacks.getKillerPuzzle('novice');
+  const pack = jest.spyOn(killerPacks, 'getKillerPuzzle').mockReturnValue({ ...deal, repeat: true });
+  const solved = jest.spyOn(progression, 'hasSolvedFreePlay').mockReturnValue(false);
+  const start = () => usePlayerStore.getState().newPuzzle('novice', { variantId });
+  try {
+    setAccountOwner('player-a');
+    start();
+    expect(usePlayerStore.getState().isReplay).toBe(false);
+    const fingerprint = puzzleFingerprint(usePlayerStore.getState());
+    solved.mockImplementation((owner, key) => owner === 'player-a' && key === fingerprint);
+    start();
+    expect(usePlayerStore.getState().isReplay).toBe(true);
+    expect(usePlayerStore.getState().getSavePayload()).toMatchObject({ isReplay: true });
+    setAccountOwner('player-b');
+    start();
+    expect(usePlayerStore.getState().isReplay).toBe(false);
+    expect(solved).toHaveBeenLastCalledWith('player-b', fingerprint);
+    // A background sync imports the first solve while the board is still open.
+    solved.mockImplementation((owner, key) => owner === 'player-b' && key === fingerprint);
+    usePlayerStore.getState().markCompleted({ clientSubmissionId: 'late-sync' });
+    expect(usePlayerStore.getState().isReplay).toBe(true);
+  } finally {
+    pack.mockRestore();
+    solved.mockRestore();
+    setAccountOwner(null);
+  }
+});
+
+describe.each(['even-odd', 'killer'] as const)('%s coaching and Show Next Move', (variantId) => {
+  const solution = classicSolutionGrid().map((d) => [1, 5, 9, 2, 6, 7, 3, 4, 8][d - 1]!);
+  const cages = cageSumsFromSolution(Array.from({ length: 27 }, (_, i) => [i * 3, i * 3 + 1, i * 3 + 2]), solution);
+
+  function install(puzzle: number[]) {
+    usePlayerStore.setState({
+      variantId, puzzle, solution, givensMask: puzzle.map(Boolean),
+      killerCages: variantId === 'killer' ? cages : null,
+      killerCageOf: variantId === 'killer' ? cageOfCell(cages) : null,
+    } as never);
+  }
+
+  it('charges once per request and selects the same forced square without changing the puzzle', () => {
+    const puzzle = [...solution];
+    puzzle[4] = 0;
+    install(puzzle);
+    expect(usePlayerStore.getState().hintExplainTechnique()).toMatchObject({ kind: 'step', focusCell: 4, digits: [] });
+    expect(usePlayerStore.getState()).toMatchObject({
+      selectedIndex: 4, hintsUsedCount: 1, revision: 1, hintBreakdown: { explain_technique: 1 },
+    });
+    expect(usePlayerStore.getState().hintHighlightNextMove()).toEqual({ kind: 'highlighted', cell: 4 });
+    expect(usePlayerStore.getState()).toMatchObject({
+      selectedIndex: 4, hintsUsedCount: 2, revision: 2,
+      hintBreakdown: { explain_technique: 1, highlight_next_move: 1 },
+    });
+    expect(usePlayerStore.getState().moves).toHaveLength(2);
+    expect(usePlayerStore.getState().puzzle[4]).toBe(0);
+  });
+
+  it.each(['board_broken', 'beyond_engine'])('keeps a %s refusal free for both hints', (reason) => {
+    const puzzle = Array<number>(81).fill(0);
+    if (reason === 'board_broken') puzzle[0] = 3;
+    install(puzzle);
+    const refusal = { kind: 'unavailable', reason };
+    expect(usePlayerStore.getState().hintExplainTechnique()).toMatchObject(refusal);
+    expect(usePlayerStore.getState().hintHighlightNextMove()).toMatchObject(refusal);
+    expect(usePlayerStore.getState()).toMatchObject({
+      selectedIndex: null, hintsUsedCount: 0, revision: 0, moves: [], statsStartedCounted: false,
+    });
+    expect(usePlayerStore.getState().hintBreakdown).toEqual({});
+  });
 });
 
 describe('newPuzzle installs the requested variant', () => {

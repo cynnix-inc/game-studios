@@ -3,7 +3,7 @@ import { useSettingsStore } from '../../state/useSettingsStore';
 jest.useFakeTimers();
 
 const writeMock = jest.fn();
-const readMock = jest.fn();
+const readMock = jest.fn().mockResolvedValue(null);
 
 jest.mock('@cynnix-studios/game-foundation', () => ({
   createSaveService: () => ({
@@ -27,12 +27,15 @@ jest.mock('../sync', () => ({
   pushSave: (...args: unknown[]) => pushSaveMock(...args),
 }));
 
-import { updateLocalSettings } from '../settings';
+import { loadLocalSettings, updateLocalSettings } from '../settings';
+import { setAccountOwner } from '../accountScope';
 import type { SudokuSettingsV1 } from '../settingsModel';
 
 describe('Epic 9 settings: updateLocalSettings debounces local persistence + sync', () => {
-  beforeEach(() => {
-    writeMock.mockClear();
+  beforeEach(async () => {
+    setAccountOwner('player-a');
+    await loadLocalSettings();
+    writeMock.mockClear().mockResolvedValue({ ok: true });
     readMock.mockClear();
     pullSaveMock.mockClear();
     pushSaveMock.mockClear();
@@ -70,11 +73,12 @@ describe('Epic 9 settings: updateLocalSettings debounces local persistence + syn
     // Flush local write debounce (250ms).
     await jest.advanceTimersByTimeAsync(260);
     expect(writeMock).toHaveBeenCalledTimes(1);
-    expect(writeMock.mock.calls[0]?.[0]).toMatchObject({ gameKey: 'sudoku', slot: 'settings', data: s2 });
+    expect(writeMock.mock.calls[0]?.[0]).toMatchObject({ gameKey: 'sudoku', slot: 'settings:account:player-a', data: s2 });
 
     // Flush sync debounce (800ms).
     await jest.advanceTimersByTimeAsync(600);
     expect(pullSaveMock).toHaveBeenCalledTimes(1);
+    expect(pullSaveMock).toHaveBeenCalledWith('settings', 'player-a');
   });
 });
 

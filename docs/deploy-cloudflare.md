@@ -16,9 +16,12 @@ integration). Production is `sudoku.cynnix.com`, staging is
    - `ultimate-sudoku-stage` → `stage.sudoku.cynnix.com`
    Because DNS is already on Cloudflare, each is a one-click confirmation —
    Cloudflare creates the record for you.
-3. **Delete the two old Netlify sites afterwards.** They still serve stale
-   builds on these domains until DNS points at Pages, and keeping them around
-   invites confusion.
+
+## V2 review and account saves
+
+Before testing signed-in saves, apply [migration 0007](../supabase/migrations/0007_sudoku_account_saves.sql) after 0001–0006 on an approved test database. Run the [SQL checks](../supabase/tests/sudoku_v2_saves.sql) in isolation. The web deployment does not apply migrations. If staging shares the live database, coordinate that change separately. Keep the old client and its data available for rollback. The first v2 sync captures the older account data once. Later v1 changes do not flow into the new saves.
+
+Verify a guest save survives sign-in and sign-out, then use two test sessions on one account. Resume Killer with notes and redo intact, edit it offline in both sessions and check that both copies remain available. Opening Classic must leave Killer alone. Confirm a pending Daily score stays on its original device and account. Check an interrupted save and a fresh offline launch.
 
 ## Deploying
 
@@ -126,20 +129,8 @@ expo.version and redeploy — a fresh hash gets a URL the race never touched.
 
 ## Known failure mode 2: deploying an e2e-instrumented dist (seen 2026-08-06)
 
-Running the Playwright e2e suite REBUILDS apps/sudoku/dist through
-e2e/start-server.mjs, which injects `__E2E_EXPO_PUBLIC_*` globals into every
-exported HTML file. The JS entry hash is IDENTICAL to a clean build of the
-same source (the instrumentation is HTML-only), so a hash comparison or a
-JS-bundle probe will happily pass on the poisoned artifact. Deploying it
-shipped test instrumentation to staging — and because the onboarding gate
-treats those globals as "this is a test run", the first-launch intro was
-silently suppressed for every real visitor.
+The local Playwright runner exports to `apps/sudoku/dist-e2e` and injects test settings into HTML. Keep this directory out of uploads. A matching entry hash alone cannot verify the HTML.
 
-Rules:
-1. NEVER deploy a dist that an e2e run may have touched. Always `rm -rf dist`
-   and export fresh AFTER the last e2e run, immediately before deploying.
-2. The pre-deploy check MUST scan EVERY .html file in dist for
-   `__E2E_EXPO_PUBLIC` (not just index.html, and not just the JS bundle).
-3. Post-deploy, the smoke must positively assert the intro appears for a fresh
-   profile (introShown), not merely that the menu is reachable — the menu
-   being reachable is exactly what the suppressed state looks like.
+1. Use a fresh web export and run `node ../../scripts/verify-expo-public-env.mjs dist` from `apps/sudoku` with the same public settings used for the export. This checks the bundled configuration and scans all exported HTML for test flags.
+2. Verify First Light, New Game and Daily Challenge on a fresh profile. Start Killer and check the dismissible first-use guidance. Settings → How to play must open the guide.
+3. Retain the prior working build. Upload the reviewed export to staging, verify its custom domain using the two phases above and repeat the account checks. After Neil approves, deploy the identical files to production and verify again.

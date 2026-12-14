@@ -1,4 +1,4 @@
-import { createTypedSupabaseClient } from '@cynnix-studios/supabase';
+import { createTypedSupabaseClient, forgetSessionOnDevice } from '@cynnix-studios/supabase';
 import {
   getSession,
   onAuthStateChange,
@@ -15,7 +15,7 @@ function getSupabase() {
   if (supabaseClient) return supabaseClient;
   if (supabaseInitError) throw supabaseInitError;
   try {
-    supabaseClient = createTypedSupabaseClient();
+    supabaseClient = createTypedSupabaseClient(undefined, { offlineSignOut: true });
     return supabaseClient;
   } catch (e) {
     supabaseInitError = e instanceof Error ? e : new Error(String(e));
@@ -87,8 +87,17 @@ export async function signInWithMagicLink(email: string, redirectTo?: string) {
   if (error) throw error;
 }
 
-export async function signOutAll() {
-  return signOut(getSupabase());
+export async function signOutAll(owner: string) {
+  const client = getSupabase();
+  const current = await getSession(client).catch(() => undefined);
+  if (current?.user?.id && current.user.id !== owner) throw new Error('Account changed.');
+  try {
+    await signOut(client);
+    if (!(await getSession(client))) return;
+  } catch {
+    // Even a local-scope sign-out can fail before the SDK clears its session.
+  }
+  await forgetSessionOnDevice(client, owner);
 }
 
 export type SessionUserInfo = { id: string; email?: string | null };
@@ -105,12 +114,12 @@ export async function getSessionUser(): Promise<SessionUserInfo | null> {
  * for OAuth sign-ins (Google puts it in user_metadata); magic-link users have just the email.
  * Never throws — a broken session read means "no identity", not a crashed caller.
  */
-export async function getSessionIdentity(): Promise<{ email: string | null; fullName: string | null } | null> {
+export async function getSessionIdentity(): Promise<{ userId: string; email: string | null; fullName: string | null } | null> {
   if (!isSupabaseConfigured()) return null;
   try {
     const session = await withTimeout(getSession(getSupabase()), GET_SESSION_TIMEOUT_MS, 'Timed out reading the auth session');
     const user = session?.user;
-    if (!user) return null;
+    if (!user?.id) return null;
     const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
     const fullName =
       typeof meta.full_name === 'string' && meta.full_name.trim().length > 0
@@ -118,7 +127,7 @@ export async function getSessionIdentity(): Promise<{ email: string | null; full
         : typeof meta.name === 'string' && meta.name.trim().length > 0
           ? meta.name
           : null;
-    return { email: user.email ?? null, fullName };
+    return { userId: user.id, email: user.email ?? null, fullName };
   } catch {
     return null;
   }
@@ -130,24 +139,33 @@ export function subscribeToAuthEvents(cb: (event: string) => void): () => void {
 }
 
 export async function getAccessToken(): Promise<string | null> {
-  // E2E test override (web export inlines EXPO_PUBLIC_* at build time).
-  // This allows deterministic Playwright smoke tests without real OAuth.
-  const e2e = process.env.EXPO_PUBLIC_E2E_ACCESS_TOKEN;
-  if (e2e && e2e.length > 0) return e2e;
+  return (await getAccessSession())?.token ?? null;
+}
 
+/** Read both values in one bounded operation. A second auth read might see another account. */
+export async function getAccessSession(): Promise<{ token: string; userId: string | null } | null> {
+  // E2E test override (web export inlines EXPO_PUBLIC_* at build time).
+  // A token by itself can never authorize a retry from an account-specific queue.
+  const e2e = process.env.EXPO_PUBLIC_E2E_ACCESS_TOKEN;
+  if (e2e && e2e.length > 0) return { token: e2e, userId: null };
+  return getStoredAccessSession();
+}
+
+/** Account saves require a persisted user session and never accept a token-only override. */
+export async function getStoredAccessSession(): Promise<{ token: string; userId: string | null } | null> {
   if (!isSupabaseConfigured()) return null;
   // "No token" (caller queues/skips and retries later) must be the worst case here: every
   // networked feature awaits this on its way to the wire, so a throw or a hang would take
   // telemetry, sync and score submission down with it. Bounded so even a misbehaving auth
   // internals path (e.g. a lock wait) cannot strand callers.
   try {
-    const supabase = getSupabase();
-    const { data } = await withTimeout(
-      supabase.auth.getSession(),
+    const session = await withTimeout(
+      getSession(getSupabase()),
       GET_SESSION_TIMEOUT_MS,
       'Timed out reading the auth session',
     );
-    return data.session?.access_token ?? null;
+    if (!session?.access_token) return null;
+    return { token: session.access_token, userId: session.user?.id ?? null };
   } catch {
     return null;
   }

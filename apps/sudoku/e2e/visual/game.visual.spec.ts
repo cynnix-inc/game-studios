@@ -2,15 +2,17 @@ import { expect, test, type Page } from '@playwright/test';
 import { prepareForVisualSnapshot } from './visualHarness';
 
 test.describe('visual: game (Ultimate Sudoku)', () => {
-  async function startGame(page: Page) {
+  async function startGame(page: Page, paused = false) {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
-    await page.getByRole('button', { name: 'Free Play play' }).click();
-    // Free Play routes through variant selection before difficulty.
+    await page.getByRole('button', { name: 'New Game' }).click();
+    await page.getByRole('button', { name: 'Change puzzle type' }).click();
+    // Change the type and return to the same setup.
     await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
     await expect(page.getByText('Select Difficulty')).toBeVisible();
     await page.getByRole('button', { name: 'Novice' }).click();
-    await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Start puzzle' }).click();
+    await expect(page.getByRole('button', { name: paused ? 'Resume Game' : 'Menu', exact: true })).toBeVisible();
   }
 
   async function snapshotGame(page: Page, name: string) {
@@ -43,7 +45,7 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
       // @ts-expect-error - test-only visual flag
       globalThis.__VISUAL_GAME_AUTO_RESUME_OVERLAY__ = true;
     });
-    await startGame(page);
+    await startGame(page, true);
     await expect(page.getByText('Welcome Back!', { exact: true })).toBeVisible();
     await snapshotGame(page, 'game.autopause.mobile.png');
   });
@@ -68,7 +70,7 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
       // @ts-expect-error - test-only visual flag
       globalThis.__VISUAL_GAME_AUTO_RESUME_OVERLAY__ = true;
     });
-    await startGame(page);
+    await startGame(page, true);
     await expect(page.getByText('Welcome Back!', { exact: true })).toBeVisible();
     await snapshotGame(page, 'game.autopause.tablet.png');
   });
@@ -93,7 +95,7 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
       // @ts-expect-error - test-only visual flag
       globalThis.__VISUAL_GAME_AUTO_RESUME_OVERLAY__ = true;
     });
-    await startGame(page);
+    await startGame(page, true);
     await expect(page.getByText('Welcome Back!', { exact: true })).toBeVisible();
     await snapshotGame(page, 'game.autopause.desktop.png');
   });
@@ -126,5 +128,3 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
     await snapshotGame(page, 'game.playing.desktop.light.selected-highlights.png');
   });
 });
-
-

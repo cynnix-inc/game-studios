@@ -1,17 +1,17 @@
 import React from 'react';
-import { Pressable, View } from 'react-native';
+import { AppState, Pressable, View } from 'react-native';
 
 import { theme } from '@cynnix-studios/ui';
 
 import { MakeText } from '../components/make/MakeText';
 import { usePlayerStore } from '../state/usePlayerStore';
 import { computeNextProfileFromSession } from '../services/authBootstrapLogic';
-import { getAccessToken, getSessionUser, subscribeToAuthEvents } from '../services/auth';
-import { migrateGuestLocalSavesToCloud, syncSignedInSaveSlotsOnce } from '../services/cloudSaveSync';
+import { getSessionUser, subscribeToAuthEvents } from '../services/auth';
+import { listenForAccountWrites, syncSignedInSaveSlotsOnce } from '../services/cloudSaveSync';
+import { setAccountOwner } from '../services/accountScope';
 import { flushPendingDailySubmissions } from '../services/leaderboard';
-import { clearStoredProfile, readStoredGuestProfile, writeStoredGuestProfile } from '../services/profileStorage';
+import { readStoredGuestProfile, writeStoredGuestProfile } from '../services/profileStorage';
 import { syncSettingsOnce } from '../services/settings';
-import { syncStatsOnce } from '../services/stats';
 import { trackEvent } from '../services/telemetry';
 import { authRedirectErrorMessage, consumeAuthRedirectErrorFromUrl } from './authRedirectError';
 import { clearLastSignedInUser, readLastSignedInUser, writeLastSignedInUser } from './lastSignedInUser';
@@ -45,26 +45,27 @@ export function AuthBootstrap() {
 
   React.useEffect(() => {
     let cancelled = false;
+    let generation = 0;
 
     // Persist guest profile so “Continue as Guest” survives reload.
     let lastProfile = usePlayerStore.getState().profile;
+    setAccountOwner(lastProfile?.mode === 'supabase' ? lastProfile.userId : null);
+    const stopSync = listenForAccountWrites();
     const unsubscribeProfile = usePlayerStore.subscribe((state) => {
       const profile = state.profile;
       if (profile === lastProfile) return;
       lastProfile = profile;
+      setAccountOwner(profile?.mode === 'supabase' ? profile.userId : null);
 
-      if (profile?.mode === 'guest') {
-        void writeStoredGuestProfile(profile);
-        return;
-      }
-      // When switching away from guest (signed-in or null), clear stored guest profile.
-      void clearStoredProfile();
+      // The local guest ID also identifies that guest's personal bests.
+      // Signing into an unrelated account must not orphan those records.
+      if (profile?.mode === 'guest') void writeStoredGuestProfile(profile).catch(() => undefined);
     });
 
     /** Signed-out (or never signed in): restore the stored guest profile, if any. */
-    const restoreGuest = async () => {
+    const restoreGuest = async (request: number) => {
       const guest = await readStoredGuestProfile();
-      if (cancelled) return;
+      if (cancelled || generation !== request) return;
       usePlayerStore.getState().setProfile(guest);
     };
 
@@ -73,13 +74,13 @@ export function AuthBootstrap() {
      * we already show, or fall back to the last account that was signed in on this device —
      * anything but silently presenting a signed-in player as signed out.
      */
-    const keepLastKnownProfile = async () => {
+    const keepLastKnownProfile = async (request: number) => {
       const current = usePlayerStore.getState().profile;
       if (current?.mode === 'supabase') return;
       const last = await readLastSignedInUser();
-      if (cancelled) return;
+      if (cancelled || generation !== request) return;
       if (!last) {
-        await restoreGuest();
+        await restoreGuest(request);
         return;
       }
       usePlayerStore.getState().setProfile(
@@ -95,21 +96,16 @@ export function AuthBootstrap() {
       // Signed-in sync (best-effort).
       void syncSignedInSaveSlotsOnce(user.id);
       void syncSettingsOnce();
-      void syncStatsOnce();
-      // Retry any daily score submissions queued while offline/signed-out.
+      // Only retries tied to this account and this device may be sent.
       void flushPendingDailySubmissions().catch(() => {});
 
-      // If the previous profile was guest, migrate local saves into the account.
-      if (prev?.mode === 'guest') {
-        void trackEvent({ name: 'convert_guest_to_account' });
-        const token = await getAccessToken();
-        if (token) void migrateGuestLocalSavesToCloud({ token });
-      }
+      if (prev?.mode === 'guest') void trackEvent({ name: 'convert_guest_to_account' });
     };
 
     const reconcile = async () => {
+      const request = ++generation;
       const session = await readSession();
-      if (cancelled) return;
+      if (cancelled || request !== generation) return;
 
       if (session.status === 'signed_in') {
         // A working session means the sign-in landed; drop any stale link-failure notice.
@@ -119,13 +115,13 @@ export function AuthBootstrap() {
       }
 
       if (session.status === 'unknown') {
-        await keepLastKnownProfile();
+        await keepLastKnownProfile(request);
         return;
       }
 
       // Clean "no session": really signed out.
       void clearLastSignedInUser();
-      await restoreGuest();
+      await restoreGuest(request);
     };
 
     void reconcile();
@@ -135,10 +131,14 @@ export function AuthBootstrap() {
       void reconcile();
     });
 
-    // Web: retry queued daily submissions when connectivity returns.
+    // Revalidate the session on reconnect and when returning from another
+    // device, even when no local writes are pending.
     const onOnline = () => {
-      void flushPendingDailySubmissions().catch(() => {});
+      void reconcile();
     };
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') onOnline();
+    });
     const canListenOnline = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
     if (canListenOnline) window.addEventListener('online', onOnline);
 
@@ -146,6 +146,8 @@ export function AuthBootstrap() {
       cancelled = true;
       unsubscribeAuth();
       unsubscribeProfile();
+      stopSync();
+      appState.remove();
       if (canListenOnline) window.removeEventListener('online', onOnline);
     };
   }, []);

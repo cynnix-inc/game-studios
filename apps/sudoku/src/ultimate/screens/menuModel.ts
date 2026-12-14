@@ -1,4 +1,5 @@
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
+import { parseGrid } from '@cynnix-studios/sudoku-core';
 
 import { isSupabaseConfigured } from '../../services/backendConfig';
 import { computeDailyStreak, type DailyCompletionMapLike } from './daily/streakModel';
@@ -12,6 +13,36 @@ export function shouldShowSignInButton(profile: PlayerProfile | null): boolean {
 }
 
 export type RunStatus = 'running' | 'paused' | 'completed' | 'failed';
+
+export function boardProgress(puzzle: readonly number[], givensMask: readonly boolean[]) {
+  let blankCount = 0;
+  let filled = 0;
+  for (let i = 0; i < puzzle.length; i++) {
+    if (givensMask[i]) continue;
+    blankCount++;
+    if (puzzle[i]) filled++;
+  }
+  return { filled, blankCount, percent: blankCount ? Math.round((filled / blankCount) * 100) : 0 };
+}
+
+/** Use a real box containing an entry, or a clue if the player hasn't made a move. */
+export function freePlayPreview(serializedPuzzle: string, givensMask: readonly boolean[]) {
+  try {
+    const puzzle = parseGrid(serializedPuzzle);
+    if (puzzle.length !== 81 || givensMask.length !== 81) return null;
+    const entry = puzzle.findIndex((digit, index) => digit !== 0 && !givensMask[index]);
+    const anchor = entry >= 0 ? entry : Math.max(0, puzzle.findIndex((digit) => digit !== 0));
+    const topLeft = Math.floor(anchor / 27) * 27 + Math.floor((anchor % 9) / 3) * 3;
+    const cells = [0, 1, 2, 9, 10, 11, 18, 19, 20].map((offset) => ({
+      digit: puzzle[topLeft + offset],
+      given: givensMask[topLeft + offset],
+    }));
+    return { cells, ...boardProgress(puzzle, givensMask) };
+  } catch {
+    // Malformed legacy data must not prevent opening the rest of Home.
+    return null;
+  }
+}
 
 export type DailyCardStatus = 'play' | 'resume' | 'completed';
 

@@ -65,8 +65,8 @@ describe('resolveGridKeyAction: normal play mapping', () => {
     expect(resolveGridKeyAction({ key: 'ArrowDown' }, { selectedIndex: 40 })).toEqual({ type: 'select', index: 49 });
     expect(resolveGridKeyAction({ key: 'ArrowLeft' }, { selectedIndex: 9 })).toEqual({ type: 'select', index: 9 });
     expect(resolveGridKeyAction({ key: 'ArrowRight' }, { selectedIndex: 17 })).toEqual({ type: 'select', index: 17 });
-    // Unchanged legacy behaviour at the top/bottom rows: the index is clamped to the board.
-    expect(resolveGridKeyAction({ key: 'ArrowUp' }, { selectedIndex: 4 })).toEqual({ type: 'select', index: 0 });
-    expect(resolveGridKeyAction({ key: 'ArrowDown' }, { selectedIndex: 76 })).toEqual({ type: 'select', index: 80 });
+    // Hitting a vertical edge must never move the player into another column.
+    expect(resolveGridKeyAction({ key: 'ArrowUp' }, { selectedIndex: 4 })).toEqual({ type: 'select', index: 4 });
+    expect(resolveGridKeyAction({ key: 'ArrowDown' }, { selectedIndex: 76 })).toEqual({ type: 'select', index: 76 });
   });
 });

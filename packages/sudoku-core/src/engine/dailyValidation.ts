@@ -5,6 +5,7 @@ export type DailyManifestEntry = {
   date_key: string; // YYYY-MM-DD (UTC)
   url: string;
   sha256?: string;
+  difficulty?: Difficulty;
 };
 
 export type DailyManifestV1 = {
@@ -78,7 +79,9 @@ export function assertDailyManifest(input: unknown): DailyManifestV1 {
       throw new Error(`manifest.entries[${idx}].sha256 must be a string`);
     }
     const sha256 = sha256Raw === null ? undefined : sha256Raw;
-    return { date_key, url, sha256 };
+    // Older exports have no level. Missing or malformed display metadata must
+    // never prevent a valid puzzle from being loaded and checked separately.
+    return { date_key, url, sha256, difficulty: isDifficulty(e.difficulty) ? e.difficulty : undefined };
   });
 
   return { schema_version: 1, entries: out };

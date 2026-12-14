@@ -17,9 +17,11 @@ jest.mock('../../services/daily', () => ({
 
 import { usePlayerStore } from '../usePlayerStore';
 import { trackEvent } from '../../services/telemetry';
+import { recordRunAbandoned } from '../../services/stats';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import {
   assertPuzzleSolutionContract,
+  foldMovesToState,
   generateRatedFreePlay,
   getRunTimerElapsedMs,
   serializeGrid,
@@ -44,6 +46,8 @@ function resetStoreForTest() {
     undoStack: [],
     redoStack: [],
     mode: 'free',
+    zenModeAtStart: null,
+    statsStartedCounted: false,
     dailyDateKey: null,
     dailyLoad: { status: 'idle' },
     dailySource: null,
@@ -109,6 +113,90 @@ describe('usePlayerStore Epic 1: notes + undo/redo', () => {
     const after = usePlayerStore.getState();
     expect(after.puzzle[0]).toBe(0);
     expect(after.notes[0]?.has(3)).toBe(true);
+  });
+
+  it('erases one square’s notes as one undo step and records every digit for replay', () => {
+    const s = usePlayerStore.getState();
+    s.toggleNotesMode();
+    s.selectCell(1);
+    s.inputDigit(9);
+    s.selectCell(0);
+    const digits = [7, 1, 4] as const;
+    digits.forEach((digit) => s.inputDigit(digit));
+    s.toggleNotesMode();
+    const before = usePlayerStore.getState();
+    s.clearCell();
+    const erased = usePlayerStore.getState();
+    expect(erased.notes[0]).toEqual(new Set());
+    expect(erased.notes[1]).toEqual(new Set([9]));
+    expect(before.notes[0]).toEqual(new Set(digits));
+    expect(erased.undoStack).toHaveLength(before.undoStack.length + 1);
+    expect(erased.moves.slice(-3)).toMatchObject(digits.map((value, i) => ({
+      kind: 'note_remove', value, cell: 0, device_id: 'device_test', rev: before.revision + i + 1,
+    })));
+    s.undo();
+    const restored = usePlayerStore.getState();
+    expect(restored.notes).toEqual(before.notes);
+    expect(restored.moves.slice(-3)).toMatchObject(digits.map((value, i) => ({
+      kind: 'note_add', value, cell: 0, rev: erased.revision + i + 1,
+    })));
+    s.redo();
+    const redone = usePlayerStore.getState();
+    expect(redone.notes).toEqual(erased.notes);
+    expect(redone.moves.slice(-3)).toMatchObject(digits.map((value, i) => ({
+      kind: 'note_remove', value, cell: 0, rev: restored.revision + i + 1,
+    })));
+    expect(redone.revision).toBe(before.revision + 9);
+    expect(foldMovesToState({ startedAtMs: 0 }, redone.moves).notes).toEqual(redone.notes);
+    expect(redone.puzzle).toBe(before.puzzle);
+    expect(redone.mistakes).toBe(0);
+  });
+
+  it('erases a filled digit first and leaves its hidden notes available', () => {
+    const s = usePlayerStore.getState();
+    s.selectCell(0);
+    s.toggleNotesMode();
+    s.inputDigit(5);
+    s.toggleNotesMode();
+    s.inputDigit(1);
+    s.selectCell(0);
+    s.clearCell();
+    const after = usePlayerStore.getState();
+    expect(after.moves.at(-1)?.kind).toBe('clear');
+    expect(after.puzzle[0]).toBe(0);
+    expect(after.notes[0]).toEqual(new Set([5]));
+    s.undo();
+    expect(usePlayerStore.getState().puzzle[0]).toBe(1);
+    s.redo();
+    s.clearCell();
+    expect(usePlayerStore.getState().notes[0]).toEqual(new Set());
+    s.undo();
+    expect(usePlayerStore.getState().notes[0]).toEqual(new Set([5]));
+  });
+
+  it('ignores empty, paused and given cells and only discards redo when Erase changes something', () => {
+    const s = usePlayerStore.getState();
+    s.selectCell(0);
+    s.toggleNotesMode();
+    s.inputDigit(1);
+    s.inputDigit(3);
+    s.inputDigit(8);
+    s.undo();
+    const before = usePlayerStore.getState();
+    s.selectCell(2);
+    s.clearCell();
+    s.selectCell(0);
+    usePlayerStore.setState({ runStatus: 'paused' });
+    s.clearCell();
+    usePlayerStore.setState({ runStatus: 'running', givensMask: [true, ...before.givensMask.slice(1)] });
+    s.clearCell();
+    expect(usePlayerStore.getState().notes).toBe(before.notes);
+    expect(usePlayerStore.getState().moves).toBe(before.moves);
+    expect(usePlayerStore.getState().redoStack).toBe(before.redoStack);
+    usePlayerStore.setState({ givensMask: before.givensMask });
+    s.clearCell();
+    expect(usePlayerStore.getState().redoStack).toEqual([]);
+    expect(usePlayerStore.getState().notes[0]).toEqual(new Set());
   });
 
   it('undo reverts a value change and redo reapplies it', () => {
@@ -237,9 +325,100 @@ describe('usePlayerStore: hint types (Make)', () => {
   });
 });
 
+describe('run ownership', () => {
+  it('never charges a previous player’s abandoned puzzle to a new account or guest', () => {
+    resetStoreForTest();
+    const state = usePlayerStore.getState();
+    const first = { mode: 'supabase', userId: 'first' } as const;
+    state.setProfile(first);
+    state.newPuzzle('novice', { variantId: 'sudoku-x' });
+    state.selectCell(usePlayerStore.getState().givensMask.indexOf(false));
+    state.inputDigit(2);
+    state.setProfile({ ...first, displayName: 'Updated' });
+    const saved = state.getSavePayload();
+    if (!saved || saved.mode !== 'free') throw new Error('Expected a saved game');
+    expect(saved.statsStartedCounted).toBe(true);
+    jest.mocked(recordRunAbandoned).mockClear();
+
+    state.setProfile({ mode: 'supabase', userId: 'second' });
+    expect(state.getSavePayload()).toBeNull();
+    expect(usePlayerStore.getState().statsStartedCounted).toBe(false);
+    state.newPuzzle('novice', { variantId: 'sudoku-x' });
+    state.selectCell(usePlayerStore.getState().givensMask.indexOf(false));
+    state.inputDigit(4);
+    state.continueAsGuest();
+    expect(usePlayerStore.getState().statsStartedCounted).toBe(false);
+    state.newPuzzle('novice', { variantId: 'sudoku-x' });
+    state.selectCell(usePlayerStore.getState().givensMask.indexOf(false));
+    state.inputDigit(3);
+    state.setProfile(first);
+    expect(usePlayerStore.getState().statsStartedCounted).toBe(false);
+    expect(recordRunAbandoned).not.toHaveBeenCalled();
+
+    state.hydrateFromSave(saved.serializedPuzzle, saved.serializedSolution, saved.givensMask, {
+      variantId: saved.variantId, moves: saved.moves, statsStartedCounted: saved.statsStartedCounted,
+    });
+    expect(usePlayerStore.getState().statsStartedCounted).toBe(true);
+    state.restartFreePlay();
+    expect(recordRunAbandoned).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('re-reading a Logic hint', () => {
+  it('bills once per position across notes, a new placement, undo and reload', () => {
+    resetStoreForTest();
+    const board = generateRatedFreePlay('novice', { seedString: 'v2:repeat-hint' });
+    const state = usePlayerStore.getState();
+    state.hydrateFromSave(serializeGrid(board.puzzle), serializeGrid(board.solution), [...board.givensMask]);
+    const first = state.hintExplainTechnique();
+    if (first?.kind !== 'step' || first.focusCell == null) throw new Error('Expected a real deduction');
+    state.toggleNotesMode();
+    state.inputDigit(2);
+    state.toggleNotesMode();
+    expect(state.hintExplainTechnique()).toEqual(first);
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(1);
+    state.inputDigit(board.solution[first.focusCell]!);
+    expect(state.hintExplainTechnique()?.kind).toBe('step');
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(2);
+    state.undo();
+    const saved = state.getSavePayload();
+    if (!saved || saved.mode !== 'free') throw new Error('Expected a saved Free Play game');
+    state.hydrateFromSave(saved.serializedPuzzle, saved.serializedSolution, saved.givensMask, {
+      moves: saved.moves, revision: saved.revision, runId: saved.runId,
+    });
+    const revision = usePlayerStore.getState().revision;
+    expect(state.hintExplainTechnique()).toEqual(first);
+    expect(usePlayerStore.getState().revision).toBe(revision);
+    expect(usePlayerStore.getState().hintBreakdown.explain_technique).toBe(2);
+  });
+});
+
 describe('usePlayerStore: Zen mode', () => {
   beforeEach(() => {
     resetStoreForTest();
+  });
+
+  it('pins Zen before the first move, on restart, and on the first resume of an older save', () => {
+    const state = usePlayerStore.getState();
+    state.newPuzzle('novice', { variantId: 'sudoku-x', zenModeAtStart: true });
+    expect(state.getSavePayload()?.zenModeAtStart).toBe(true);
+    state.restartFreePlay();
+    expect(state.getSavePayload()?.zenModeAtStart).toBe(true);
+    const saved = usePlayerStore.getState();
+    useSettingsStore.setState({ settings: {
+      schemaVersion: 1, kind: 'sudoku_settings', updatedAtMs: 0, updatedByDeviceId: 'device_test',
+      toggles: { zenMode: true }, extra: { gameplay: { livesLimit: 1 } },
+    } } as never);
+    const puzzle = serializeGrid(saved.puzzle);
+    const solution = serializeGrid(saved.solution);
+    state.hydrateFromSave(puzzle, solution, saved.givensMask);
+    expect(state.getSavePayload()?.zenModeAtStart).toBe(true);
+    state.hydrateFromSave(puzzle, solution, saved.givensMask, { zenModeAtStart: false });
+    const cell = saved.givensMask.indexOf(false);
+    state.selectCell(cell);
+    state.inputDigit(saved.solution[cell] === 1 ? 2 : 1);
+    expect(usePlayerStore.getState().runStatus).toBe('failed');
+    expect(state.getSavePayload()?.zenModeAtStart).toBe(false);
   });
 
   it('increments mistakes and logs mistake moves when zenMode is enabled (but lives are unlimited)', () => {
@@ -335,6 +514,30 @@ describe('usePlayerStore: lives limit (loss)', () => {
     const after = usePlayerStore.getState();
     expect(after.runStatus).toBe('failed');
     expect(after.runTimer.pausedAtMs).not.toBeNull();
+    expect(after.moves.map((m) => m.kind)).toEqual(['set', 'mistake', 'fail']);
+    const folded = foldMovesToState({ startedAtMs: 0, puzzle: makeGrid(0), givensMask: after.givensMask }, after.moves);
+    expect(folded.runStatus).toBe('failed');
+  });
+});
+
+it('starts an offline Daily replay with identical clues and no undo or hint history', () => {
+  resetStoreForTest();
+  const state = usePlayerStore.getState();
+  const generated = generateRatedFreePlay('novice', { seedString: 'v2:daily-replay' });
+  usePlayerStore.setState({
+    mode: 'daily', dailyDateKey: '2026-12-13', dailyLoad: { status: 'ready' }, dailySource: 'cache',
+    puzzle: [...generated.puzzle], solution: [...generated.solution], givensMask: [...generated.givensMask],
+  });
+  state.hintExplainTechnique();
+  state.hintRevealCellValue();
+  state.markCompleted({ clientSubmissionId: 'original' });
+  state.restartDaily();
+  const next = usePlayerStore.getState();
+  expect(next.runId).not.toBe(state.runId);
+  expect(next).toMatchObject({
+    mode: 'daily', dailyDateKey: '2026-12-13', runStatus: 'running', isReplay: true,
+    undoStack: [], redoStack: [], moves: [], hintsUsedCount: 0, zenModeAtStart: false,
+    completionClientSubmissionId: null, puzzle: generated.puzzle,
   });
 });
 
@@ -382,6 +585,17 @@ describe('usePlayerStore Epic 10: telemetry completion', () => {
 describe('usePlayerStore: input is blocked while the run is paused', () => {
   beforeEach(() => {
     resetStoreForTest();
+  });
+
+  it('excludes time away once when app and browser both report a background transition', () => {
+    const state = usePlayerStore.getState();
+    state.pauseRun(2000);
+    state.pauseRun(2300);
+    expect(getRunTimerElapsedMs(usePlayerStore.getState().runTimer, 8000)).toBe(2000);
+    state.resumeRun(9000);
+    state.resumeRun(9500);
+    expect(getRunTimerElapsedMs(usePlayerStore.getState().runTimer, 10000)).toBe(3000);
+    expect(usePlayerStore.getState().moves.map((move) => move.kind)).toEqual(['pause', 'resume']);
   });
 
   it('ignores digit entry, clear, undo, and hints while paused; input works again after resume', () => {

@@ -75,7 +75,9 @@ describe('summarizeStats', () => {
 
     // Ordered easiest → hardest.
     expect(s.byDifficulty.map((r) => r.difficulty)).toEqual(['novice', 'expert']);
-    expect(s.byDifficulty[0]).toEqual({ difficulty: 'novice', startedCount: 4, completedCount: 3, completedTimeMs: 300_000 });
+    expect(s.byDifficulty[0]).toEqual({
+      difficulty: 'novice', startedCount: 4, completedCount: 3, completedTimeMs: 300_000, timedCompletedCount: 3,
+    });
     expect(winRatePct(s)).toBe(67);
   });
 
@@ -90,6 +92,36 @@ describe('summarizeStats', () => {
     expect(withZen.completedCount).toBe(7);
     expect(withoutZen.completedCount).toBe(2);
     expect(withoutZen.byDifficulty[0]?.startedCount).toBe(2);
+  });
+
+  test('mode filters apply to the totals, elapsed time and difficulty rows together', () => {
+    const records = stats({
+      'free::classic::none::novice::0': bucket({ startedCount: 3, completedCount: 1, abandonedCount: 1 }),
+      'free::killer::none::novice::1': bucket({ startedCount: 4, completedCount: 4 }),
+      'daily::classic::none::skilled::0': bucket({
+        startedCount: 2, completedCount: 2, completed: run({ totalTimeMs: 50_000 }),
+      }),
+    });
+    const free = summarizeStats(records, { mode: 'free', includeZen: false });
+    expect(free).toMatchObject({ startedCount: 3, completedCount: 1, abandonedCount: 1, playTimeMs: 0 });
+    expect(free.byDifficulty.map((d) => d.difficulty)).toEqual(['novice']);
+    const daily = summarizeStats(records, { mode: 'daily', includeZen: true });
+    expect(daily).toMatchObject({ startedCount: 2, completedCount: 2, playTimeMs: 50_000 });
+    expect(daily.byDifficulty.map((d) => d.difficulty)).toEqual(['skilled']);
+    expect(summarizeStats(records, { mode: 'free', includeZen: true }).completedCount).toBe(5);
+  });
+
+  test('older completions without times still count as solves but do not lower the average', () => {
+    const summary = summarizeStats(stats({
+      'free::legacy::none::unknown::0': bucket({ completedCount: 20 }),
+      'free::classic::none::skilled::0': bucket({
+        startedCount: 3, completedCount: 2, completed: run({ totalTimeMs: 480_000 }),
+      }),
+    }), { includeZen: true });
+    expect(summary.completedCount).toBe(22);
+    expect(summary.timedCompletedCount).toBe(2);
+    expect(summary.completedTimeMs / summary.timedCompletedCount).toBe(240_000);
+    expect(summary.byDifficulty[1]?.timedCompletedCount).toBe(0);
   });
 
   test('unknown difficulties sort after known ones', () => {

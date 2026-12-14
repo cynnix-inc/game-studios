@@ -372,7 +372,7 @@ export function UltimateAuthModal({
                 </MakeText>
                 {/* Make: p defaults to text-base */}
                 <MakeText tone="secondary" style={{ fontSize: 16, lineHeight: 24, textAlign: 'center' }}>
-                  Save progress • Track stats • Compete globally
+                  Signing in saves your progress and posts eligible Daily scores under your public player name.
                 </MakeText>
               </View>
             </View>

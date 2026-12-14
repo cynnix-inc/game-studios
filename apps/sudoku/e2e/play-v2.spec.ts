@@ -1,0 +1,174 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const keys = (page: Page) => page.getByTestId('digit-pad').getByRole('button', { name: /^Digit [1-9]/ });
+const clock = (page: Page) => page.getByLabel(/^Time: /);
+
+test.use({
+  storageState: { cookies: [], origins: [] },
+  serviceWorkers: 'block',
+  // Explicitly override the project-wide Desktop Chrome device profile.
+  hasTouch: true,
+  reducedMotion: 'reduce',
+});
+
+test.beforeEach(async ({ page, baseURL }) => {
+  const site = new URL(baseURL!);
+  if (!['localhost', '127.0.0.1'].includes(site.hostname)) throw new Error('Use the local game build');
+  await page.context().route('**/*', (route) => {
+    const request = route.request();
+    return request.method() === 'GET' && new URL(request.url()).origin === site.origin
+      ? route.continue() : route.abort();
+  });
+  await page.goto('/');
+  await button(page, 'New Game').click();
+  await button(page, 'Change puzzle type').click();
+  await button(page, 'Play Classic Sudoku').click();
+  await button(page, 'Novice').click();
+});
+
+async function checkKeys(page: Page, width: number, height: number, rows: number) {
+  await expect(keys(page)).toHaveCount(9);
+  await expect(async () => {
+    const boxes = await keys(page).evaluateAll((buttons) => buttons.map((el) => {
+      const { x, y, width: w, height: h } = el.getBoundingClientRect();
+      const centre = document.elementFromPoint(x + w / 2, y + h / 2);
+      const covered = el.getAttribute('aria-disabled') !== 'true' && !el.contains(centre);
+      return { x, y, w, h, covered };
+    }));
+    expect(new Set(boxes.map((b) => b.y)).size).toBe(rows);
+    for (const box of boxes) {
+      expect(box.w).toBeGreaterThanOrEqual(44);
+      expect(box.h).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.w).toBeLessThanOrEqual(width);
+      expect(box.y + box.h).toBeLessThanOrEqual(height);
+      expect(box.covered).toBe(false);
+    }
+    const board = (await page.getByTestId('puzzle-board').boundingBox())!;
+    const guidance = (await page.getByTestId('play-message').boundingBox())!;
+    expect(guidance.y + guidance.height).toBeLessThanOrEqual(boxes[0]!.y);
+    if (width > height) expect(guidance.x).toBeGreaterThanOrEqual(board.x + board.width);
+    else expect(guidance.y).toBeGreaterThanOrEqual(board.y + board.height);
+  }).toPass({ timeout: 5_000 });
+}
+
+test('large digits, notes and counts fit through Why and Next without moving the board or charging again', async ({ page }) => {
+  test.setTimeout(120_000);
+  await button(page, 'Start puzzle').click();
+  await button(page, 'Menu').click();
+  await button(page, 'Gameplay Assists').click();
+  const remaining = page.getByRole('switch', { name: 'Show remaining counts' });
+  await remaining.click();
+  await expect(remaining).toBeChecked();
+  await button(page, 'Customize Grid').click();
+  await button(page, 'Digit Size XL').click();
+  await button(page, 'Note Size XL').click();
+  await button(page, 'Apply settings').click();
+  await button(page, 'Resume').click();
+  await button(page, 'Notes off').click();
+  await page.getByRole('button', { name: /^Cell row .+, empty/ }).first().click();
+  await page.keyboard.press('2');
+  await page.keyboard.press('8');
+  await button(page, 'Notes on').click();
+  await expect(page.getByRole('button', { name: /notes 2, 8/ })).toHaveCount(1);
+  for (const [width, height, rows] of [[320, 568, 2], [375, 667, 3], [390, 844, 3], [568, 320, 3],
+    [844, 390, 3], [768, 1024, 3], [1366, 768, 3]] as const) {
+    await page.setViewportSize({ width, height });
+    await button(page, 'Hint').tap();
+    await expect(page.getByTestId('play-message')).toContainText('Logic hint');
+    await checkKeys(page, width, height, rows);
+    const board = await page.getByTestId('puzzle-board').boundingBox();
+    for (const action of ['Why?', 'Next']) {
+      await button(page, action).tap();
+      await checkKeys(page, width, height, rows);
+      expect(await page.getByTestId('puzzle-board').boundingBox()).toEqual(board);
+    }
+    await button(page, 'Close hint').tap();
+  }
+  await button(page, 'Menu').click();
+  await expect(page.getByLabel('Hints used: 1')).toBeVisible();
+});
+
+test('a Zen puzzle stays untimed across settings, cancelled restart and resume', async ({ page }) => {
+  await page.getByRole('switch', { name: 'Zen mode' }).click();
+  await button(page, 'Start puzzle').click();
+  await expect(page.getByText('Zen · Novice', { exact: true })).toBeVisible();
+  const empty = page.getByRole('button', { name: /^Cell row .+, empty/ }).first();
+  await empty.click();
+  await page.keyboard.press('n');
+  await page.keyboard.press('3');
+  await page.keyboard.press('u');
+  await button(page, 'Redo').click();
+  await page.keyboard.press('Escape');
+  await button(page, 'Settings').click();
+  await button(page, 'Gameplay').click();
+  const zen = page.getByRole('switch', { name: 'Zen mode' });
+  await zen.click();
+  await expect(zen).not.toBeChecked();
+  await button(page, 'Back').click();
+  await button(page, 'Restart').click();
+  await button(page, 'Keep playing').click();
+  await expect(clock(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /notes 3/ })).toHaveCount(1);
+  await button(page, 'Menu').click();
+  await button(page, 'Exit').click();
+  await button(page, 'Continue').click();
+  await expect(page.getByText('Zen · Novice', { exact: true })).toBeVisible();
+  await expect(clock(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /notes 3/ })).toHaveCount(1);
+});
+
+test('returning from the background keeps the board hidden until the player resumes', async ({ page }) => {
+  await button(page, 'Start puzzle').click();
+  const grid = page.getByTestId('puzzle-board');
+  await page.getByRole('button', { name: /^Cell row .+, empty/ }).first().click();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(button(page, 'Resume Game')).toBeVisible();
+  await expect(grid).toBeHidden();
+  await page.keyboard.press('6');
+  await button(page, 'Resume Game').click();
+  await expect(grid).toBeVisible();
+  await expect(page.getByRole('button', { name: /, entered/ })).toHaveCount(0);
+});
+
+test('Play again waits for a completed save, then starts a clean puzzle at the same level', async ({ page }) => {
+  await button(page, 'Start puzzle').click();
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('cynnix.save.sudoku.main') ?? 'null')?.data);
+  await expect.poll(async () => (await saved())?.serializedSolution ?? '').toHaveLength(81);
+  const original = await saved();
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'cynnix.save.sudoku.main' && JSON.parse(value).data.runStatus === 'completed')
+        throw new DOMException('Full device', 'QuotaExceededError');
+      return write.call(this, key, value);
+    };
+    window.addEventListener('free-space', () => { Storage.prototype.setItem = write; }, { once: true });
+  });
+  const blanks = await page.getByRole('button', { name: /^Cell row .+, empty/ }).evaluateAll((items) =>
+    items.map((el) => el.getAttribute('aria-label')!.split(', empty')[0]!));
+  for (const label of blanks) {
+    const [, row, col] = label.match(/row (\d), column (\d)/)!;
+    await page.getByRole('button', { name: new RegExp('^' + label + ',') }).click();
+    await page.keyboard.press(original.serializedSolution[(Number(row) - 1) * 9 + Number(col) - 1]);
+  }
+  await button(page, 'Play again').click();
+  await expect(page.getByRole('dialog', { name: 'Puzzle complete' })).toBeVisible();
+  await expect(button(page, 'Retry save')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('free-space')));
+  await button(page, 'Retry save').click();
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await expect(button(page, 'Redo')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /, entered/ })).toHaveCount(0);
+  await expect.poll(saved).toMatchObject({
+    runId: expect.not.stringMatching(new RegExp('^' + original.runId + '$')),
+    variantId: 'classic', difficulty: 'novice', runStatus: 'paused', moves: [], undoStack: [], redoStack: [],
+  });
+});

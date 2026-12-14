@@ -86,6 +86,46 @@ function resetStoreForTest() {
   useSettingsStore.setState({ settings: null } as never);
 }
 
+describe('Restart and hint accounting', () => {
+  beforeEach(() => {
+    resetStoreForTest();
+    jest.clearAllMocks();
+  });
+
+  it('restarts a started board once with the same givens and no carry-over', () => {
+    const s = usePlayerStore.getState();
+    s.newPuzzle('skilled', {variantId: 'classic'});
+    const before = usePlayerStore.getState();
+    before.selectCell(2);
+    before.hintRevealCellValue();
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(1);
+    before.restartFreePlay();
+    const fresh = usePlayerStore.getState();
+    expect(fresh.runId).not.toBe(before.runId);
+    expect(fresh.puzzle).toEqual(before.puzzle);
+    expect(fresh.solution).toEqual(before.solution);
+    expect(fresh.hintsUsedCount).toBe(0);
+    expect(fresh.undoStack).toEqual([]);
+    expect(fresh.statsStartedCounted).toBe(false);
+    expect(recordRunAbandoned).toHaveBeenCalledTimes(1);
+    fresh.restartFreePlay();
+    expect(recordRunAbandoned).toHaveBeenCalledTimes(1);
+  });
+
+  it('only charges Assist when it adds information', () => {
+    const s = usePlayerStore.getState();
+    s.selectCell(1);
+    useSettingsStore.setState({ settings: { toggles: {autoCandidates: true} } } as never);
+    const free = s.hintShowCandidates();
+    expect(free?.size).toBe(9);
+    expect(usePlayerStore.getState().hintsUsedCount).toBe(0);
+    expect(usePlayerStore.getState().moves).toHaveLength(0);
+    useSettingsStore.setState({settings: null});
+    expect(s.hintShowCandidates()).toEqual(free);
+    expect(usePlayerStore.getState().hintBreakdown).toEqual({show_candidates: 1});
+  });
+});
+
 describe('F5: a revealed digit takes part in undo/redo', () => {
   beforeEach(() => {
     resetStoreForTest();
@@ -213,7 +253,7 @@ describe('F14: resuming the same daily must not book a phantom abandoned run', (
     expect(recordRunAbandoned).not.toHaveBeenCalled();
   });
 
-  it('still records an abandoned run when switching to a different daily', async () => {
+  it('keeps a different Daily resumable without counting it as abandoned', async () => {
     usePlayerStore.setState({
       mode: 'daily',
       dailyDateKey: '2026-08-03',
@@ -221,17 +261,19 @@ describe('F14: resuming the same daily must not book a phantom abandoned run', (
       runStatus: 'paused',
     } as never);
 
+    (loadDailyByDateKey as jest.Mock).mockResolvedValueOnce(dailyOk('2026-08-04', 4));
     await usePlayerStore.getState().loadDaily('2026-08-04');
-
-    expect(recordRunAbandoned).toHaveBeenCalledTimes(1);
+    expect(usePlayerStore.getState().dailyDateKey).toBe('2026-08-04');
+    expect(recordRunAbandoned).not.toHaveBeenCalled();
   });
 
-  it('still records an abandoned free-play run when starting a daily', async () => {
+  it('keeps Free Play resumable when starting a Daily', async () => {
     usePlayerStore.setState({ mode: 'free', statsStartedCounted: true, runStatus: 'running' } as never);
 
+    (loadDailyByDateKey as jest.Mock).mockResolvedValueOnce(dailyOk('2026-08-04', 4));
     await usePlayerStore.getState().loadDaily('2026-08-04');
-
-    expect(recordRunAbandoned).toHaveBeenCalledTimes(1);
+    expect(usePlayerStore.getState().dailyLoad.status).toBe('ready');
+    expect(recordRunAbandoned).not.toHaveBeenCalled();
   });
 });
 

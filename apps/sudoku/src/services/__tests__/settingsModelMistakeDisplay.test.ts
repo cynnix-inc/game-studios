@@ -36,7 +36,8 @@ describe('settingsModel: mistakeDisplay', () => {
       expect(s1.updatedByDeviceId).toBe('device-b');
       expect(getMistakeDisplay(s1)).toBe(value);
       // Sibling gameplay fields keep their defaults.
-      expect(getGameplaySettings(s1).hintMode).toBe('direct');
+      expect(getGameplaySettings(s1).hintMode).toBe('logic');
+      expect(getGameplaySettings(baseSettings({ extra: { gameplay: { hintMode: 'direct' } } })).hintMode).toBe('direct');
       expect(getGameplaySettings(s1).livesLimit).toBe(11);
     }
   });

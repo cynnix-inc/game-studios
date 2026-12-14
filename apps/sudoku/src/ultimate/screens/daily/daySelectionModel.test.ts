@@ -1,5 +1,13 @@
 import { derivePlayButton, formatUtcDateLabel, resolveSelectedDateKey } from './daySelectionModel';
 
+it('distinguishes resuming an unfinished day from replaying a completed day', () => {
+  const todayKey = '2026-08-06';
+  expect(derivePlayButton({ todayKey, selectedDateKey: todayKey, completed: false, inProgress: true }))
+    .toMatchObject({ title: 'Resume', accessibilityLabel: 'Resume today' });
+  expect(derivePlayButton({ todayKey, selectedDateKey: '2026-08-04', completed: true, inProgress: true }))
+    .toMatchObject({ title: 'Resume', accessibilityLabel: 'Resume August 4', showArchiveNote: true });
+});
+
 describe('resolveSelectedDateKey', () => {
   const todayKey = '2026-08-06';
   const available = new Set(['2026-08-06', '2026-08-05', '2026-07-31']);

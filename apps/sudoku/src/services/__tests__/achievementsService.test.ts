@@ -26,6 +26,8 @@ jest.mock('../dailyCompletion', () => ({
 }));
 
 import { readAchievementsState, refreshAchievements } from '../achievements';
+import { emptyProgress } from '../progressionModel';
+import { hasUnsavedProgress } from '../progression';
 import type { SudokuStatsV3 } from '../statsModel';
 
 const NOW_MS = Date.UTC(2026, 7, 10, 15);
@@ -51,12 +53,16 @@ describe('readAchievementsState — fail-soft reads', () => {
   });
 
   test('valid slot round-trips', async () => {
-    readMock.mockResolvedValue({ data: { v: 1, unlocked: { first_win: { unlockedAtMs: 123 } } } });
+    readMock.mockImplementation(async (_gameKey: string, slot: string) => slot === 'achievements_v1'
+      ? { data: { v: 1, unlocked: { first_win: { unlockedAtMs: 123 } } } } : null);
     expect(await readAchievementsState()).toEqual({ v: 1, unlocked: { first_win: { unlockedAtMs: 123 } } });
   });
 });
 
 describe('refreshAchievements — lazy evaluation + persistence', () => {
+  beforeEach(() => {
+    writeMock.mockResolvedValue({ ok: true });
+  });
   test('derives retroactive unlocks from history, persists them, and reports them as new', async () => {
     readMock.mockResolvedValue(null); // nothing persisted yet
     loadLocalStatsMock.mockResolvedValue(emptyStats());
@@ -69,23 +75,30 @@ describe('refreshAchievements — lazy evaluation + persistence', () => {
       expect.arrayContaining([
         { id: 'first_win', unlockedAtMs: t },
         { id: 'first_daily', unlockedAtMs: t },
+        { id: 'classic_win', unlockedAtMs: t },
       ]),
     );
-    expect(res.newlyUnlocked).toHaveLength(2);
+    expect(res.newlyUnlocked).toHaveLength(3);
     expect(res.state.unlocked.first_daily).toEqual({ unlockedAtMs: t });
 
     expect(writeMock).toHaveBeenCalledTimes(1);
     expect(writeMock.mock.calls[0]?.[0]).toMatchObject({
       gameKey: 'sudoku',
-      slot: 'achievements_v1',
-      data: { v: 1, unlocked: { first_win: { unlockedAtMs: t }, first_daily: { unlockedAtMs: t } } },
+      slot: 'progress_v2',
+      data: { v: 2, badges: { v: 1, unlocked: {
+        first_win: { unlockedAtMs: t }, first_daily: { unlockedAtMs: t }, classic_win: { unlockedAtMs: t },
+      } }, solves: { 'daily:2026-08-01': { at: t, variant: 'classic', legacy: true } } },
     });
   });
 
   test('second refresh with everything already persisted unlocks nothing and writes nothing', async () => {
     const t = Date.parse('2026-08-01T12:00:00.000Z');
     readMock.mockResolvedValue({
-      data: { v: 1, unlocked: { first_win: { unlockedAtMs: t }, first_daily: { unlockedAtMs: t } } },
+      data: {
+        ...emptyProgress(), guestBaseline: true,
+        badges: { v: 1, unlocked: { first_win: { unlockedAtMs: t }, first_daily: { unlockedAtMs: t }, classic_win: { unlockedAtMs: t } } },
+        solves: { 'daily:2026-08-01': { at: t, variant: 'classic', legacy: true } },
+      },
     });
     loadLocalStatsMock.mockResolvedValue(emptyStats());
     readDailyCompletionIndexMock.mockResolvedValue({ v: 1, byDateKey: { '2026-08-01': { completedAtMs: t } } });
@@ -130,8 +143,16 @@ describe('refreshAchievements — lazy evaluation + persistence', () => {
 
     const res = await refreshAchievements({ nowMs: NOW_MS });
 
-    expect(res.newlyUnlocked).toHaveLength(2);
+    expect(res.newlyUnlocked).toHaveLength(3);
     expect(res.state.unlocked.first_win).toEqual({ unlockedAtMs: t });
+    expect(res.saved).toBe(false);
+    expect(hasUnsavedProgress()).toBe(true);
+    writeMock.mockResolvedValue({ ok: true });
+    noHistory();
+    const retry = await refreshAchievements({ nowMs: NOW_MS });
+    expect(retry.saved).toBe(true);
+    expect(retry.state.unlocked.first_win).toEqual({ unlockedAtMs: t });
+    expect(hasUnsavedProgress()).toBe(false);
   });
 
   test('unreadable stats and daily index degrade to empty inputs, not a crash', async () => {

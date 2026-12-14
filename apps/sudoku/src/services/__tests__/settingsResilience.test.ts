@@ -27,6 +27,7 @@ jest.mock('../sync', () => ({
 }));
 
 import { useSettingsStore } from '../../state/useSettingsStore';
+import { setAccountOwner } from '../accountScope';
 import type { SudokuSettingsV1 } from '../settingsModel';
 import { flushPendingSettingsWrite, loadLocalSettings, syncSettingsOnce, updateLocalSettings } from '../settings';
 
@@ -41,8 +42,10 @@ function settings(args: { updatedAtMs: number; deviceId: string; sound?: boolean
   };
 }
 
-beforeEach(() => {
-  readMock.mockReset();
+beforeEach(async () => {
+  readMock.mockReset().mockResolvedValue(null);
+  setAccountOwner(null);
+  await loadLocalSettings();
   writeMock.mockReset();
   pullSaveMock.mockReset();
   pushSaveMock.mockReset();
@@ -61,7 +64,7 @@ describe('loadLocalSettings never fails the boot step', () => {
     expect(useSettingsStore.getState().settings).toEqual(loaded);
   });
 
-  test('falls back to defaults when storage refuses the first-run write (quota / blocked)', async () => {
+  test('uses defaults without writing when the first-run storage is blocked', async () => {
     readMock.mockResolvedValue(null);
     writeMock.mockRejectedValue(new Error('QuotaExceededError'));
 
@@ -69,10 +72,15 @@ describe('loadLocalSettings never fails the boot step', () => {
 
     expect(loaded.kind).toBe('sudoku_settings');
     expect(useSettingsStore.getState().settings).toEqual(loaded);
+    expect(writeMock).not.toHaveBeenCalled();
   });
 });
 
 describe('syncSettingsOnce race with a concurrent edit', () => {
+  beforeEach(async () => {
+    setAccountOwner('player-a');
+    await loadLocalSettings();
+  });
   test('a change made during the pull is not reverted by the remote copy', async () => {
     const original = settings({ updatedAtMs: 100, deviceId: 'device-a', sound: true });
     useSettingsStore.setState({ settings: original });
@@ -90,7 +98,7 @@ describe('syncSettingsOnce race with a concurrent edit', () => {
 
     expect(useSettingsStore.getState().settings).toEqual(newerLocalEdit);
     // ...and the surviving edit is what gets uploaded.
-    expect(pushSaveMock).toHaveBeenCalledWith('settings', newerLocalEdit);
+    expect(pushSaveMock).toHaveBeenCalledWith('settings', newerLocalEdit, 'player-a');
   });
 
   test('a genuinely newer remote value still wins when nothing changed locally', async () => {

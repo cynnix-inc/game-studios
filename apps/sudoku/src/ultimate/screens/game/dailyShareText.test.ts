@@ -1,5 +1,5 @@
 import {
-  DAILY_SHARE_URL,
+  readChallengeDay,
   SHARE_GRID_BLOCKS,
   buildDailyShareText,
   buildShareGridLines,
@@ -40,12 +40,12 @@ describe('buildDailyShareText', () => {
 
   it('reads as a spoiler-free result block', () => {
     expect(buildDailyShareText(BASE)).toBe(
-      ['Ultimate Sudoku — Daily 2026-08-05', 'Skilled · 07:42 · no mistakes · no hints', '🟨🟨🟨', '🟨🟨🟨', '🟨🟨🟨', DAILY_SHARE_URL].join('\n'),
+      ['Ultimate Sudoku — Daily 2026-08-05', 'Skilled · 07:42 · no mistakes · no hints', '🟨🟨🟨', '🟨🟨🟨', '🟨🟨🟨', 'https://sudoku.cynnix.com/?daily=2026-08-05'].join('\n'),
     );
   });
 
   it('ends with the site URL', () => {
-    expect(buildDailyShareText(BASE).endsWith(DAILY_SHARE_URL)).toBe(true);
+    expect(buildDailyShareText(BASE).endsWith('https://sudoku.cynnix.com/?daily=2026-08-05')).toBe(true);
   });
 
   it('never leaks a digit through the picture', () => {
@@ -80,7 +80,7 @@ describe('buildDailyShareText', () => {
   it('omits the picture rather than guessing when the mask is not a full board', () => {
     expect(buildShareGridLines([true, false])).toEqual([]);
     const text = buildDailyShareText({ ...BASE, givensMask: [true, false] });
-    expect(text).toBe(['Ultimate Sudoku — Daily 2026-08-05', 'Skilled · 07:42 · no mistakes · no hints', DAILY_SHARE_URL].join('\n'));
+    expect(text).toBe(['Ultimate Sudoku — Daily 2026-08-05', 'Skilled · 07:42 · no mistakes · no hints', 'https://sudoku.cynnix.com/?daily=2026-08-05'].join('\n'));
   });
 });
 
@@ -106,4 +106,26 @@ describe('buildShareSummaryLine', () => {
   it('never reports negative time', () => {
     expect(buildShareSummaryLine({ difficultyLabel: 'Novice', elapsedMs: -5_000, mistakes: 0, hintsUsed: 0 })).toContain('00:00');
   });
+});
+
+describe('Daily links', () => {
+  it('selects the shared puzzle, including archive and current boundary dates', () => {
+    for (const day of ['2026-07-06', '2026-11-08', '2026-12-10']) {
+      expect(readChallengeDay('?daily=' + day, '2026-12-10')).toBe(day);
+    }
+  });
+
+  it.each(['', '2026-07-05', '2026-12-11', '2026-11-31', '2026-10-00', '2026-8-1', '2026-11-01x'])(
+    'ignores invalid or unavailable dates (%s)', (day) => {
+      expect(readChallengeDay('?daily=' + day, '2026-12-10')).toBeNull();
+    },
+  );
+});
+
+it('labels a replay and distinguishes the adjusted score from raw time without suggesting a rank', () => {
+  const text = buildDailyShareText({ ...BASE, replay: true, scoreMs: BASE.elapsedMs + 30_000, hintsUsed: 1 });
+  expect(text).toContain('Daily 2026-08-05 · Replay');
+  expect(text).toContain('Skilled · 07:42 · no mistakes · 1 hint');
+  expect(text).toContain('Score 08:12');
+  expect(text).not.toMatch(/rank/i);
 });
