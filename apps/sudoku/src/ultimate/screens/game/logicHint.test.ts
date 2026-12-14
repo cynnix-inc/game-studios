@@ -52,6 +52,23 @@ function numeralsIn(text: string): string[] {
   return Array.from(new Set(text.match(/[0-9]/g) ?? [])).sort();
 }
 
+it('highlights both almost locked sets and crosses off only the proven candidate outside them', () => {
+  const puzzle = Array.from('000304297740012053032570100517000002423158769006247531070000918300700020000000370', Number);
+  const hint = findLogicHint({ puzzle });
+  expect(hint).toMatchObject({
+    kind: 'step',
+    technique: 'ALS_XZ',
+    title: 'Almost locked sets',
+    cells: [56, 57, 46, 64, 73],
+    digits: [6],
+    elimCells: [54],
+    eliminations: { 54: [6] },
+    placesDigit: false,
+    chainLinks: null,
+  });
+  expect(numeralsIn(hint.body)).toEqual(['6']);
+});
+
 describe('technique coverage matches the engine', () => {
   it('explains exactly the techniques the engine implements', () => {
     expect([...EXPLAINABLE_TECHNIQUE_IDS].sort()).toEqual([...IMPLEMENTED_TECHNIQUE_IDS].sort());
@@ -690,6 +707,7 @@ describe('every step of a real hard solve is explained', () => {
       'XY_WING',
       'XYZ_WING',
       'W_WING',
+      'ALS_XZ',
       'AIC',
       'FORCING_CHAIN',
       'UNIQUE_RECTANGLE',

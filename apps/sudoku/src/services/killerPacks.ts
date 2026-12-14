@@ -1,27 +1,16 @@
-/**
- * Serves Killer boards from the bundled packs.
- *
- * Deliberately much smaller than `freeplayPacks.ts`. That service fetches updated packs over the
- * network, caches them with etags and falls back to the bundled copies; Killer has no remote packs
- * to fetch, so this reads the bundled files and nothing else. When remote Killer packs exist, this
- * is where that grows — the selection and validation seam is already the same shape.
- *
- * WHY PACKS AT ALL: Killer cannot generate on the device fast enough (the hardest tier measured
- * ~13s per board). See `killerPacksValidation.ts` in the engine.
- *
- * Randomize unseen boards, then replay the least recently served one. Persist the order across
- * sessions independently of the active game save.
- */
-
-import { createSaveService } from '@cynnix-studios/game-foundation';
+/** Verified starter and web packs are shared. Deals and generated stock belong to each player. */
+import { createSaveService, fetchWithTimeout } from '@cynnix-studios/game-foundation';
 import {
   assertKillerPack,
+  DIFFICULTIES,
   cageOfCell,
   type Difficulty,
   type KillerCage,
   type KillerPackV1,
 } from '@cynnix-studios/sudoku-core';
 
+import catalogue from '../killerPacks/refills.json';
+import { includeSyncedWins, puzzleReserve, type PuzzleReserve } from './puzzleReserve';
 import { createPlayHistory } from './freeplayPlayed';
 
 import bundledNovice from '../killerPacks/bundled/novice.json';
@@ -74,22 +63,102 @@ export function killerPackSize(difficulty: Difficulty): number {
   return killerPackFor(difficulty).puzzles.length;
 }
 
-export function createKillerPacksService(saveService = createSaveService()) {
+// These hashes are pinned in the app after the pack builder proves every cage
+// layout has a unique solution. A cache read is subject to the same check.
+async function verifiedRefill(d: Difficulty, body: string) {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
+  const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  if (hex !== catalogue.hashes[d]) throw new Error('Killer pack checksum mismatch');
+  const pack = assertKillerPack(JSON.parse(body));
+  if (pack.difficulty !== d || pack.version !== catalogue.version)
+    throw new Error('Unexpected Killer pack');
+  return pack;
+}
+
+export function createKillerPacksService(
+  saveService = createSaveService(),
+  reserve?: PuzzleReserve,
+) {
   const history = createPlayHistory(saveService, 'killer');
+  const refills = new Map<Difficulty, KillerPackV1>();
+  const pending = new Map<Difficulty, Promise<void>>();
+  const slot = (d: Difficulty) => 'killer:pack:' + d;
+  const verifiedBoards = (d: Difficulty) => [
+    ...killerPackFor(d).puzzles,
+    ...(refills.get(d)?.puzzles ?? []),
+  ];
+  const inventory = (d: Difficulty) => {
+    const puzzles = verifiedBoards(d);
+    const ranks = history.ranks(d);
+    includeSyncedWins('killer', puzzles, ranks);
+    return { puzzles, ranks, unseen: puzzles.filter((p) => !ranks.has(p.puzzle_id)) };
+  };
+
+  async function download(d: Difficulty) {
+    const url = '/puzzles/killer/' + catalogue.version + '/' + d + '.json';
+    const response = await fetchWithTimeout(url, undefined, {
+      timeoutMs: 10000,
+      maxAttempts: 2,
+      idempotent: true,
+    });
+    if (!response.ok) return;
+    const body = await response.text();
+    refills.set(d, await verifiedRefill(d, body));
+    reserve?.updated('killer', d, inventory(d).unseen.length);
+    await saveService.local.write({ gameKey: 'sudoku', slot: slot(d), data: { body } });
+  }
+
+  function refresh(d: Difficulty) {
+    if (refills.has(d) || typeof window === 'undefined' || !globalThis.crypto?.subtle) return;
+    if (!pending.has(d)) {
+      pending.set(
+        d,
+        download(d)
+          .catch(() => undefined)
+          .finally(() => {
+            pending.delete(d);
+          }),
+      );
+    }
+    return pending.get(d);
+  }
+
   return {
-    initFromStorage: history.initFromStorage,
+    refresh,
+    verifiedBoards,
+    async initFromStorage() {
+      await Promise.all([
+        history.initFromStorage(),
+        ...DIFFICULTIES.map(async (d) => {
+          if (refills.has(d)) return;
+          try {
+            const cached = await saveService.local.read<{ body: string }>('sudoku', slot(d));
+            if (cached?.data.body) refills.set(d, await verifiedRefill(d, cached.data.body));
+          } catch {
+            // Missing, corrupt and previously versioned web packs can be replaced on demand.
+          }
+        }),
+      ]);
+    },
+    maintainSupply(d: Difficulty) {
+      void refresh(d);
+      reserve?.maintain('killer', d, inventory(d).unseen.length);
+    },
     getPuzzleSync(
       difficulty: Difficulty,
       pick: (count: number) => number = (count) => Math.floor(Math.random() * count),
     ): KillerSelection {
-      const { puzzles } = killerPackFor(difficulty);
-      const ranks = history.ranks(difficulty);
-      const unseen = puzzles.filter((p) => !ranks.has(p.puzzle_id));
-      const repeat = unseen.length === 0;
-      const chosen = repeat
-        ? puzzles.reduce((a, b) => (ranks.get(a.puzzle_id)! < ranks.get(b.puzzle_id)! ? a : b))
-        : unseen[Math.max(0, Math.min(unseen.length - 1, Math.floor(pick(unseen.length))))]!;
-      history.record(difficulty, chosen.puzzle_id);
+      void refresh(difficulty);
+      const { puzzles, ranks, unseen } = inventory(difficulty);
+      const fresh = unseen.length ? undefined : reserve?.take('killer', difficulty, puzzles);
+      const repeat = !fresh?.cages && unseen.length === 0;
+      const chosen = fresh?.cages
+        ? { ...fresh, cages: fresh.cages }
+        : repeat
+          ? puzzles.reduce((a, b) => (ranks.get(a.puzzle_id)! <= ranks.get(b.puzzle_id)! ? a : b))
+          : unseen[Math.max(0, Math.min(unseen.length - 1, Math.floor(pick(unseen.length))))]!;
+      if (!fresh?.cages) history.record(difficulty, chosen.puzzle_id);
+      reserve?.maintain('killer', difficulty, Math.max(0, unseen.length - 1));
 
       const cages: KillerCage[] = chosen.cages.map((c) => ({ cells: [...c.cells], sum: c.sum }));
       return {
@@ -105,6 +174,8 @@ export function createKillerPacksService(saveService = createSaveService()) {
   };
 }
 
-const killerPacksService = createKillerPacksService();
+const killerPacksService = createKillerPacksService(createSaveService(), puzzleReserve);
+export const verifiedKillerBoards = killerPacksService.verifiedBoards;
+export const maintainKillerSupply = killerPacksService.maintainSupply;
 export const getKillerPuzzle = killerPacksService.getPuzzleSync;
 export const initKillerPacks = killerPacksService.initFromStorage;

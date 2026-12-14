@@ -44,7 +44,7 @@ import {
  *    Advanced  NAKED_TRIPLE, HIDDEN_TRIPLE, SIMPLE_COLORING
  *    Expert    NAKED_QUAD, HIDDEN_QUAD, X_WING, SWORDFISH   (MULTI_COLORING not implemented)
  *    Fiendish  XY_WING, XYZ_WING, W_WING, FORCING_CHAIN
- *    Ultimate  AIC, UNIQUE_RECTANGLE                        (NISHIO, JELLYFISH, BUG_PLUS_ONE not implemented)
+ *    Ultimate  ALS_XZ (Classic), AIC, UNIQUE_RECTANGLE      (NISHIO, JELLYFISH, BUG_PLUS_ONE not implemented)
  *
  * The order is FIXED — that is the only thing that stops ratings drifting — and
  * it is now also MONOTONIC IN TIER: no technique is ever attempted before a
@@ -76,7 +76,8 @@ import {
  * Fiendish-capped run could finish by forcing chain and report Fiendish while
  * the uncapped run finished by AIC and reported Ultimate.
  *
- * Nothing about what any technique DOES changed here — only when it is tried.
+ * The December 2026 Classic extension adds ALS-XZ before the chain search.
+ * The relative order of every existing technique is unchanged.
  *
  * MULTI_COLORING, JELLYFISH, BUG_PLUS_ONE and NISHIO are NOT implemented. When
  * the solver runs out of moves the result says so explicitly
@@ -1062,6 +1063,80 @@ function tryWWing(geo: RateGeometry, state: State): StepOutcome | null {
 }
 
 // ---------------------------------------------------------------------------
+// Ultimate — almost locked sets (ALS-XZ).
+// ---------------------------------------------------------------------------
+
+type AlmostLockedSet = { cells: number[]; mask: number };
+
+/** One to three cells in one house with exactly one more candidate digit than cells. */
+function almostLockedSets(geo: RateGeometry, state: State): AlmostLockedSet[] {
+  const sets: AlmostLockedSet[] = [];
+  for (const unit of geo.units) {
+    const cells = unit.cells.filter(c => state.cands[c] !== 0 && popcount(state.cands[c]!) <= 4);
+    const group: number[] = [];
+    const visit = (start: number, mask: number) => {
+      for (let i = start; i < cells.length; i++) {
+        const c = cells[i]!;
+        const next = mask | state.cands[c]!;
+        const size = popcount(next);
+        if (size > 4) continue;
+        group.push(c);
+        // A singleton already occurs exactly once in the row scan.
+        if (size === group.length + 1 && (group.length > 1 || unit.kind === 'row')) {
+          sets.push({ cells: [...group], mask: next });
+        }
+        if (group.length < 3) visit(i + 1, next);
+        group.pop();
+      }
+    };
+    visit(0, 0);
+  }
+  // Smaller patterns first, then the stable house and cell scan order.
+  return sets.sort((a, b) => a.cells.length - b.cells.length);
+}
+
+/**
+ * Each group must use all but one of its candidate digits. If all possible
+ * X cells in one group see all X cells in the other, at least one group has
+ * to omit X. That group must use every other digit, including the shared Z.
+ * A cell outside both groups seeing every possible Z therefore cannot hold Z.
+ * This is a direct counting argument. No assumption, search or uniqueness rule.
+ */
+function tryAlsXz(geo: RateGeometry, state: State): StepOutcome | null {
+  if (geo.variant !== 'classic') return null;
+  const sets = almostLockedSets(geo, state);
+  for (let i = 0; i < sets.length; i++) {
+    const a = sets[i]!;
+    for (let j = i + 1; j < sets.length; j++) {
+      const b = sets[j]!;
+      const shared = a.mask & b.mask;
+      if (popcount(shared) < 2 || a.cells.some(c => b.cells.includes(c))) continue;
+      for (const x of digitsOfMask(shared)) {
+        const xBit = 1 << (x - 1);
+        const restricted = a.cells.every(c => !(state.cands[c]! & xBit) ||
+          b.cells.every(p => !(state.cands[p]! & xBit) || geo.sees(c, p)));
+        if (!restricted) continue;
+        const both = [...a.cells, ...b.cells];
+        for (const z of digitsOfMask(shared & ~xBit)) {
+          const zBit = 1 << (z - 1);
+          const anchors = both.filter(c => state.cands[c]! & zBit);
+          const targets = cellsSeeingAll(geo, state, anchors, zBit, both);
+          if (!targets.length) continue;
+          const { eliminations, removed } = eliminateFrom(state, targets, zBit);
+          return {
+            technique: 'ALS_XZ',
+            placements: 0,
+            eliminations,
+            notes: `cells:${both.join(',')} split:${a.cells.length} x:${x} d:${z} elims:${removed.join(',')} rule:alsxz`,
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Ultimate — AIC (alternating inference chain).
 //
 // Defined here, above FORCING_CHAIN, only because `aicTargets` and the node
@@ -1720,8 +1795,9 @@ const PIPELINE: readonly PipelineEntry[] = [
   { technique: 'XYZ_WING', run: tryXYZWing },
   { technique: 'W_WING', run: tryWWing },
   { technique: 'FORCING_CHAIN', run: tryForcingChain },
-  // Ultimate — AIC, then uniqueness. (NISHIO, JELLYFISH and BUG_PLUS_ONE are
+  // Ultimate — Classic almost locked sets, AIC, then uniqueness. (NISHIO, JELLYFISH and BUG_PLUS_ONE are
   // not implemented; NISHIO deliberately so — see `contract.ts`.)
+  { technique: 'ALS_XZ', run: tryAlsXz },
   { technique: 'AIC', run: tryAic },
   { technique: 'UNIQUE_RECTANGLE', run: tryUniqueRectangle },
 ];

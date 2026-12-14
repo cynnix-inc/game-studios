@@ -1,0 +1,11 @@
+{
+  "version": "killer-v1",
+  "hashes": {
+    "novice": "5110e55d3d080ed13476831b68ef1702e43abd57cb3d0d448952e47818f321c8",
+    "skilled": "768e37ace1b9d61756daa60a6aeb7b53850d1e9f84c324be50813c0c11bd015f",
+    "advanced": "710b3cc2ea369f3594da1fba5140ac6e347d7fbc6292755e1f46d94b26e1e75a",
+    "expert": "f8e6ec46e13d70dea6ced979c307782cda82183c02e9707b24b8fa8a943b7f71",
+    "fiendish": "8cee656fe6b12c998028f9e99b1e1fc69acd56552774f24da945d0cbeb62d771",
+    "ultimate": "e56214722629301cd7d3de250042cc87688cc213a866734e4f0c5491ae8d91c9"
+  }
+}

@@ -2,12 +2,16 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import {
+  assertFreePlayPack,
   assertPuzzleSolutionContract,
+  createRng,
   generateRatedFreePlay,
   rate,
   TIER_SIGNATURE_TECHNIQUES,
   type Difficulty,
+  type FreePlayPackPuzzleV1,
   type FreePlayPackV1,
+  type RateResult,
 } from '../packages/sudoku-core/src/index';
 
 /**
@@ -18,12 +22,20 @@ import {
  *
  *   ./node_modules/.bin/tsx scripts/generate-freeplay-packs.ts
  *
- * For the public refill packs, append `--refill refill-v1 --count 40`. Use a new
+ * For the public refill packs, append `--refill mix-v3 --count 80`. Use a new
  * version for each new set. It determines the seeds, IDs and cacheable URLs.
  * The manifest is switched only after all six packs pass the same checks as
  * bundled puzzles, so an interrupted run leaves the previous set usable.
  *
- * Takes about 90s for the default 20 puzzles per tier, almost all of it Expert.
+ * To keep every old board and ID, pass --extend <old pack directory>.
+ * The first balanced release used these two runs, in order:
+ *   --extend apps/sudoku/src/freeplayPacks/bundled --version mix-v1 --prefix mix-v1 --count 40
+ *   --extend apps/sudoku/public/puzzles/freeplay/refill-v1 --refill mix-v1 --count 80
+ * Both use the same seed stream. Refills skip anything already in the starter set.
+ * The ALS-XZ update reorders Ultimate only. Extend the existing starter and
+ * mix-v1 refill at their existing sizes with --difficulty ultimate --version
+ * mix-v2 --prefix mix-v1. Write the refill to a new version directory before
+ * switching its manifest entry. No puzzle ID, grid or solution changes.
  *
  * Every puzzle written here is certified by the technique solver at the pack's
  * own difficulty. That is the whole point of this script: the pack file says
@@ -66,6 +78,7 @@ import {
 
 type Args = {
   outDir: string;
+  extend?: string;
   count: number;
   version: string;
   prefix: string;
@@ -105,13 +118,13 @@ function isDifficulty(x: string): x is Difficulty {
 function parseArgs(argv: string[]): Args {
   const out: Args = {
     outDir: 'apps/sudoku/src/freeplayPacks/bundled',
-    count: 20,
-    version: 'bundled-v2',
-    prefix: 'bundled',
+    count: 40,
+    version: 'bundled-v3',
+    prefix: 'bundled-v3',
     maxAttempts: undefined,
     seedBase: 1,
     seedNamespace: null,
-    maxCandidates: 400,
+    maxCandidates: 1000,
     maxSearchNodes: 2_000,
     difficulties: null,
     refill: false,
@@ -120,6 +133,12 @@ function parseArgs(argv: string[]): Args {
   let refillVersion: string | undefined;
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
+    if (a === '--extend') {
+      const source = argv[++i];
+      if (!source || source.startsWith('--')) throw new Error('--extend requires a pack directory');
+      out.extend = source;
+      continue;
+    }
     if (a === '--refill') {
       refillVersion = argv[++i];
       if (!refillVersion || !/^[a-z0-9][a-z0-9_-]*$/i.test(refillVersion)) {
@@ -195,15 +214,86 @@ function seedStringFor(namespace: string, difficulty: Difficulty, seedIndex: num
 
 /**
  * Re-derives the tier from the puzzle alone: no cap, no generator context.
- * Returns the certified tier, or null when the puzzle does not certify at
+ * Returns the full rating, or null when the puzzle does not certify at
  * `difficulty`.
  */
-function certifyFromPuzzleAlone(puzzle: readonly number[], difficulty: Difficulty): Difficulty | null {
+function certifyFromPuzzleAlone(puzzle: readonly number[], difficulty: Difficulty): RateResult | null {
   const r = rate(puzzle, { checkUniqueness: false });
   if (!r.ok || r.tier !== difficulty) return null;
   const signatures = TIER_SIGNATURE_TECHNIQUES[difficulty];
   if (!r.techniquesUsed.some((id) => signatures.has(id))) return null;
-  return r.tier;
+  return r;
+}
+
+// Count every board that uses an alternating chain, including the rare case
+// where a unique rectangle ranks higher. A longer chain is still a chain.
+function varietyGroup(r: RateResult): string {
+  return r.techniquesUsed.includes('AIC') ? 'AIC' : r.highestTechnique!;
+}
+
+// New players see the pack in file order. Vary the gaps rather than always
+// alternating two techniques. Keep enough separators for the remaining boards.
+function dealOrder(queues: FreePlayPackPuzzleV1[][], rng: ReturnType<typeof createRng>) {
+  const result: FreePlayPackPuzzleV1[] = [];
+  let last: FreePlayPackPuzzleV1[] | undefined;
+  let streak = 0;
+  let left = queues.reduce((sum, q) => sum + q.length, 0);
+  while (left > 0) {
+    // A group with n other boards left can fit twice between them and once
+    // at the end. When close to that limit, take one now to avoid a long tail.
+    const largest = queues.reduce((a, b) => a.length >= b.length ? a : b);
+    const urgent = largest.length >= 2 * (left - largest.length);
+    const choices = queues.filter(q => q.length && (q !== last || (streak < 2 && result.length > 1)));
+    const next = urgent || !choices.length ? largest : choices[rng.int(0, choices.length - 1)]!;
+    result.push(next.shift()!);
+    streak = next === last ? streak + 1 : 1;
+    last = next;
+    left--;
+  }
+  return result;
+}
+
+function interleave(groups: Map<string, FreePlayPackPuzzleV1[]>, seed: string, prefix: string) {
+  const rng = createRng(seed);
+  const additions = new Map<string, string>();
+  const queues = [...groups.keys()].sort().map(key => {
+    const group = groups.get(key)!;
+    const isNew = (p: FreePlayPackPuzzleV1) => p.puzzle_id.startsWith(prefix + ':');
+    for (const p of group.filter(isNew)) additions.set(p.puzzle_id, key);
+    // Space new puzzles evenly among the old ones for this technique.
+    return [group.filter(isNew), group.filter(p => !isNew(p))]
+      .flatMap(batch => batch.map((p, i) => ({ p, position: (i + 0.5) / batch.length })))
+      .sort((a, b) => a.position - b.position)
+      .map(item => item.p);
+  });
+
+  // Someone who exhausted the previous release only sees the additions.
+  // Prefer an order with short runs for that player as well as a new player.
+  let best: FreePlayPackPuzzleV1[] = [];
+  let shortest = Infinity;
+  for (let trial = 0; trial < 64; trial++) {
+    const order = dealOrder(queues.map(q => q.slice()), rng);
+    const fresh = order.map(p => additions.get(p.puzzle_id)).filter(Boolean);
+    let longest = 0;
+    let streak = 0;
+    for (let i = 0; i < fresh.length; i++) {
+      streak = fresh[i] === fresh[i - 1] ? streak + 1 : 1;
+      longest = Math.max(longest, streak);
+    }
+    if (longest < shortest) {
+      best = order;
+      shortest = longest;
+    }
+    if (shortest <= 2 || groups.size === 1) break;
+  }
+  return best;
+}
+
+async function readPack(directory: string, d: Difficulty): Promise<FreePlayPackV1> {
+  const file = path.join(directory, d + '.json');
+  const pack = assertFreePlayPack(JSON.parse(await fs.readFile(file, 'utf8')));
+  if (pack.difficulty !== d) throw new Error(`Wrong difficulty in ${file}`);
+  return pack;
 }
 
 function observedTierLabel(difficulty: Difficulty, puzzle: readonly number[]): string {
@@ -334,10 +424,19 @@ type TierReport = {
   bytes: number;
 };
 
-async function writePackFile(args: { outDirAbs: string; pack: FreePlayPackV1 }): Promise<number> {
+async function writePackFile(args: { outDirAbs: string; pack: FreePlayPackV1; refill: boolean }): Promise<number> {
   const p = path.join(args.outDirAbs, `${args.pack.difficulty}.json`);
   const body = JSON.stringify(args.pack);
-  await fs.writeFile(p, body);
+  // A device holding this version will never ask for its contents again.
+  // Allow identical reruns, but require a new URL for any changed refill.
+  try {
+    await fs.writeFile(p, body, { flag: args.refill ? 'wx' : 'w' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if ((await fs.readFile(p, 'utf8')) !== body) {
+      throw new Error(`Refusing to replace ${p}. Choose a new --refill version.`);
+    }
+  }
   return Buffer.byteLength(body);
 }
 
@@ -369,8 +468,19 @@ async function main() {
   const runStart = Date.now();
 
   for (const d of diffs) {
-    const puzzles: FreePlayPackV1['puzzles'] = [];
-    const seen = new Set<string>();
+    const groups = new Map<string, FreePlayPackPuzzleV1[]>();
+    const groupLimit = d === 'novice' ? args.count : Math.ceil(args.count * 0.6);
+    const ids = new Set<string>();
+    const solutions = new Set<string>();
+    if (args.refill) {
+      const starter = await readPack('apps/sudoku/src/freeplayPacks/bundled', d);
+      for (const p of starter.puzzles) {
+        ids.add(p.puzzle_id);
+        solutions.add(p.solution.join(''));
+      }
+    }
+    const previous = args.extend ? (await readPack(args.extend, d)).puzzles : [];
+    if (previous.length > args.count) throw new Error(`Refusing to shorten the existing ${d} pack`);
     const rejections = new Map<string, number>();
     const msPerAccepted: number[] = [];
     const nodeCounts: number[] = [];
@@ -382,63 +492,72 @@ async function main() {
 
     const reject = (key: string) => rejections.set(key, (rejections.get(key) ?? 0) + 1);
 
-    while (puzzles.length < args.count) {
+    let accepted = 0;
+    while (accepted < args.count) {
       if (candidates >= args.maxCandidates) {
         throw new Error(
-          `[freeplay-packs] ${d}: gave up after ${candidates} candidates with only ${puzzles.length}/${args.count} certified. ` +
+          `[freeplay-packs] ${d}: gave up after ${candidates} candidates with only ${accepted}/${args.count} certified. ` +
             `Raise --maxCandidates or --maxAttempts; a short or uncertified pack is not written.`,
         );
       }
 
       const t0 = Date.now();
-      const gen = generateRatedFreePlay(d, {
-        seedString: seedStringFor(namespace, d, seedIndex),
-        ...(args.maxAttempts !== undefined ? { maxAttempts: args.maxAttempts } : {}),
-      });
-      const elapsed = Date.now() - t0;
-      candidates++;
-
-      if (!gen.tierGateSatisfied) {
-        // The engine could not hit the tier for this seed and honestly said so.
-        // Record what it actually produced, then move to the next seed. It is
-        // never written under this tier's label.
-        reject(`gate_missed:${observedTierLabel(d, gen.puzzle as unknown as number[])}`);
-        seedIndex++;
-        continue;
+      let candidate = previous[accepted];
+      if (!candidate) {
+        const index = seedIndex++;
+        const id = puzzleId(args.prefix, d, index);
+        if (ids.has(id)) continue;
+        const gen = generateRatedFreePlay(d, {
+          seedString: seedStringFor(namespace, d, index),
+          ...(args.maxAttempts !== undefined ? { maxAttempts: args.maxAttempts } : {}),
+        });
+        candidates++;
+        if (!gen.tierGateSatisfied) {
+          reject(`gate_missed:${observedTierLabel(d, gen.puzzle)}`);
+          continue;
+        }
+        candidate = { puzzle_id: id, puzzle: [...gen.puzzle], solution: [...gen.solution] };
       }
-
-      const puzzle = gen.puzzle as unknown as number[];
-      const solution = gen.solution as unknown as number[];
+      const { puzzle, solution, puzzle_id } = candidate;
+      const elapsed = Date.now() - t0;
+      const skip = (reason: string) => {
+        if (accepted < previous.length) throw new Error(`Cannot retain ${puzzle_id}: ${reason}`);
+        reject(reason);
+      };
 
       // Independent re-derivation: uncapped rating, from the puzzle alone.
-      if (certifyFromPuzzleAlone(puzzle, d) === null) {
-        reject(`recheck_failed:${observedTierLabel(d, puzzle)}`);
-        seedIndex++;
+      const rating = certifyFromPuzzleAlone(puzzle, d);
+      if (!rating) {
+        skip(`recheck_failed:${observedTierLabel(d, puzzle)}`);
+        continue;
+      }
+      const key = varietyGroup(rating);
+      const group = groups.get(key) ?? [];
+      if (group.length >= groupLimit) {
+        skip(`too_many:${key}`);
+        continue;
+      }
+      const solutionKey = solution.join('');
+      if (ids.has(puzzle_id) || solutions.has(solutionKey)) {
+        skip('duplicate');
         continue;
       }
 
       const nodes = args.maxSearchNodes > 0 ? searchNodes(puzzle, args.maxSearchNodes) : 0;
       if (args.maxSearchNodes > 0 && nodes > args.maxSearchNodes) {
-        reject('over_search_budget');
-        seedIndex++;
+        skip('over_search_budget');
         continue;
       }
 
       try {
         assertPuzzleSolutionContract(puzzle, solution);
       } catch (e) {
-        reject(`contract:${e instanceof Error ? e.message : String(e)}`);
-        seedIndex++;
+        skip(`contract:${e instanceof Error ? e.message : String(e)}`);
         continue;
       }
 
-      const key = puzzle.join('');
-      if (seen.has(key)) {
-        reject('duplicate');
-        seedIndex++;
-        continue;
-      }
-      seen.add(key);
+      ids.add(puzzle_id);
+      solutions.add(solutionKey);
 
       const clues = puzzle.reduce((n, v) => (v !== 0 ? n + 1 : n), 0);
       clueMin = Math.min(clueMin, clues);
@@ -446,21 +565,20 @@ async function main() {
       msPerAccepted.push(elapsed);
       nodeCounts.push(nodes);
 
-      puzzles.push({
-        puzzle_id: puzzleId(args.prefix, d, seedIndex),
-        puzzle,
-        solution,
-      });
-      seedIndex++;
+      group.push(candidate);
+      groups.set(key, group);
+      accepted++;
     }
 
+    const puzzles = interleave(groups, `${namespace}:${d}:${args.count}`, args.prefix);
+    candidates += previous.length;
     const pack: FreePlayPackV1 = {
       schema_version: 1,
       difficulty: d,
       version: args.version,
       puzzles,
     };
-    const bytes = await writePackFile({ outDirAbs, pack });
+    const bytes = await writePackFile({ outDirAbs, pack, refill: args.refill });
 
     reports.push({
       difficulty: d,

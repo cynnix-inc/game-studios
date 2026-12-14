@@ -42,7 +42,7 @@ describe('generateRatedFreePlay', () => {
     expect(certifying('advanced')).toEqual(['HIDDEN_TRIPLE', 'NAKED_TRIPLE', 'SIMPLE_COLORING']);
     expect(certifying('expert')).toEqual(['SWORDFISH', 'X_WING']);
     expect(certifying('fiendish')).toEqual(['FORCING_CHAIN', 'W_WING', 'XYZ_WING', 'XY_WING']);
-    expect(certifying('ultimate')).toEqual(['AIC', 'UNIQUE_RECTANGLE']);
+    expect(certifying('ultimate')).toEqual(['AIC', 'ALS_XZ', 'UNIQUE_RECTANGLE']);
   });
 
   test.each(DIFFICULTIES)('%s: unique solution, givens match solution, rating attached', (difficulty) => {
@@ -94,10 +94,8 @@ describe('generateRatedFreePlay', () => {
    * harder than Expert" — because none of their signature techniques existed.
    * They now certify real signatures, and this is what that means in practice.
    *
-   * Note what Fiendish is and is not. Contract section 7 runs AIC (Ultimate)
-   * before forcing chains (Fiendish), so a puzzle that needs any alternating
-   * chain rates Ultimate, and Fiendish is carried in practice by its wings.
-   * That is the fixed priority order doing its job, not a gap in the gate.
+   * Every lower tier is tried first. In particular, a puzzle that can be
+   * finished with Fiendish forcing chains never reaches the Ultimate patterns.
    */
   test.each(['fiendish', 'ultimate'] as const)(
     '%s: the gate is a real signature, and the certifying technique is named',
@@ -121,7 +119,7 @@ describe('generateRatedFreePlay', () => {
       const allowed =
         difficulty === 'fiendish'
           ? ['XY_WING', 'XYZ_WING', 'W_WING', 'FORCING_CHAIN']
-          : ['AIC', 'UNIQUE_RECTANGLE'];
+          : ['AIC', 'ALS_XZ', 'UNIQUE_RECTANGLE'];
       for (const id of signature) expect(allowed).toContain(id);
 
       // B1: nothing outside the tier's technique set.

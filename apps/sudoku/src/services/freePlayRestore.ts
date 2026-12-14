@@ -13,7 +13,7 @@ import {
   type KillerCages,
 } from '@cynnix-studios/sudoku-core';
 
-import { killerPackFor } from './killerPacks';
+import { verifiedKillerBoards } from './killerPacks';
 import type { InProgressSaveV1 } from './saves';
 
 type FreeSave = Extract<InProgressSaveV1, { mode: 'free' }>;
@@ -51,7 +51,7 @@ function restoreKiller(
 ): KillerCages {
   // Older saves omitted cages. A partial board alone cannot identify a puzzle,
   // especially on Ultimate where all 81 cells start empty.
-  const matches = killerPackFor(saved.difficulty).puzzles.filter(
+  const matches = verifiedKillerBoards(saved.difficulty).filter(
     (p) =>
       p.solution.every((d, i) => d === solution[i]) && p.puzzle.every((d, i) => d === givens[i]),
   );
@@ -60,7 +60,7 @@ function restoreKiller(
     throw new Error('Missing or inconsistent Killer cages');
 
   // The pack quality gate proves uniqueness for each shipped layout. Re-proving it
-  // on the phone can take seconds. Only retired layouts need a fresh proof.
+  // on the phone can take seconds. Verify unknown layouts, including retired and locally generated games.
   if (!matches.some((p) => sameLayout(p.cages, cages))) {
     assertKillerPuzzleContract(solution, cages, givens);
   }

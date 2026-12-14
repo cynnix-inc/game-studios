@@ -23,6 +23,21 @@ Before testing signed-in saves, apply [migration 0007](../supabase/migrations/00
 
 Verify a guest save survives sign-in and sign-out, then use two test sessions on one account. Resume Killer with notes and redo intact, edit it offline in both sessions and check that both copies remain available. Opening Classic must leave Killer alone. Confirm a pending Daily score stays on its original device and account. Check an interrupted save and a fresh offline launch.
 
+## Puzzle supply
+
+The web export includes one active pack for each of six difficulties in each mode. Classic downloads 80 boards per difficulty on startup and checks for updates on reconnect. Killer downloads 20 for the selected difficulty on first use. The app reuses verified downloads. Both start with 40 boards per level. Old URLs stay available for existing installs.
+
+To prepare **new** web packs, run the relevant command from the repository root with an unused version name. Allow time for hard levels to finish. The scripts check solutions and difficulty or cage constraints before updating the Classic manifest or Killer checksums. Retain the old packs, review the supply tests, then include the files in the next web release.
+
+```powershell
+node --require tsx/cjs scripts/generate-freeplay-packs.ts --refill mix-v3 --count 80
+node --require tsx/cjs scripts/generate-killer-packs.ts --refill=killer-v2 --count=20
+```
+
+Ordinary exports reuse those packs, extend the shared Daily archive and rebuild the browser generator. Each export checks for exact and disguised repeats across all dates and current and historical Classic packs. If it finds one, preserve the published board and resolve the conflict before release. To check the current local archive and refresh the browser’s exclusion list without regenerating dates, run `node --require tsx/cjs scripts/check-puzzle-equivalence.ts --write` after a full Daily export.
+
+Players’ browsers handle ongoing replenishment independently. Below 15 unseen boards in a mode and difficulty, one background worker aims to bring the total back to 40. It pauses in hidden tabs. Offline generation requires the cached worker and, for Classic, the exclusion list. If no new board is ready, the game offers a previously played board at the requested level.
+
 ## Deploying
 
 From the repo root:

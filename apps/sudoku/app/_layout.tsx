@@ -1,6 +1,10 @@
 import React, { useEffect } from 'react';
 import { Stack } from 'expo-router';
 
+// SaveService loads this lazily. Keep it in the app shell so the first offline
+// restart can open saves and refill puzzles before a second online visit.
+import '@react-native-async-storage/async-storage';
+
 import { AuthBootstrap } from '../src/bootstrap/AuthBootstrap';
 import { MakeThemeProvider } from '../src/components/make/MakeThemeProvider';
 import { getOrCreateDeviceId } from '../src/services/deviceId';
@@ -125,5 +129,3 @@ export default function RootLayout() {
     </>
   );
 }
-
-

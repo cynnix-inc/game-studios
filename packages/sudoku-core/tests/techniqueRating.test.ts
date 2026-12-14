@@ -178,6 +178,7 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
       'XYZ_WING',
       'W_WING',
       'FORCING_CHAIN',
+      'ALS_XZ',
       'AIC',
       'UNIQUE_RECTANGLE',
     ] as const) {
@@ -257,6 +258,8 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
       expect(at('SIMPLE_COLORING')).toBeLessThan(at('HIDDEN_QUAD'));
       // Fiendish forcing chains before Ultimate AIC.
       expect(at('FORCING_CHAIN')).toBeLessThan(at('AIC'));
+      expect(at('FORCING_CHAIN')).toBeLessThan(at('ALS_XZ'));
+      expect(at('ALS_XZ')).toBeLessThan(at('AIC'));
       // And the within-tier order v1.0 already had is untouched.
       expect(at('NAKED_TRIPLE')).toBeLessThan(at('HIDDEN_TRIPLE'));
       expect(at('NAKED_QUAD')).toBeLessThan(at('HIDDEN_QUAD'));
@@ -346,6 +349,7 @@ describe('technique-based rating solver (contract sections 7 and 8)', () => {
     ]);
     expect(Array.from(TIER_SIGNATURE_TECHNIQUES.ultimate).sort()).toEqual([
       'AIC',
+      'ALS_XZ',
       'BUG_PLUS_ONE',
       'NISHIO',
       'UNIQUE_RECTANGLE',

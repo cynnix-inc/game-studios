@@ -2,6 +2,10 @@
 
 ## December 14, 2026 · v2 local review
 
+- Each difficulty starts with 40 Classic and 40 Killer boards. Downloads add 80 Classic and 20 Killer per level. Killer Specialist is reachable at any one level. Existing puzzles keep their IDs.
+- When fewer than 15 unseen boards remain, the web game starts preparing more while you play. It aims for 40 ready to play and pauses when hidden. Once the generator and puzzle list are saved, this also works offline.
+- Ultimate Classic adds almost locked sets to solving and hints. On the same 120 boards the solver now uses alternating chains on 66, down from 119.
+- The web build checks every Daily against the full archive and current and past Classic packs. It rejects repeats even if the digits or grid have been rearranged.
 - First Light opens directly on Home. New Game and Daily Challenge sit above Continue. Settings → Home scenes lets you pin a favourite or rotate a selection each day.
 - Free Play remembers the puzzle type and level. Each board keeps its Zen setting. Small screens get a keypad that fits the available space. Open Why and Next on a logic hint without spending another hint.
 - Progress adds a six-chapter Journey, weekly medals, comparable solve trends, 45 achievements and two lifetime honours. All 14 earnable scenes are included, with weekly exclusives at 12, 26 and 52 wins.

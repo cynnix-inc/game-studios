@@ -117,6 +117,7 @@ export const EXPLAINABLE_TECHNIQUE_IDS = [
   'XY_WING',
   'XYZ_WING',
   'W_WING',
+  'ALS_XZ',
   'AIC',
   'FORCING_CHAIN',
   'UNIQUE_RECTANGLE',
@@ -295,6 +296,7 @@ const WBOX_POSITION: readonly string[] = ['top-left', 'top-right', 'bottom-left'
  *   SIMPLE_COLORING               "d:7 cells:4,22 elims:31 rule:trap links:5"     (or rule:wrap)
  *   X_WING / SWORDFISH            "d:7 fish:row lines:1,4 cells:.. elims:.."
  *   XY_WING / XYZ_WING / W_WING   "cells:.. d:7 elims:.. rule:xywing links:2"
+ *   ALS_XZ                        "cells:.. split:2 x:5 d:6 elims:.. rule:alsxz"
  *   AIC                           "cells:.. d:47 elims:.. rule:aic links:12"
  *   FORCING_CHAIN (placement)     "cells:40,12 d:7 rule:forcing links:9 depth:1 nodes:11"
  *   FORCING_CHAIN (elimination)   "cells:12 d:47 elims:.. rule:forcing links:9 depth:1 nodes:11"
@@ -765,6 +767,11 @@ function explainTechniqueBody(args: {
         title: 'W-Wing',
         body: `W-Wing — two far-apart squares that have the same two possible values left, one of them ${values}, plus a ${houses} elsewhere in which the other of those two values has only two possible squares, one lined up with each of the pair. That other value takes one of those two squares and knocks itself out of the pair square lined up with it, leaving that square on ${values}. So one of the pair holds ${values}, and ${values} can be crossed off every square that ${shares} with both of them.`,
       };
+    case 'ALS_XZ':
+      return {
+        title: 'Almost locked sets',
+        body: `Almost locked sets — each highlighted group has one more possible digit than squares. One shared digit can fit in at most one group because its possible squares clash. The group that leaves it out must use all its other digits, including ${values}. Cross off ${values} in each outside square that ${shares} with every possible place for it in both groups.`,
+      };
     case 'AIC':
       return {
         title: 'Alternating chain',
@@ -823,7 +830,7 @@ const UNAVAILABLE: Record<LogicHintUnavailableReason, TechniqueExplanation> = {
     body:
       'The next move on this board needs a technique this trainer does not know yet. It teaches full houses, ' +
       'singles, pairs, triples and quads, box/line moves, simple colouring, X-Wings and swordfish, XY-, XYZ- ' +
-      'and W-Wings, alternating chains, forcing chains and unique rectangles — but not the rarer patterns ' +
+      'and W-Wings, almost locked sets, alternating chains, forcing chains and unique rectangles — but not the rarer patterns ' +
       'past those, such as multi-colouring, jellyfish and the BUG family. Assist can show you the candidates ' +
       'for a square, and Direct will fill one in.',
   },
