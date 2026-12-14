@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { loadClassicIndex, writeClassicSignatures } from './check-puzzle-equivalence';
+import { PuzzleEquivalenceIndex } from '../packages/sudoku-core/src/engine/puzzleEquivalence';
 
 // Note: this is a repo build script; we import directly from the workspace source to avoid
 // depending on package install/linking at the repo root.
@@ -180,8 +182,8 @@ function generatePuzzleForDateKeyV2(
   const baseSeed = seedForDateKey({ dateKey, policyVersion });
 
   for (let round = 0; round < V2_MAX_ROUNDS; round++) {
-    // Namespaced away from Free Play's seed space so a daily and a Free Play
-    // pack puzzle can never collide on the same board.
+    // Separate seeds help avoid collisions. Only comparing the finished boards
+    // can rule out repeats, including those disguised by symmetry.
     const seedString = `daily:${policyVersion}:${dateKey}:${(baseSeed >>> 0).toString(36)}:r${round}`;
     const candidate = generateRatedFreePlay(difficulty, {
       seedString,
@@ -220,7 +222,7 @@ export async function refreshDailyLevels(outDir: string) {
   const manifestPath = path.join(outDir, 'manifest.json');
   const manifest = assertDailyManifest(JSON.parse(await fs.readFile(manifestPath, 'utf8')));
   const archiveHash = createHash('sha256');
-  const puzzles = new Set<string>();
+  const { index } = await loadClassicIndex();
   let expected = EARLIEST_DAILY_UTC_DATE;
   for (const entry of manifest.entries) {
     if (entry.date_key !== expected || entry.url !== `daily/${expected}.json`) {
@@ -232,18 +234,18 @@ export async function refreshDailyLevels(outDir: string) {
       throw new Error(`[daily-static] Puzzle hash mismatch for ${expected}`);
     }
     const payload = assertDailyPayload(JSON.parse(bytes.toString('utf8')));
-    const id = payload.puzzle.join('');
-    if (payload.date_key !== expected || puzzles.has(id) ||
+    if (payload.date_key !== expected ||
       payload.difficulty !== difficultyForDateKey(expected, 'v2') || !certifiesAt(payload.puzzle, payload.difficulty)) {
       throw new Error(`[daily-static] Puzzle failed verification for ${expected}`);
     }
-    puzzles.add(id);
+    index.add(`Daily ${expected}`, payload.puzzle);
     entry.difficulty = payload.difficulty;
     expected = shiftUtcDateKey(expected, 1);
   }
   if (expected <= publishedThrough || archiveHash.digest('hex') !== publishedHash) {
     throw new Error(`[daily-static] Existing puzzles differ from the published archive through ${publishedThrough}`);
   }
+  await writeClassicSignatures(index, outDir);
   await fs.writeFile(manifestPath, JSON.stringify(manifest));
   console.log(`[daily-static] verified and indexed ${manifest.entries.length} existing levels in ${outDir}`);
 }
@@ -276,7 +278,7 @@ async function main() {
 
   // Payloads: one distinct, deterministic, unique-solution puzzle per date.
   const genStartMs = Date.now();
-  const seenPuzzles = new Set<string>();
+  const index = fullArchive ? (await loadClassicIndex()).index : new PuzzleEquivalenceIndex();
   const tierCounts = new Map<Difficulty, number>();
   const tierMs = new Map<Difficulty, number>();
   const retried: Array<{ dateKey: string; difficulty: Difficulty; rounds: number }> = [];
@@ -294,11 +296,7 @@ async function main() {
     // Quality gate before writing (matches the runtime assertDailyPayload contract).
     assertPuzzleSolutionContract(puzzle, solution);
 
-    const puzzleId = puzzle.join('');
-    if (seenPuzzles.has(puzzleId)) {
-      throw new Error(`[daily-static] duplicate puzzle generated for ${dateKey}`);
-    }
-    seenPuzzles.add(puzzleId);
+    index.add(`Daily ${dateKey}`, puzzle);
 
     const payload = {
       schema_version: 1,
@@ -323,6 +321,7 @@ async function main() {
   if (fullArchive && keys.includes(publishedThrough) && archiveHash.digest('hex') !== publishedHash) {
     throw new Error(`[daily-static] Generated puzzles differ from the published archive through ${publishedThrough}`);
   }
+  if (fullArchive) await writeClassicSignatures(index, outDir);
   for (const [filepath, bytes] of additions) await fs.writeFile(filepath, bytes, { flag: 'wx' });
   const genElapsedMs = Date.now() - genStartMs;
 

@@ -15,8 +15,11 @@ import {
 } from '@cynnix-studios/sudoku-core';
 
 import { createPlayHistory } from './freeplayPlayed';
-import { initKillerPacks } from './killerPacks';
-import { onAccountChanged } from './accountScope';
+import { initKillerPacks, maintainKillerSupply } from './killerPacks';
+import { activeAccountId, onAccountChanged } from './accountScope';
+import { readProgressData } from './progression';
+import { readLastFreePlaySetup } from './lastFreePlaySetup';
+import { includeSyncedWins, puzzleReserve, type PuzzleReserve } from './puzzleReserve';
 
 import bundledNovice from '../freeplayPacks/bundled/novice.json';
 import bundledSkilled from '../freeplayPacks/bundled/skilled.json';
@@ -128,7 +131,7 @@ function packForDifficulty(raw: unknown, difficulty: Difficulty): FreePlayPackV1
   // Shape validation only. Puzzle soundness is a build-time gate for bundled
   // content (`scripts/generate-freeplay-packs.ts` plus the bundled-packs
   // uniqueness test in `packages/sudoku-mvp-gate`), and it is re-checked per
-  // selection below. Sweeping all 120 bundled puzzles here used to cost ~8s of
+  // selection below. Sweeping all bundled puzzles here used to cost ~8s of
   // blocking work at app start with the old easy packs, and ~15s with the
   // certified ones — for data that cannot change after the build.
   const pack = assertFreePlayPack(raw);
@@ -148,7 +151,11 @@ function buildBundledPacks(): Partial<Record<Difficulty, FreePlayPackV1>> {
 
 const DEFAULT_BUNDLED_PACKS: Partial<Record<Difficulty, FreePlayPackV1>> = buildBundledPacks();
 
-export type FreePlayPuzzleSource = 'cached_pack' | 'bundled_pack' | 'generator_fallback';
+export type FreePlayPuzzleSource =
+  | 'cached_pack'
+  | 'bundled_pack'
+  | 'background'
+  | 'generator_fallback';
 
 export type FreePlayPuzzleSelection = {
   ok: true;
@@ -175,6 +182,7 @@ export type FreePlayPacksRefreshResult =
 export type FreePlayPacksService = {
   initPlayHistory(): Promise<void>;
   initFromStorage(): Promise<void>;
+  maintainSupply(difficulty: Difficulty): void;
   refresh(): Promise<FreePlayPacksRefreshResult>;
   refreshInBackground(): void;
   getPuzzleSync(difficulty: Difficulty): FreePlayPuzzleSelection;
@@ -206,21 +214,51 @@ function makeManifestCache(saveService: ReturnType<typeof createSaveService>): E
 }
 
 export function createFreePlayPacksService(
-  deps: { saveService?: ReturnType<typeof createSaveService>; bundledPacks?: Partial<Record<Difficulty, FreePlayPackV1>> } = {},
+  deps: {
+    saveService?: ReturnType<typeof createSaveService>;
+    bundledPacks?: Partial<Record<Difficulty, FreePlayPackV1>>;
+    reserve?: PuzzleReserve;
+  } = {},
 ): FreePlayPacksService {
   const saveService = deps.saveService ?? createSaveService();
   const cache = makeManifestCache(saveService);
 
   const packs: Partial<Record<Difficulty, FreePlayPackV1>> = {};
-  const bundled: Partial<Record<Difficulty, FreePlayPackV1>> = deps.bundledPacks ?? DEFAULT_BUNDLED_PACKS;
+  const bundled: Partial<Record<Difficulty, FreePlayPackV1>> =
+    deps.bundledPacks ?? DEFAULT_BUNDLED_PACKS;
   const history = createPlayHistory(saveService, 'classic');
+  const reserve = deps.reserve;
 
-  // Verification is deterministic per (difficulty, puzzle) and packs are
-  // immutable once loaded, so each entry is checked at most once per session.
+  // Remember failed checks so an unusable cached board cannot inflate the count.
   type Verdict = { sound: boolean; certified: boolean };
   const verdicts = new Map<string, Verdict>();
 
-  const verify = (difficulty: Difficulty, source: FreePlayPuzzleSource, p: FreePlayPackPuzzleV1): Verdict => {
+  const supply = (d: Difficulty) => {
+    const ranks = history.ranks(d);
+    const entries = [
+      ...(packs[d]?.puzzles ?? []).map((p) => ({ p, source: 'cached_pack' as const })),
+      ...(bundled[d]?.puzzles ?? []).map((p) => ({ p, source: 'bundled_pack' as const })),
+    ];
+    includeSyncedWins(
+      'classic',
+      entries.map((e) => e.p),
+      ranks,
+    );
+    const unseen = entries.filter(
+      ({ p, source }) =>
+        !ranks.has(p.puzzle_id) &&
+        verdicts.get(`${source}|${d}|${p.puzzle_id}`)?.certified !== false,
+    ).length;
+    return { ranks, entries, unseen };
+  };
+
+  // Verification is deterministic per (difficulty, puzzle) and packs are
+  // immutable once loaded, so each entry is checked at most once per session.
+  const verify = (
+    difficulty: Difficulty,
+    source: FreePlayPuzzleSource,
+    p: FreePlayPackPuzzleV1,
+  ): Verdict => {
     const key = `${source}|${difficulty}|${p.puzzle_id}`;
     const cached = verdicts.get(key);
     if (cached) return cached;
@@ -231,7 +269,10 @@ export function createFreePlayPacksService(
   };
 
   const readCachedPack = async (difficulty: Difficulty): Promise<FreePlayPackV1 | null> => {
-    const saved = await saveService.local.read<Record<string, unknown>>(GAME_KEY, packSlot(difficulty));
+    const saved = await saveService.local.read<Record<string, unknown>>(
+      GAME_KEY,
+      packSlot(difficulty),
+    );
     if (!saved) return null;
     try {
       const pack = assertFreePlayPack(saved.data);
@@ -252,6 +293,9 @@ export function createFreePlayPacksService(
 
   return {
     initPlayHistory: history.initFromStorage,
+    maintainSupply(d) {
+      reserve?.maintain('classic', d, supply(d).unseen);
+    },
     async initFromStorage() {
       await history.initFromStorage();
       for (const d of DIFFICULTY_ORDER) {
@@ -293,19 +337,25 @@ export function createFreePlayPacksService(
 
         const url = resolveUrl(base, entry.url);
         try {
-          const res = await fetchWithTimeout(url, undefined, { timeoutMs: 10_000, maxAttempts: 3, idempotent: true });
+          const res = await fetchWithTimeout(url, undefined, {
+            timeoutMs: 10_000,
+            maxAttempts: 3,
+            idempotent: true,
+          });
           if (!res.ok) return { ok: false, reason: 'invalid_remote_payload' };
           const json = (await res.json()) as unknown;
           const pack = assertFreePlayPack(json);
           if (pack.difficulty !== d) return { ok: false, reason: 'invalid_remote_payload' };
-          if (pack.version !== entry.version) return { ok: false, reason: 'invalid_remote_payload' };
+          if (pack.version !== entry.version)
+            return { ok: false, reason: 'invalid_remote_payload' };
           // Every downloaded puzzle must be a real, uniquely-solvable sudoku
           // before it is stored. Difficulty is not gated here: an honest pack
           // that this engine cannot certify is still playable, and selection
           // reports it as uncertified rather than dropping it.
           let sliceStarted = Date.now();
           for (const p of pack.puzzles) {
-            if (!puzzleIsSound(p.puzzle, p.solution)) return { ok: false, reason: 'invalid_remote_payload' };
+            if (!puzzleIsSound(p.puzzle, p.solution))
+              return { ok: false, reason: 'invalid_remote_payload' };
             // Give the UI a turn between batches on slower devices.
             if (Date.now() - sliceStarted >= 8) {
               await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -313,12 +363,13 @@ export function createFreePlayPacksService(
             }
           }
 
-          await writeCachedPack(pack);
+          await writeCachedPack(pack).catch(() => undefined);
           packs[d] = pack;
           // A replaced pack may reuse puzzle ids for different content.
           for (const key of [...verdicts.keys()]) {
             if (key.startsWith(`cached_pack|${d}|`)) verdicts.delete(key);
           }
+          reserve?.updated('classic', d, supply(d).unseen);
           updated.push(d);
         } catch {
           return { ok: false, reason: 'offline' };
@@ -332,31 +383,76 @@ export function createFreePlayPacksService(
       // One queue across the refill and starter packs. Stable sorting puts unseen refills
       // first, then unseen starters, then replays in least-recently-played order. A fresh
       // pack arriving mid-cycle never forces the player to repeat or abandon a board.
-      const ranks = history.ranks(difficulty);
-      const ordered = [
-        ...(packs[difficulty]?.puzzles ?? []).map((p) => ({ p, source: 'cached_pack' as const })),
-        ...(bundled[difficulty]?.puzzles ?? []).map((p) => ({ p, source: 'bundled_pack' as const })),
-      ].sort((a, b) => (ranks.get(a.p.puzzle_id) ?? -1) - (ranks.get(b.p.puzzle_id) ?? -1));
+      const { ranks, entries, unseen } = supply(difficulty);
+      let remaining = unseen;
+      const ordered = entries.sort(
+        (a, b) => (ranks.get(a.p.puzzle_id) ?? -2) - (ranks.get(b.p.puzzle_id) ?? -2),
+      );
+      let fallback: (typeof entries)[number] | undefined;
+      for (const entry of ordered) {
+        const { p, source } = entry;
+        const repeat = ranks.has(p.puzzle_id);
+        const knownBad =
+          verdicts.get(`${source}|${difficulty}|${p.puzzle_id}`)?.certified === false;
+        const verdict = verify(difficulty, source, p);
+        if (!verdict.certified) {
+          if (!repeat && !knownBad) remaining--;
+          if (verdict.sound) fallback ??= entry;
+          continue;
+        }
+        if (repeat) {
+          fallback = entry;
+          break;
+        }
+        history.record(difficulty, p.puzzle_id);
+        reserve?.maintain('classic', difficulty, remaining - 1);
+        return {
+          ok: true,
+          source,
+          difficulty,
+          puzzle_id: p.puzzle_id,
+          puzzle: [...p.puzzle],
+          solution: [...p.solution],
+          tierCertified: true,
+          repeat: false,
+        };
+      }
 
-      // A repeat at the requested level beats a new board of unverified difficulty.
-      // Only fall back to sound but unverified content if there is no certified board.
-      for (const requireCertified of [true, false]) {
-        for (const { p, source } of ordered) {
-          const verdict = verify(difficulty, source, p);
-          if (!verdict.sound || (requireCertified && !verdict.certified)) continue;
-
-          history.record(difficulty, p.puzzle_id);
+      // No certified unseen board remains. An invalid cache entry must never
+      // keep a fresh background puzzle behind a replay.
+      if (reserve) {
+        let next;
+        while ((next = reserve.take('classic', difficulty))) {
+          if (!puzzleIsSound(next.puzzle, next.solution) || !certifiesTier(next.puzzle, difficulty))
+            continue;
+          reserve.maintain('classic', difficulty, 0);
           return {
             ok: true,
-            source,
+            source: 'background',
             difficulty,
-            puzzle_id: p.puzzle_id,
-            puzzle: [...p.puzzle],
-            solution: [...p.solution],
-            tierCertified: verdict.certified,
-            repeat: ranks.has(p.puzzle_id),
+            puzzle_id: next.puzzle_id,
+            puzzle: next.puzzle,
+            solution: next.solution,
+            tierCertified: true,
+            repeat: false,
           };
         }
+        reserve.maintain('classic', difficulty, 0);
+      }
+      // Prefer a certified replay over an unverified difficulty.
+      if (fallback) {
+        const { p, source } = fallback;
+        history.record(difficulty, p.puzzle_id);
+        return {
+          ok: true,
+          source,
+          difficulty,
+          puzzle_id: p.puzzle_id,
+          puzzle: [...p.puzzle],
+          solution: [...p.solution],
+          tierCertified: verify(difficulty, source, p).certified,
+          repeat: ranks.has(p.puzzle_id),
+        };
       }
 
       // Last resort: no pack for this difficulty has a usable puzzle at all.
@@ -398,16 +494,38 @@ export function createFreePlayPacksService(
   };
 }
 
-export const freePlayPacksService = createFreePlayPacksService();
+export const freePlayPacksService = createFreePlayPacksService({ reserve: puzzleReserve });
 
-// The downloaded puzzles are shared. Only reload the two deal queues when
-// the player changes. The initial guest load happens before authentication.
-onAccountChanged(() => {
-  void freePlayPacksService.initPlayHistory();
-  void initKillerPacks();
-});
+async function loadSupply(initial: boolean) {
+  const owner = activeAccountId();
+  await Promise.all([
+    initial ? freePlayPacksService.initFromStorage() : freePlayPacksService.initPlayHistory(),
+    initKillerPacks(),
+    puzzleReserve.init(),
+    readProgressData(owner).catch(() => undefined),
+  ]);
+  const last = await readLastFreePlaySetup().catch(() => null);
+  if (!last || owner !== activeAccountId()) return;
+  if (last.variantId === 'classic') freePlayPacksService.maintainSupply(last.difficulty);
+  if (last.variantId === 'killer') maintainKillerSupply(last.difficulty);
+}
 
-export async function initFreePlayPacks(): Promise<void> {
-  await Promise.all([freePlayPacksService.initFromStorage(), initKillerPacks()]);
+function refreshOnlineSupply() {
   freePlayPacksService.refreshInBackground();
+  puzzleReserve.refreshIndex();
+}
+
+let started = false;
+export async function initFreePlayPacks(): Promise<void> {
+  if (!started) {
+    started = true;
+    onAccountChanged(() => {
+      void loadSupply(false).catch(() => undefined);
+    });
+    if (typeof document !== 'undefined')
+      document.addEventListener('visibilitychange', puzzleReserve.visibilityChanged);
+    if (typeof window !== 'undefined') window.addEventListener('online', refreshOnlineSupply);
+  }
+  await loadSupply(true);
+  refreshOnlineSupply();
 }

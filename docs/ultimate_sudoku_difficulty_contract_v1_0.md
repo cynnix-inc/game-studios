@@ -21,9 +21,11 @@ The new order, which is what the engine implements:
 | 3 | Advanced | `NAKED_TRIPLE`, `HIDDEN_TRIPLE`, `SIMPLE_COLORING` |
 | 4 | Expert | `NAKED_QUAD`, `HIDDEN_QUAD`, `X_WING`, `SWORDFISH`, (`MULTI_COLORING`) |
 | 5 | Fiendish | `XY_WING`, `XYZ_WING`, `W_WING`, `FORCING_CHAIN` |
-| 6 | Ultimate | `AIC`, (`JELLYFISH`), `UNIQUE_RECTANGLE`, (`BUG_PLUS_ONE`), (`NISHIO`) |
+| 6 | Ultimate | `ALS_XZ` (Classic only), `AIC`, (`JELLYFISH`), `UNIQUE_RECTANGLE`, (`BUG_PLUS_ONE`), (`NISHIO`) |
 
 Techniques in brackets are defined by this contract but are **not implemented** by the engine, and no signature is claimed for them.
+
+**December 2026 addition to section 6.6.** Classic may earn an Ultimate rating with almost locked sets (`ALS_XZ`). After all lower tiers fail, the solver checks two disjoint groups before trying an alternating chain. Each group contains one to three squares in one row, column or box and has exactly one more candidate digit than squares. If the groups share digits X and Z, and every possible X in one group conflicts with every possible X in the other, at least one group must omit X. That group must use every other digit, including Z. Remove Z from outside squares that conflict with every possible Z in both groups. This deduction requires no branching or uniqueness assumption.
 
 Exactly two entries moved relative to the v1.0 list:
 

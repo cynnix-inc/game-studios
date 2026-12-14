@@ -6,7 +6,7 @@
  * Killer cannot. Measured, the harder cage shapes cost seconds per puzzle — ~3.5s at cage sizes
  * 3-4 and ~6.7s at 3-5 — because most random cage layouts do not pin down a unique solution and
  * the generator has to keep throwing them away. Seconds of frozen UI is not a thing to ship, so
- * Killer boards are built ahead of time and bundled, exactly as classic Free Play already is.
+ * starter packs and downloads provide immediate games while the web worker tops up low stock.
  *
  * WHAT A PACK PROMISES, and what `assertKillerPuzzleContract` re-checks from the file alone:
  * every puzzle's cages are a legal partition of all 81 cells, every cage sum is its own solution's

@@ -8,6 +8,15 @@
 /sw.js
   Cache-Control: no-cache
 
+/puzzle-worker.js
+  Cache-Control: no-cache
+
+/puzzles/freeplay/manifest.json
+  Cache-Control: no-cache
+
+/puzzles/classic-signatures.json
+  Cache-Control: no-cache
+
 /manifest.webmanifest
   Cache-Control: no-cache
 

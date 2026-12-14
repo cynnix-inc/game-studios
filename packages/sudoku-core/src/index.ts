@@ -9,6 +9,7 @@ export * from './engine/moveLog';
 export * from './engine/runTimer';
 export * from './engine/utc';
 export * from './engine/puzzleKeys';
+export * from './engine/puzzleEquivalence';
 export * from './engine/dailyValidation';
 export * from './engine/dailyDifficultySchedule';
 export * from './engine/dailyCachePolicy';

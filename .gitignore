@@ -5,6 +5,7 @@ node_modules
 .expo-shared
 dist
 dist-e2e
+apps/sudoku/public/puzzle-worker.js
 build
 lib
 .DS_Store

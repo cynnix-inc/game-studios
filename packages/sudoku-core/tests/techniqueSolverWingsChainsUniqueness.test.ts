@@ -19,7 +19,7 @@ import { DIFFICULTIES } from '../src/engine/difficulty';
 
 /**
  * Fiendish and Ultimate techniques: XY_WING, XYZ_WING, W_WING, AIC,
- * FORCING_CHAIN and UNIQUE_RECTANGLE.
+ * FORCING_CHAIN, ALS_XZ and UNIQUE_RECTANGLE.
  *
  * Same discipline as `techniqueSolverQuadsColoringFish.test.ts`: never trust the
  * solver's own account of what it did. Each fixture is re-derived from the board
@@ -282,6 +282,12 @@ const AIC_FIXTURE = {
   solution: '812643579756829143943175682594236817628751394371498256465317928137982465289564731',
 };
 
+// A position reached during the solve of mix-v1:ultimate:0068.
+const ALS_FIXTURE = {
+  puzzle: '000304297740012053032570100517000002423158769006247531070000918300700020000000370',
+  solution: '158364297749812653632579184517693842423158769986247531275436918391785426864921375',
+};
+
 /** The v1.0 XY-wing board, kept only as a moved-rating pin (see below). */
 const V1_0_XY_WING_BOARD =
   '010806002000070040009000600092000000000000105000701000007080009020040008086029750';
@@ -481,8 +487,42 @@ describe('W_WING', () => {
 });
 
 // ---------------------------------------------------------------------------
-// AIC
+// Almost locked sets and alternating chains
 // ---------------------------------------------------------------------------
+
+describe('ALS-XZ', () => {
+  test('two disjoint groups exhaust one shared digit and force the other one into a group', () => {
+    const grid = toGrid(ALS_FIXTURE.puzzle);
+    expect(rate(grid, { maxTier: 'fiendish' }).reason).toBe('beyond_implemented_techniques');
+    const result = rate(grid);
+    expect(result.tier).toBe('ultimate');
+    expect(result.highestTechnique).toBe('ALS_XZ');
+    expect(result.techniquesUsed).not.toContain('AIC');
+    expect(result.grid.join('')).toBe(ALS_FIXTURE.solution);
+    expect(result.log[0]).toMatchObject({
+      technique: 'ALS_XZ', placements: 0, eliminations: 1, branch_depth: 0, inference_links: 0,
+      notes: 'cells:56,57,46,64,73 split:2 x:5 d:6 elims:54 rule:alsxz',
+    });
+
+    const left = [56, 57];
+    const right = [46, 64, 73];
+    const { candidates } = initialState(grid);
+    const holds = (digit: number) => (c: number) => hasDigit(candidates[c]!, digit);
+    for (const group of [left, right]) {
+      expect(ALL_UNITS.some(unit => group.every(c => unit.includes(c)))).toBe(true);
+      const union = group.reduce((mask, c) => mask | candidates[c]!, 0);
+      expect(count(union)).toBe(group.length + 1);
+      expect(group.some(holds(5))).toBe(true);
+      expect(group.some(holds(6))).toBe(true);
+    }
+    expect(left.filter(holds(5)).every(a => right.filter(holds(5)).every(b => sees(a, b)))).toBe(true);
+    expect([...left, ...right].filter(holds(6)).every(c => sees(54, c))).toBe(true);
+    const removed = removedByStep(trace(ALS_FIXTURE.puzzle), 0);
+    expect([...removed]).toEqual([[54, [6]]]);
+    expectEliminationsSound(removed, ALS_FIXTURE.solution);
+    expectEliminationsProvable(grid, removed);
+  });
+});
 
 describe('AIC', () => {
   test('fires on the pinned board, inside the contract cap, with provable removals', () => {
@@ -866,6 +906,7 @@ describe('step-by-step soundness audit (Fiendish and Ultimate techniques)', () =
     XY_WING_FIXTURE,
     XYZ_WING_FIXTURE,
     W_WING_FIXTURE,
+    ALS_FIXTURE,
     AIC_FIXTURE,
     FORCING_CHAIN_FIXTURE,
   ];
@@ -970,6 +1011,7 @@ describe('determinism', () => {
     XY_WING_FIXTURE,
     XYZ_WING_FIXTURE,
     W_WING_FIXTURE,
+    ALS_FIXTURE,
     AIC_FIXTURE,
     FORCING_CHAIN_FIXTURE,
   ];
@@ -1117,13 +1159,14 @@ describe('solver log shape', () => {
     // tokens it is designed to ignore. A note matching none of these would
     // silently degrade the in-game Logic hint.
     const TOKEN =
-      /^(?:(?:row|col|box):[0-8](?:->(?:row|col|box):[0-8])?|cell:\d{1,2}|cells:[\d,]+|elims:[\d,]+|lines:[\d,]+|d:[1-9]+|rule:(?:trap|wrap|xywing|xyzwing|wwing|aic|forcing|ur1|ur2|ur4)|links:\d+|depth:\d+|nodes:\d+|fish:(?:row|col))$/;
+      /^(?:(?:row|col|box):[0-8](?:->(?:row|col|box):[0-8])?|cell:\d{1,2}|cells:[\d,]+|elims:[\d,]+|lines:[\d,]+|d:[1-9]+|split:[1-3]|x:[1-9]|rule:(?:trap|wrap|xywing|xyzwing|wwing|alsxz|aic|forcing|ur1|ur2|ur4)|links:\d+|depth:\d+|nodes:\d+|fish:(?:row|col))$/;
 
     const puzzles = [
       XY_WING_FIXTURE.puzzle,
       XYZ_WING_FIXTURE.puzzle,
       W_WING_FIXTURE.puzzle,
       AIC_FIXTURE.puzzle,
+      ALS_FIXTURE.puzzle,
       FORCING_CHAIN_FIXTURE.puzzle,
     ];
     let checked = 0;
@@ -1151,7 +1194,7 @@ describe('solver log shape', () => {
   });
 
   test('contract section 2: every step reports its links and branch depth truthfully', () => {
-    for (const fixture of [XY_WING_FIXTURE, W_WING_FIXTURE, AIC_FIXTURE, FORCING_CHAIN_FIXTURE]) {
+    for (const fixture of [XY_WING_FIXTURE, W_WING_FIXTURE, ALS_FIXTURE, AIC_FIXTURE, FORCING_CHAIN_FIXTURE]) {
       const r = rate(toGrid(fixture.puzzle), { checkUniqueness: false });
       expect(r.metrics.backtracking_used).toBe(false);
       for (const entry of r.log) {

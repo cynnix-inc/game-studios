@@ -32,7 +32,7 @@ import {
  *      advanced  NAKED_TRIPLE, HIDDEN_TRIPLE, SIMPLE_COLORING
  *      expert    X_WING, SWORDFISH          (MULTI_COLORING not implemented)
  *      fiendish  XY_WING, XYZ_WING, W_WING, FORCING_CHAIN
- *      ultimate  AIC, UNIQUE_RECTANGLE      (NISHIO, BUG_PLUS_ONE not implemented)
+ *      ultimate  ALS_XZ, AIC, UNIQUE_RECTANGLE      (NISHIO, BUG_PLUS_ONE not implemented)
  *
  * There is no longer an honest-floor path in normal use, because every tier has
  * at least one implemented signature technique. The floor gate is kept, and is

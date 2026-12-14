@@ -2,28 +2,28 @@
   "schema_version": 1,
   "packs": {
     "novice": {
-      "version": "refill-v1",
-      "url": "refill-v1/novice.json"
+      "version": "mix-v1",
+      "url": "mix-v1/novice.json"
     },
     "skilled": {
-      "version": "refill-v1",
-      "url": "refill-v1/skilled.json"
+      "version": "mix-v1",
+      "url": "mix-v1/skilled.json"
     },
     "advanced": {
-      "version": "refill-v1",
-      "url": "refill-v1/advanced.json"
+      "version": "mix-v1",
+      "url": "mix-v1/advanced.json"
     },
     "expert": {
-      "version": "refill-v1",
-      "url": "refill-v1/expert.json"
+      "version": "mix-v1",
+      "url": "mix-v1/expert.json"
     },
     "fiendish": {
-      "version": "refill-v1",
-      "url": "refill-v1/fiendish.json"
+      "version": "mix-v1",
+      "url": "mix-v1/fiendish.json"
     },
     "ultimate": {
-      "version": "refill-v1",
-      "url": "refill-v1/ultimate.json"
+      "version": "mix-v2",
+      "url": "mix-v2/ultimate.json"
     }
   }
 }

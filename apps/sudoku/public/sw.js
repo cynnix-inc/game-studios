@@ -6,7 +6,8 @@
  * Strategies
  *  - /_expo/static/* and /assets/*  cache-first. Content-hashed by the bundler,
  *                                   so a given URL never changes contents.
- *  - /puzzles/*                     stale-while-revalidate. Behaves cache-first
+ *  - worker and Free Play indexes   network-first, pre-cached for offline play.
+ *  - other /puzzles/*               stale-while-revalidate. Behaves cache-first
  *                                   (instant + offline) but self-heals when a
  *                                   deploy adds new daily payloads.
  *  - navigations                    network-first, falling back to the cached
@@ -21,12 +22,19 @@
  * every cache that does not belong to the current version.
  */
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const SHELL_CACHE = `us3-shell-${CACHE_VERSION}`;
 const ASSET_CACHE = `us3-assets-${CACHE_VERSION}`;
 const CURRENT_CACHES = [SHELL_CACHE, ASSET_CACHE];
 
-const APP_SHELL_URL = '/index.html';
+// Pages redirects /index.html to /. A cached response that followed that
+// redirect cannot satisfy an offline navigation on a first visit.
+const APP_SHELL_URL = '/';
+const REFILL_FILES = new Map([
+  ['/puzzle-worker.js', 'javascript'],
+  ['/puzzles/classic-signatures.json', 'application/json'],
+  ['/puzzles/freeplay/manifest.json', 'application/json'],
+]);
 
 /** Content-hashed output: safe to serve from cache forever. */
 function isImmutableAsset(pathname) {
@@ -68,15 +76,17 @@ function extractLocalAssetUrls(html) {
 
 async function precacheAppShell() {
   const shell = await caches.open(SHELL_CACHE);
-  const res = await fetch(APP_SHELL_URL, { cache: 'reload' });
+  const res = await fetch(APP_SHELL_URL, { cache: 'reload', redirect: 'error' });
   if (!isCacheableResponse(res)) return;
 
   const html = await res.clone().text();
-  // Cache under both keys: '/' is what a root navigation asks for.
-  await Promise.allSettled([shell.put(APP_SHELL_URL, res.clone()), shell.put('/', res.clone())]);
+  await shell.put(APP_SHELL_URL, res);
 
   const assets = await caches.open(ASSET_CACHE);
-  await Promise.allSettled(extractLocalAssetUrls(html).map((url) => assets.add(url)));
+  await Promise.allSettled([
+    ...extractLocalAssetUrls(html).map((url) => assets.add(url)),
+    ...Array.from(REFILL_FILES, ([url, type]) => networkFirst(url, ASSET_CACHE, type)),
+  ]);
 }
 
 self.addEventListener('install', (event) => {
@@ -135,10 +145,15 @@ async function staleWhileRevalidate(request, cacheName) {
   return new Response('', { status: 504, statusText: 'Offline' });
 }
 
-async function networkFirst(request, cacheName) {
+async function networkFirst(request, cacheName, expectedType) {
   const cache = await caches.open(cacheName);
   try {
     const res = await fetch(request);
+    // A missing asset can return the SPA shell with status 200. Never let it
+    // replace a good worker or signature file while a deploy propagates.
+    if (expectedType && (!isCacheableResponse(res) || !res.headers.get('content-type')?.includes(expectedType))) {
+      return (await cache.match(request)) ?? res;
+    }
     if (isCacheableResponse(res)) await cache.put(request, res.clone()).catch(() => undefined);
     return res;
   } catch (err) {
@@ -158,7 +173,7 @@ async function handleNavigation(request) {
     const exact = await shell.match(request);
     if (exact) return exact;
     // Any route falls back to the single-page shell (mirrors public/_redirects).
-    const fallback = (await shell.match(APP_SHELL_URL)) ?? (await shell.match('/'));
+    const fallback = await shell.match(APP_SHELL_URL);
     if (fallback) return fallback;
     return new Response('<!doctype html><title>Offline</title><p>Ultimate Sudoku is offline.</p>', {
       status: 503,
@@ -187,6 +202,10 @@ self.addEventListener('fetch', (event) => {
   }
   if (isImmutableAsset(url.pathname)) {
     event.respondWith(cacheFirst(request, ASSET_CACHE));
+    return;
+  }
+  if (REFILL_FILES.has(url.pathname)) {
+    event.respondWith(networkFirst(request, ASSET_CACHE, REFILL_FILES.get(url.pathname)));
     return;
   }
   if (isPuzzleData(url.pathname)) {

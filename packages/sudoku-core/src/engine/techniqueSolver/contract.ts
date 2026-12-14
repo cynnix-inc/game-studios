@@ -6,8 +6,8 @@ import { DIFFICULTIES, type Difficulty } from '../difficulty';
  * usable "how hard is this" rank and is monotonic in tier.
  *
  * That doc now carries a v1.1 amendment (at the top of the file; the filename is
- * unchanged so existing references keep resolving). v1.1 changes only the solver
- * priority order in section 7, not the IDs or the tier map below.
+ * unchanged so existing references keep resolving). The December 2026 addition
+ * to the amendment defines the Classic ALS-XZ signature.
  *
  * This is a SEPARATE type from the legacy `TechniqueId` in `subset.ts` on
  * purpose: `subset.ts` is on the frozen daily-generation path and widening its
@@ -39,6 +39,7 @@ export const RATING_TECHNIQUE_IDS = [
   'W_WING',
   'FORCING_CHAIN',
   // Ultimate
+  'ALS_XZ',
   'AIC',
   'JELLYFISH',
   'UNIQUE_RECTANGLE',
@@ -66,9 +67,9 @@ export type RatingTechniqueId = (typeof RATING_TECHNIQUE_IDS)[number];
  * `NISHIO` is the deliberate omission worth naming. Contract 6.6 permits it at
  * Ultimate as a constrained, logged single-candidate assumption, and the caps
  * for it are defined below — but Ultimate's signature is already carried by
- * `AIC` and `UNIQUE_RECTANGLE`, both of which are pure logic with no assumption
+ * `ALS_XZ`, `AIC` and `UNIQUE_RECTANGLE`, all pure logic with no assumption
  * step at all. Adding an assumption technique that would only ever run after
- * both of those had failed buys almost no extra certification and costs a large
+ * all three had failed buys almost no extra certification and costs a large
  * amount of generation time, so it is not built. `backtracking_used` therefore
  * stays structurally false, not merely reported false.
  */
@@ -91,6 +92,7 @@ export const IMPLEMENTED_TECHNIQUE_IDS = [
   'XYZ_WING',
   'W_WING',
   'FORCING_CHAIN',
+  'ALS_XZ',
   'AIC',
   'UNIQUE_RECTANGLE',
 ] as const satisfies readonly RatingTechniqueId[];
@@ -128,6 +130,7 @@ export const TIER_OF_TECHNIQUE: Readonly<Record<RatingTechniqueId, Difficulty>> 
   W_WING: 'fiendish',
   FORCING_CHAIN: 'fiendish',
 
+  ALS_XZ: 'ultimate',
   AIC: 'ultimate',
   JELLYFISH: 'ultimate',
   UNIQUE_RECTANGLE: 'ultimate',
@@ -217,6 +220,7 @@ export const TECHNIQUE_STEP_CAPS: Readonly<
     maxBranchDepth: FORCING_CHAIN_MAX_BRANCH_DEPTH,
     maxBranchNodes: FORCING_CHAIN_MAX_BRANCH_NODES,
   },
+  ALS_XZ: { maxChainLength: 0, maxBranchDepth: 0, maxBranchNodes: 0 },
   AIC: { maxChainLength: AIC_MAX_CHAIN_LENGTH, maxBranchDepth: 0, maxBranchNodes: 0 },
   UNIQUE_RECTANGLE: { maxChainLength: 0, maxBranchDepth: 0, maxBranchNodes: 0 },
 };
@@ -244,14 +248,14 @@ export const TIER_SIGNATURE_TECHNIQUES: Readonly<Record<Difficulty, ReadonlySet<
   advanced: new Set<RatingTechniqueId>(['NAKED_TRIPLE', 'HIDDEN_TRIPLE', 'SIMPLE_COLORING']),
   expert: new Set<RatingTechniqueId>(['X_WING', 'SWORDFISH', 'MULTI_COLORING']),
   fiendish: new Set<RatingTechniqueId>(['XY_WING', 'XYZ_WING', 'FORCING_CHAIN', 'W_WING']),
-  ultimate: new Set<RatingTechniqueId>(['AIC', 'UNIQUE_RECTANGLE', 'NISHIO', 'BUG_PLUS_ONE']),
+  ultimate: new Set<RatingTechniqueId>(['ALS_XZ', 'AIC', 'UNIQUE_RECTANGLE', 'NISHIO', 'BUG_PLUS_ONE']),
 };
 
 /**
  * Which tiers this engine can certify a signature for, given
  * `IMPLEMENTED_TECHNIQUE_IDS`. Every tier now has at least one implemented
  * signature technique: Fiendish through XY/XYZ/W wings and forcing chains,
- * Ultimate through AIC and unique rectangles. Derived, not hardcoded, so
+ * Ultimate through almost locked sets, AIC and unique rectangles. Derived, not hardcoded, so
  * removing a technique would withdraw the claim automatically.
  */
 export const TIERS_WITH_CERTIFIABLE_SIGNATURE: readonly Difficulty[] = TIER_ORDER.filter((tier) =>
