@@ -9,7 +9,7 @@ test.describe('Progress', () => {
 
   test('a new player can see how to earn their first achievement', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByText('Your Stats', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Progress', exact: true })).toBeVisible();
     await expect(page.getByText('Finish a new timed puzzle to set a record on this device.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'By difficulty' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Practice techniques' })).toBeInViewport();
@@ -18,7 +18,7 @@ test.describe('Progress', () => {
     await expect(page.getByText('0 of 45 badges')).toBeVisible();
     await page.getByRole('button', { name: 'Lifetime Honours', exact: true }).click();
     await expect(page.getByText('Five Thousand Club')).toBeVisible();
-    await page.getByRole('button', { name: 'Earned', exact: true }).click();
+    await page.getByRole('tab', { name: 'Earned', exact: true }).click();
     await expect(page.getByText('Finish any puzzle to earn First Victory.')).toBeVisible();
   });
 
@@ -65,7 +65,7 @@ test.describe('Progress', () => {
     }
     await button('Back to Journey').click();
     await expect(page.getByText('2 of 6 chapters complete')).toBeVisible();
-    await button('Back').click();
+    await button('Back to Progress').click();
     await button('Achievements').click();
     await expect(page.getByText('2 of 45 badges')).toBeVisible();
     await expect(page.getByText(/^0 qualifying solves/)).toBeVisible();
@@ -90,7 +90,7 @@ test.describe('Progress', () => {
     await expect(page.getByText(/Resets .*local time/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     await page.keyboard.press('Escape');
-    await expect(page.getByText('Your Stats', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Progress', exact: true })).toBeVisible();
   });
 
   test('practice gives a second try, teaches three techniques and leaves records untouched', async ({ page }) => {
@@ -107,22 +107,22 @@ test.describe('Progress', () => {
     await expect(practice).toBeVisible();
     const before = await records();
     await practice.click();
-    await expect(page.getByText('Practice · 1 of 3')).toBeVisible();
-    await button('Back').click();
+    await expect(lesson.getByText('Step 1 of 3', { exact: true })).toBeVisible();
+    await button('Back to Progress').click();
     await expect(lesson).toHaveCount(0);
-    await expect(page.getByText('Your Stats', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Progress', exact: true })).toBeVisible();
 
     await practice.click();
     await expect(page.getByText('Find the missing digit')).toBeVisible();
-    await button('3').click();
+    await button('Answer 3').click();
     await expect(page.getByText('3 is already in the box. Try another digit.')).toBeVisible();
-    await button('5').click();
+    await button('Answer 5').click();
     await button('Next lesson').click();
     await expect(page.getByText('Read the circles')).toBeVisible();
-    await button('4').click();
+    await button('Answer 4').click();
     await button('Next lesson').click();
     await expect(page.getByText('Finish a cage')).toBeVisible();
-    await button('7').click();
+    await button('Answer 7').click();
     await button('Done').click();
     await expect(lesson).toHaveCount(0);
     await expect(practice).toBeVisible();
@@ -174,7 +174,7 @@ test.describe('Progress', () => {
     await expect(page.getByText('Killer · Expert')).toBeVisible();
 
     const zen = page.getByRole('switch', { name: 'Include Zen runs' });
-    await page.getByRole('button', { name: 'Free Play' }).click();
+    await page.getByRole('tab', { name: 'Free Play', exact: true }).click();
     await expect(page.getByText('Daily · Expert')).toHaveCount(0);
     await expect(zen).not.toBeChecked();
     await zen.press('Space');
@@ -184,7 +184,7 @@ test.describe('Progress', () => {
     await expect(page.getByText('Skilled', { exact: true })).toBeVisible();
     await expect(page.getByText('Classic · Skilled')).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Daily', exact: true }).click();
+    await page.getByRole('tab', { name: 'Daily', exact: true }).click();
     await expect(zen).toHaveCount(0);
     await expect(page.getByText('Daily · Expert')).toBeVisible();
     await expect(page.getByText('Classic · Novice')).toHaveCount(0);

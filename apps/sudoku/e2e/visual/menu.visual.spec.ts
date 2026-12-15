@@ -10,7 +10,7 @@ test.describe('visual: menu (Ultimate Sudoku)', () => {
     const screen = page.getByTestId('make-screen');
     await expect(screen).toBeVisible();
     await page.mouse.move(0, 0);
-    await expect(page.getByTestId('home-daily-summary')).toContainText('Daily · Advanced');
+    await expect(page.getByTestId('home-daily-summary')).toContainText('Advanced · Next puzzle in');
     await expect(screen).toHaveScreenshot('menu.mobile.png');
   });
 
@@ -22,7 +22,7 @@ test.describe('visual: menu (Ultimate Sudoku)', () => {
     const screen = page.getByTestId('make-screen');
     await expect(screen).toBeVisible();
     await page.mouse.move(0, 0);
-    await expect(page.getByTestId('home-daily-summary')).toContainText('Daily · Advanced');
+    await expect(page.getByTestId('home-daily-summary')).toContainText('Advanced · Next puzzle in');
     await expect(screen).toHaveScreenshot('menu.tablet.png');
   });
 
@@ -34,7 +34,7 @@ test.describe('visual: menu (Ultimate Sudoku)', () => {
     const screen = page.getByTestId('make-screen');
     await expect(screen).toBeVisible();
     await page.mouse.move(0, 0);
-    await expect(page.getByTestId('home-daily-summary')).toContainText('Daily · Advanced');
+    await expect(page.getByTestId('home-daily-summary')).toContainText('Advanced · Next puzzle in');
     await expect(screen).toHaveScreenshot('menu.desktop.png');
   });
 });

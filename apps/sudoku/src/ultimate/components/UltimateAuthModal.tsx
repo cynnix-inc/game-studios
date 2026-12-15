@@ -1,25 +1,26 @@
 import React from 'react';
-import { Modal, Platform, Pressable, TextInput, View } from 'react-native';
-import { BlurView } from 'expo-blur';
-import { Loader2, Mail, X } from 'lucide-react-native';
+import { Platform, TextInput, View } from 'react-native';
+import { Loader2, Mail } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { MakeButton } from '../../components/make/MakeButton';
-import { MakeCard } from '../../components/make/MakeCard';
+import { MakeNotice } from '../../components/make/MakeIndicators';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
+import { radius, size, space, type as typeScale } from '../../theme/tokens';
 import { usePlayerStore } from '../../state/usePlayerStore';
 import { signInGoogle, signInGoogleWeb, signInWithMagicLink } from '../../services/auth';
 import { getSessionUser } from '../../services/auth';
 import { computeNextProfileFromSession } from '../../services/authBootstrapLogic';
 import { toPlayerFacingAuthError } from './authErrorMessage';
 import { isValidSignInEmail } from './emailValidation';
+import { Sheet } from './Sheet';
 import { trackEvent } from '../../services/telemetry';
 
-function GoogleLogo({ size = 20 }: { size?: number }) {
+function GoogleLogo({ size: logoSize = 20 }: { size?: number }) {
   // Google "G" 4-color mark (from latest Make AuthModal snapshot)
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
+    <Svg width={logoSize} height={logoSize} viewBox="0 0 24 24">
       <Path
         d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
         fill="#4285F4"
@@ -40,11 +41,20 @@ function GoogleLogo({ size = 20 }: { size?: number }) {
   );
 }
 
+// Google's own light button, identical in every theme (its brand rules fix these colours). This is
+// the one place in the app where hard-coded colours are allowed.
+const GOOGLE_BUTTON = { fill: '#ffffff', ink: '#1f1f1f', border: '#747775' } as const;
+
 // Last-resort guard so the modal can never sit on a spinner forever (the sign-in
 // services have their own, shorter timeouts; this only fires if one of them hangs).
 const SIGN_IN_WATCHDOG_MS = 20_000;
 const SIGN_IN_TIMEOUT_MESSAGE = 'Sign-in is taking longer than expected. Check your connection and try again.';
 
+/**
+ * Sign in, as a Sheet over whatever screen the player was on (Home, Settings, Daily, the win card).
+ * Close, Escape, tapping outside and "Keep playing as a guest" all do the same thing: return to
+ * where the player was. Two clearly separate ways in: Google, then email.
+ */
 export function UltimateAuthModal({
   open,
   onClose,
@@ -56,17 +66,8 @@ export function UltimateAuthModal({
   const [loading, setLoading] = React.useState<'none' | 'google' | 'email'>('none');
   const [error, setError] = React.useState<string>('');
   const [email, setEmail] = React.useState('');
+  const [emailFocused, setEmailFocused] = React.useState(false);
   const [magicLinkSent, setMagicLinkSent] = React.useState(false);
-
-  // Match Make: max-w-md (448px)
-  const cardMaxWidth = 448;
-  const padX = 24;
-  const padY = 24;
-  const sectionGap = 24;
-  const providerGap = 12;
-  const buttonHeight = 48; // Make: h-12
-  const inputHeight = 48; // match button height
-  const inputRadius = 12; // match button radius
 
   // Web: Esc always closes the auth modal. Dismissing is safe even mid-request —
   // Google sign-in re-runs from scratch and sending a magic link is idempotent.
@@ -176,348 +177,207 @@ export function UltimateAuthModal({
     }
   }
 
+  async function signInWithGoogle() {
+    setError('');
+    setLoading('google');
+    if (Platform.OS === 'web') {
+      const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+      try {
+        await signInGoogleWeb(redirectTo);
+        void trackEvent({ name: 'sign_in_success', props: { provider: 'google' } });
+      } catch (e) {
+        setError(toPlayerFacingAuthError(e));
+        setLoading('none');
+      }
+      return;
+    }
+    try {
+      await signInGoogle();
+      void trackEvent({ name: 'sign_in_success', props: { provider: 'google' } });
+      await syncProfileAndClose();
+    } catch (e) {
+      setError(toPlayerFacingAuthError(e));
+    } finally {
+      setLoading('none');
+    }
+  }
+
+  const guestButton = (
+    <View style={{ alignItems: 'center' }}>
+      <MakeButton
+        accessibilityLabel="Keep playing as a guest"
+        title="Keep playing as a guest"
+        variant="text"
+        compact
+        onPress={dismiss}
+      />
+    </View>
+  );
+
   // "Link sent" success view: player finishes sign-in from their inbox.
   if (magicLinkSent) {
     return (
-      <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close auth modal"
-          onPress={dismiss}
-          style={{
-            flex: 1,
-            backgroundColor: 'rgba(0,0,0,0.50)',
-            ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(12px)' } as unknown as object) : null),
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-        >
-          {Platform.OS !== 'web' ? <BlurView intensity={18} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
-
-          <Pressable
-            accessibilityRole="none"
-            onPress={(e) => {
-              // RN web: prevent the outer overlay from receiving the click.
-              const maybe = e as unknown as { stopPropagation?: () => void };
-              maybe.stopPropagation?.();
+      <Sheet title="Sign in" onClose={dismiss}>
+        <View style={{ alignItems: 'center', gap: space[5], paddingVertical: space[2] }}>
+          <View
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: radius.full,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: makeTheme.card.hoverBackground,
+              borderWidth: 1,
+              borderColor: makeTheme.card.border,
             }}
-            style={{ width: '100%', maxWidth: cardMaxWidth }}
           >
-            <MakeCard
-              style={[
-                { borderRadius: 24 },
-                Platform.select({
-                  ios: {
-                    shadowColor: '#000',
-                    shadowOpacity: 0.28,
-                    shadowRadius: 24,
-                    shadowOffset: { width: 0, height: 14 },
-                  },
-                  android: { elevation: 14 },
-                  web: {
-                    boxShadow: '0 28px 80px rgba(0,0,0,0.45)',
-                  } as unknown as object,
-                }),
-              ]}
+            <Mail size={28} color={makeTheme.accent} />
+          </View>
+
+          <View style={{ alignItems: 'center', gap: space[2] }}>
+            <MakeText
+              accessibilityRole="header"
+              accessibilityLiveRegion="polite"
+              style={[typeScale.title3, { color: makeTheme.text.primary, textAlign: 'center' }]}
             >
-              <View style={{ paddingHorizontal: padX, paddingVertical: 32, alignItems: 'center', gap: sectionGap }}>
-                <View
-                  style={{
-                    width: 64,
-                    height: 64,
-                    borderRadius: 32,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: makeTheme.card.hoverBackground,
-                    borderWidth: 1,
-                    borderColor: makeTheme.card.border,
-                  }}
-                >
-                  <Mail width={28} height={28} color={makeTheme.accent} />
-                </View>
+              Check your email
+            </MakeText>
+            <MakeText style={[typeScale.body, { color: makeTheme.text.secondary, textAlign: 'center' }]}>
+              Look for a sign-in link at <MakeText style={{ fontWeight: '600', color: makeTheme.text.primary }}>{email.trim()}</MakeText>
+            </MakeText>
+            <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary, textAlign: 'center' }]}>
+              Open the link on this device. If it doesn’t arrive, check spam or try Google.
+            </MakeText>
+          </View>
 
-                <View style={{ alignItems: 'center', gap: 8 }}>
-                  <MakeText weight="medium" style={{ fontSize: 20, lineHeight: 30, textAlign: 'center' }}>
-                    Check your email
-                  </MakeText>
-                  <MakeText tone="secondary" style={{ fontSize: 16, lineHeight: 24, textAlign: 'center' }}>
-                    Look for a sign-in link at <MakeText weight="semibold">{email.trim()}</MakeText>
-                  </MakeText>
-                  <MakeText tone="muted" style={{ fontSize: 14, lineHeight: 21, textAlign: 'center' }}>
-                    Open the link on this device. If it doesn’t arrive, check spam or try Google.
-                  </MakeText>
-                </View>
-
-                <View style={{ alignSelf: 'stretch', gap: providerGap }}>
-                  <MakeButton
-                    accessibilityLabel="Back to sign-in options"
-                    title="Back to sign-in options"
-                    variant="secondary"
-                    elevation="flat"
-                    radius={12}
-                    onPress={() => {
-                      setMagicLinkSent(false);
-                      setError('');
-                    }}
-                    contentStyle={{ height: buttonHeight, paddingVertical: 0, paddingHorizontal: 18 }}
-                    titleStyle={{ fontSize: 16, lineHeight: 24 }}
-                  />
-                  <MakeButton
-                    accessibilityLabel="Close"
-                    title="Close"
-                    variant="ghost"
-                    radius={12}
-                    onPress={dismiss}
-                    contentStyle={{ height: buttonHeight, paddingVertical: 0, paddingHorizontal: 18 }}
-                    titleStyle={{ fontSize: 16, lineHeight: 24 }}
-                  />
-                </View>
-              </View>
-            </MakeCard>
-          </Pressable>
-        </Pressable>
-      </Modal>
+          <View style={{ alignSelf: 'stretch', gap: space[2] }}>
+            <MakeButton
+              accessibilityLabel="Back to sign-in options"
+              title="Back to sign-in options"
+              variant="secondary"
+              onPress={() => {
+                setMagicLinkSent(false);
+                setError('');
+              }}
+            />
+            {guestButton}
+          </View>
+        </View>
+      </Sheet>
     );
   }
 
+  // While the address is not valid the send button stays quiet: readable, outlined, not filled.
+  const sendQuiet = !emailValid;
+
   return (
-    <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Close auth modal"
-        onPress={dismiss}
-        style={{
-          flex: 1,
-          backgroundColor: 'rgba(0,0,0,0.50)',
-          ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(12px)' } as unknown as object) : null),
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 16,
-        }}
-      >
-        {/* Native: approximate the backdrop blur (web uses CSS backdrop-filter above). */}
-        {Platform.OS !== 'web' ? <BlurView intensity={18} tint="dark" style={{ position: 'absolute', inset: 0 }} /> : null}
+    <Sheet title="Sign in" onClose={dismiss}>
+      <View style={{ gap: space[5] }}>
+        {error ? (
+          <MakeNotice tone="error" title="Sign-in didn’t go through" detail={error} />
+        ) : null}
 
-        <Pressable
-          accessibilityRole="none"
-          onPress={(e) => {
-            // RN web: prevent the outer overlay from receiving the click.
-            const maybe = e as unknown as { stopPropagation?: () => void };
-            maybe.stopPropagation?.();
-          }}
-          style={{ width: '100%', maxWidth: cardMaxWidth }}
-        >
-          <MakeCard
-            style={[
-              { borderRadius: 24 },
-              // Modal cards float above the dimmed ground: deep, soft shadow.
-              Platform.select({
-                ios: {
-                  shadowColor: '#000',
-                  shadowOpacity: 0.28,
-                  shadowRadius: 24,
-                  shadowOffset: { width: 0, height: 14 },
-                },
-                android: { elevation: 14 },
-                web: {
-                  boxShadow: '0 28px 80px rgba(0,0,0,0.45)',
-                } as unknown as object,
-              }),
-            ]}
-          >
-            {/* Header */}
-            <View
-              style={{
-                position: 'relative',
-                paddingHorizontal: padX,
-                paddingVertical: padY,
+        <MakeText style={[typeScale.body, { color: makeTheme.text.secondary }]}>
+          Keep progress across devices. Eligible Daily scores appear in Rankings under your public player name.
+        </MakeText>
+
+        {/* Way one: Google. Google's own light button, the same in every theme. */}
+        <MakeButton
+          accessibilityLabel="Sign in with Google"
+          title={loading === 'google' ? 'Signing in…' : 'Sign in with Google'}
+          variant="secondary"
+          disabled={isLoading}
+          onPress={() => void signInWithGoogle()}
+          leftIcon={
+            loading === 'google' ? (
+              <Loader2 size={size.icon} color={GOOGLE_BUTTON.ink} />
+            ) : (
+              <GoogleLogo size={size.icon} />
+            )
+          }
+          style={{ backgroundColor: GOOGLE_BUTTON.fill, borderColor: GOOGLE_BUTTON.border }}
+          titleStyle={{ color: GOOGLE_BUTTON.ink }}
+        />
+
+        {/* Divider: a line either side of a centred label */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
+          <View style={{ flex: 1, height: 1, backgroundColor: makeTheme.control.border }} />
+          <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>or use email</MakeText>
+          <View style={{ flex: 1, height: 1, backgroundColor: makeTheme.control.border }} />
+        </View>
+
+        {/* Way two: an email link. The label is always visible; the help line says why there is no password. */}
+        <View style={{ gap: space[4] }}>
+          <View style={{ gap: space[2] }}>
+            <MakeText style={[typeScale.body, { color: makeTheme.text.primary, fontWeight: '600' }]}>
+              Email address
+            </MakeText>
+            <TextInput
+              accessibilityLabel="Email address"
+              editable={!isLoading}
+              value={email}
+              onChangeText={(t) => {
+                setEmail(t);
+                if (error) setError('');
               }}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-                onPress={dismiss}
-                style={(state) => {
-                  const hovered =
-                    Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-                  return {
-                    position: 'absolute',
-                    top: padY,
-                    right: padX,
-                    // RN-web: ensure the close button sits above the centered header content.
-                    zIndex: 10,
-                    width: 32,
-                    height: 32,
-                    borderRadius: 999,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor:
-                      (Platform.OS === 'web' && hovered) || state.pressed ? makeTheme.card.hoverBackground : 'transparent',
-                    ...(Platform.OS === 'web'
-                      ? ({
-                          transition: 'background-color 150ms ease, opacity 150ms ease',
-                        } as unknown as object)
-                      : null),
-                  };
-                }}
-              >
-                <X width={20} height={20} color={makeTheme.text.muted} />
-              </Pressable>
+              onFocus={() => setEmailFocused(true)}
+              onBlur={() => setEmailFocused(false)}
+              onSubmitEditing={() => void sendMagicLink()}
+              placeholder="Enter your email address"
+              placeholderTextColor={makeTheme.input.placeholder}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoComplete="email"
+              autoCorrect={false}
+              style={[
+                typeScale.body,
+                {
+                  height: size.control,
+                  borderWidth: 1,
+                  borderColor: makeTheme.input.border,
+                  backgroundColor: makeTheme.input.background,
+                  color: makeTheme.input.text,
+                  borderRadius: radius.md,
+                  paddingHorizontal: space[4],
+                  paddingVertical: 0,
+                },
+                Platform.OS === 'web'
+                  ? ({
+                      outlineStyle: 'solid',
+                      outlineWidth: emailFocused ? 2 : 0,
+                      outlineOffset: 2,
+                      outlineColor: makeTheme.focusRing,
+                    } as unknown as object)
+                  : null,
+              ]}
+            />
+            <MakeText style={[typeScale.footnote, { color: makeTheme.text.secondary }]}>
+              We’ll email a link to sign you in. No password needed.
+            </MakeText>
+          </View>
 
-              <View style={{ alignItems: 'center', gap: 8 }}>
-                {/* Make: h2 defaults to text-xl, font-weight-medium */}
-                <MakeText weight="medium" style={{ fontSize: 20, lineHeight: 30, textAlign: 'center' }}>
-                  Welcome to Ultimate Sudoku
-                </MakeText>
-                {/* Make: p defaults to text-base */}
-                <MakeText tone="secondary" style={{ fontSize: 16, lineHeight: 24, textAlign: 'center' }}>
-                  Signing in saves your progress and posts eligible Daily scores under your public player name.
-                </MakeText>
-              </View>
-            </View>
+          <MakeButton
+            accessibilityLabel="Send sign-in link"
+            title={loading === 'email' ? 'Sending…' : 'Send sign-in link'}
+            variant={sendQuiet ? 'secondary' : 'primary'}
+            disabled={!emailValid || isLoading}
+            onPress={() => void sendMagicLink()}
+            // Quiet, not faded: the label stays readable while the address is not valid.
+            style={sendQuiet && !isLoading ? { opacity: 1 } : undefined}
+            titleStyle={sendQuiet ? { color: makeTheme.text.secondary } : undefined}
+            leftIcon={
+              loading === 'email' ? (
+                <Loader2 size={size.icon} color={makeTheme.button.textOnPrimary} />
+              ) : (
+                <Mail size={size.icon} color={sendQuiet ? makeTheme.text.secondary : makeTheme.button.textOnPrimary} />
+              )
+            }
+          />
+        </View>
 
-            {/* Content */}
-            <View style={{ paddingHorizontal: padX, paddingBottom: padY, gap: sectionGap }}>
-              {/* Error Message */}
-              {error ? (
-                <View
-                  style={{
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    borderRadius: 10,
-                    backgroundColor: makeTheme.feedback.errorBackground,
-                    borderWidth: 1,
-                    borderColor: makeTheme.feedback.errorBorder,
-                  }}
-                >
-                  <MakeText accessibilityRole="alert" style={{ fontSize: 14, lineHeight: 21, color: makeTheme.feedback.errorText }}>{error}</MakeText>
-                </View>
-              ) : null}
-
-              {/* Provider buttons (Google + email magic link). The white background is a provider
-                  brand treatment (Google sign-in guidelines), not a theme surface. */}
-              <View style={{ gap: providerGap }}>
-                {/* Google Sign In - Standard light style (brand: white bg, gray border) */}
-                <MakeButton
-                  accessibilityLabel="Sign in with Google"
-                  title={loading === 'google' ? 'Signing in…' : 'Sign in with Google'}
-                  variant="secondary"
-                  elevation="flat"
-                  radius={12}
-                  disabled={isLoading}
-                  onPress={async () => {
-                    setError('');
-                    setLoading('google');
-                    if (Platform.OS === 'web') {
-                      const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
-                      try {
-                        await signInGoogleWeb(redirectTo);
-                        void trackEvent({ name: 'sign_in_success', props: { provider: 'google' } });
-                      } catch (e) {
-                        setError(toPlayerFacingAuthError(e));
-                        setLoading('none');
-                      }
-                      return;
-                    }
-                    try {
-                      await signInGoogle();
-                      void trackEvent({ name: 'sign_in_success', props: { provider: 'google' } });
-                      await syncProfileAndClose();
-                    } catch (e) {
-                      setError(toPlayerFacingAuthError(e));
-                    } finally {
-                      setLoading('none');
-                    }
-                  }}
-                  leftIcon={
-                    loading === 'google' ? (
-                      <Loader2 width={20} height={20} color="#374151" />
-                    ) : (
-                      <GoogleLogo size={20} />
-                    )
-                  }
-                  contentStyle={{
-                    height: buttonHeight,
-                    paddingVertical: 0,
-                    paddingHorizontal: 18,
-                    backgroundColor: '#ffffff',
-                    borderColor: '#d1d5db',
-                    borderWidth: 1,
-                  }}
-                  titleStyle={{ fontSize: 16, lineHeight: 24, color: '#374151' }}
-                />
-              </View>
-
-              {/* Divider: line with centered label */}
-              <View style={{ position: 'relative', height: 20, justifyContent: 'center' }}>
-                <View style={{ position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: makeTheme.card.border }} />
-                <View style={{ alignSelf: 'center', paddingHorizontal: 16, backgroundColor: makeTheme.card.background }}>
-                  <MakeText tone="muted" style={{ fontSize: 14, lineHeight: 20 }}>
-                    or use email
-                  </MakeText>
-                </View>
-              </View>
-
-              {/* Email magic link */}
-              <View style={{ gap: providerGap }}>
-                <View style={{ gap: 8 }}>
-                  <MakeText tone="secondary" weight="medium" style={{ fontSize: 16, lineHeight: 24 }}>
-                    Email
-                  </MakeText>
-                  <TextInput
-                    accessibilityLabel="Email"
-                    editable={!isLoading}
-                    value={email}
-                    onChangeText={(t) => {
-                      setEmail(t);
-                      if (error) setError('');
-                    }}
-                    onSubmitEditing={() => void sendMagicLink()}
-                    placeholder="you@example.com"
-                    placeholderTextColor={makeTheme.input.placeholder}
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                    autoComplete="email"
-                    autoCorrect={false}
-                    style={{
-                      height: inputHeight,
-                      borderWidth: 1,
-                      borderColor: makeTheme.input.border,
-                      backgroundColor: makeTheme.input.background,
-                      color: makeTheme.input.text,
-                      borderRadius: inputRadius,
-                      paddingHorizontal: 12,
-                      paddingVertical: 0,
-                      fontSize: 16,
-                    }}
-                  />
-                </View>
-
-                <MakeButton
-                  accessibilityLabel="Send sign-in link"
-                  title={loading === 'email' ? 'Sending…' : 'Send sign-in link'}
-                  radius={12}
-                  elevation="flat"
-                  disabled={!emailValid || isLoading}
-                  onPress={() => void sendMagicLink()}
-                  leftIcon={
-                    loading === 'email' ? (
-                      <Loader2 width={18} height={18} color={makeTheme.button.textOnPrimary} />
-                    ) : (
-                      <Mail width={18} height={18} color={makeTheme.button.textOnPrimary} />
-                    )
-                  }
-                  contentStyle={{ height: buttonHeight, paddingVertical: 0, paddingHorizontal: 18 }}
-                  titleStyle={{ fontSize: 16, lineHeight: 24 }}
-                />
-              </View>
-            </View>
-          </MakeCard>
-        </Pressable>
-      </Pressable>
-    </Modal>
+        {/* Guest play is always an explicit choice; it dismisses exactly like Close. */}
+        {guestButton}
+      </View>
+    </Sheet>
   );
 }
-
-

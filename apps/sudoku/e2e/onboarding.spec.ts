@@ -63,30 +63,31 @@ test.describe('onboarding: first-run intro', () => {
     await gotoWithForcedIntro(page);
     await expect(introHeading(page)).toBeVisible();
 
-    await page.getByRole('button', { name: 'Next' }).click();
-    await expect(page.getByRole('heading', { name: 'How to play' })).toBeVisible();
+    await page.getByRole('button', { name: 'Learn the controls', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Fill the board' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Next' }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Pick your start' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Back' }).click();
-    await expect(page.getByRole('heading', { name: 'How to play' })).toBeVisible();
+    await page.getByRole('button', { name: 'Back to step 2', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Fill the board' })).toBeVisible();
   });
 
   test("panel 3 \"I'm new\" lands on a Novice classic Free Play board", async ({ page }) => {
     await gotoWithForcedIntro(page);
     await expect(introHeading(page)).toBeVisible();
 
-    await page.getByRole('button', { name: 'Next' }).click();
-    await page.getByRole('button', { name: 'Next' }).click();
+    await page.getByRole('button', { name: 'Learn the controls', exact: true }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Pick your start' })).toBeVisible();
 
     await page.getByRole('button', { name: "I'm new: start a Novice Free Play game" }).click();
 
     // The game screen, in classic Free Play, at Novice.
     await expect(page.getByLabel('Sudoku grid')).toBeVisible();
-    await expect(page.getByText('Classic', { exact: true })).toBeVisible();
-    await expect(page.getByText('Novice', { exact: true })).toBeVisible();
+    const header = page.getByTestId('game-header');
+    await expect(header.getByText('Classic Sudoku', { exact: true })).toBeVisible();
+    await expect(header.getByText('Novice', { exact: true })).toBeVisible();
 
     // Starting a game also counts as seeing the intro: a reload must boot to
     // the menu, not the intro (the force flag is still injected).

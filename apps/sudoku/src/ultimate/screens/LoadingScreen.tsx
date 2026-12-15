@@ -1,10 +1,10 @@
 import React from 'react';
 import { Animated, Easing, Platform, View, useWindowDimensions } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { SudokuLogoMark } from '../components/SudokuLogoMark';
+import { type as typeScale } from '../../theme/tokens';
 
 function clamp01(n: number): number {
   return Math.max(0, Math.min(1, n));
@@ -72,8 +72,8 @@ export function UltimateLoadingScreen({
 
   return (
     <View style={{ flex: 1 }}>
-      {/* Midnight Focus: solid, calm ground (theme stops are near-identical on purpose). */}
-      <LinearGradient colors={makeTheme.backgroundGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1 }}>
+      {/* The flat app ground (`bg`), as on every screen. */}
+      <View style={{ flex: 1, backgroundColor: makeTheme.bg }}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
           <View style={{ alignItems: 'center', gap: 32 }}>
             <Animated.View style={{ opacity: logoOpacity }}>
@@ -93,9 +93,7 @@ export function UltimateLoadingScreen({
                 style={{
                   height: 8,
                   borderRadius: 999,
-                  backgroundColor: makeTheme.input.background,
-                  borderWidth: 1,
-                  borderColor: makeTheme.card.border,
+                  backgroundColor: makeTheme.control.track,
                   overflow: 'hidden',
                 }}
               >
@@ -118,13 +116,13 @@ export function UltimateLoadingScreen({
 
             {/* Hook point for download progress (optional) */}
             {pct != null ? (
-              <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
+              <MakeText tone="muted" style={{ ...typeScale.footnote, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
                 {Math.round(pct * 100)}%
               </MakeText>
             ) : null}
           </View>
         </View>
-      </LinearGradient>
+      </View>
     </View>
   );
 }

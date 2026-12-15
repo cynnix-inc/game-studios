@@ -177,8 +177,6 @@ export function UltimateDeveloperMenuOverlay({
                           title={t.label}
                           accessibilityLabel={`Theme: ${t.label}`}
                           variant={selected ? 'primary' : 'secondary'}
-                          elevation="flat"
-                          radius={12}
                           onPress={() => setThemeType(t.value)}
                           contentStyle={{ height: 36, paddingHorizontal: 12, paddingVertical: 0 }}
                           titleStyle={{ fontSize: 12 }}
@@ -201,8 +199,6 @@ export function UltimateDeveloperMenuOverlay({
                       title="Clear Saved Game"
                       accessibilityLabel="Clear Saved Game"
                       variant="secondary"
-                      elevation="flat"
-                      radius={12}
                       onPress={() => void clearLocalInProgressSave()}
                       contentStyle={{ height: 40, paddingHorizontal: 14, paddingVertical: 0 }}
                     />
@@ -210,8 +206,6 @@ export function UltimateDeveloperMenuOverlay({
                       title="Reset Grid Settings"
                       accessibilityLabel="Reset Grid Settings"
                       variant="secondary"
-                      elevation="flat"
-                      radius={12}
                       onPress={() => {
                         if (!settings) return;
                         const deviceId = usePlayerStore.getState().deviceId ?? 'unknown';
@@ -225,8 +219,6 @@ export function UltimateDeveloperMenuOverlay({
                       title="Reset Lock Mode Preference"
                       accessibilityLabel="Reset Lock Mode Preference"
                       variant="secondary"
-                      elevation="flat"
-                      radius={12}
                       onPress={() => void clearLockModePreference()}
                       contentStyle={{ height: 40, paddingHorizontal: 14, paddingVertical: 0 }}
                     />
@@ -234,8 +226,6 @@ export function UltimateDeveloperMenuOverlay({
                       title="Clear All LocalStorage"
                       accessibilityLabel="Clear All LocalStorage"
                       variant="secondary"
-                      elevation="flat"
-                      radius={12}
                       leftIcon={<Trash2 width={16} height={16} color={makeTheme.text.primary} />}
                       onPress={() => void clearAllLocal()}
                       contentStyle={{ height: 40, paddingHorizontal: 14, paddingVertical: 0 }}
@@ -256,8 +246,6 @@ export function UltimateDeveloperMenuOverlay({
                       title="Log Game State to Console"
                       accessibilityLabel="Log Game State to Console"
                       variant="secondary"
-                      elevation="flat"
-                      radius={12}
                       onPress={() => void logGameState()}
                       contentStyle={{ height: 40, paddingHorizontal: 14, paddingVertical: 0 }}
                     />
@@ -265,8 +253,6 @@ export function UltimateDeveloperMenuOverlay({
                       title="Trigger Pause"
                       accessibilityLabel="Trigger Pause"
                       variant="secondary"
-                      elevation="flat"
-                      radius={12}
                       leftIcon={<Pause width={16} height={16} color={makeTheme.text.primary} />}
                       onPress={() => emitDevTrigger('pause')}
                       contentStyle={{ height: 40, paddingHorizontal: 14, paddingVertical: 0 }}
@@ -275,8 +261,6 @@ export function UltimateDeveloperMenuOverlay({
                       title="Trigger Win"
                       accessibilityLabel="Trigger Win"
                       variant="secondary"
-                      elevation="flat"
-                      radius={12}
                       leftIcon={<Trophy width={16} height={16} color={makeTheme.text.primary} />}
                       onPress={() => emitDevTrigger('win')}
                       contentStyle={{ height: 40, paddingHorizontal: 14, paddingVertical: 0 }}
@@ -285,8 +269,6 @@ export function UltimateDeveloperMenuOverlay({
                       title="Trigger Lose"
                       accessibilityLabel="Trigger Lose"
                       variant="secondary"
-                      elevation="flat"
-                      radius={12}
                       leftIcon={<AlertCircle width={16} height={16} color={makeTheme.text.primary} />}
                       onPress={() => emitDevTrigger('lose')}
                       contentStyle={{ height: 40, paddingHorizontal: 14, paddingVertical: 0 }}

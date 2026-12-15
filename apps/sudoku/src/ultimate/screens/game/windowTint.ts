@@ -34,12 +34,17 @@
  * The step actually used is `min` of this and the theme's own peer-highlight step (see
  * `windowTintTargetRatio`). The diagonal tint only had to stay quiet on nine cells; the windows
  * shade thirty-six — nearly half the board — so "at or below the peer highlight" is enforced by
- * construction rather than hoped for per theme. Measured today that clamp only bites on the dark
+ * construction rather than hoped for per theme. Measured that clamp only bites on the dark
  * theme (peer step 1.065 < 1.08); the other three keep the full 1.08.
  */
 export const WINDOW_TARGET_RATIO = 1.08;
 
-const MIN_OPACITY = 0.04;
+/**
+ * A floor so the shade can never round away to nothing. It was 0.04 until decision D1 (15 Dec 2026)
+ * made the box lines (the tint colour) much lighter in the dark themes: they now reach their target
+ * step at about 0.03, and a 0.04 floor would push the shade past the peer highlight.
+ */
+const MIN_OPACITY = 0.02;
 const MAX_OPACITY = 0.34;
 
 /** Parses `#RGB` / `#RRGGBB`. Returns null for anything else (including rgba() strings). */

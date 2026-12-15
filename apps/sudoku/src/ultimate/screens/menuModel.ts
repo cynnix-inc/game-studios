@@ -143,3 +143,60 @@ export function variantShortLabel(variantId: string | null | undefined): string 
       return 'Classic';
   }
 }
+
+/**
+ * The big title on Home for a saved game. "Classic" reads as "Classic Sudoku"; the other types say
+ * the same thing the setup screen does (Sudoku X and Windoku already carry their own name).
+ */
+export function variantHomeTitle(variantId: string | null | undefined): string {
+  const label = variantShortLabel(variantId);
+  return label === 'Sudoku X' || label === 'Windoku' ? label : label + ' Sudoku';
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const MONTHS_LONG = [
+  'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
+] as const;
+
+/** "2026-12-14" -> "Dec 14" (or "December 14" when spoken). Empty when the key is not a date. */
+export function dailyDateLabel(dateKey: string, long = false): string {
+  const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(dateKey);
+  const month = match ? Number(match[1]) - 1 : -1;
+  if (!match || month < 0 || month > 11) return '';
+  return (long ? MONTHS_LONG : MONTHS)[month] + ' ' + Number(match[2]);
+}
+
+/** "9h 12m" -> "9 hours 12 minutes"; "45m" -> "45 minutes". */
+export function spokenCountdown(countdown: string): string {
+  const plural = (n: number, unit: string) => n + ' ' + unit + (n === 1 ? '' : 's');
+  const match = /^(?:(\d+)h\s*)?(?:(\d+)m)?$/.exec(countdown.trim());
+  if (!match || (!match[1] && !match[2])) return countdown;
+  return [match[1] && plural(Number(match[1]), 'hour'), match[2] && plural(Number(match[2]), 'minute')]
+    .filter(Boolean).join(' ');
+}
+
+/**
+ * What the Daily Challenge button on Home says (rule X4): the date, today's level and the
+ * countdown always travel with it. `spoken` is the one sentence a screen reader reads.
+ */
+export function dailyButtonContent(args: {
+  status: DailyCardStatus;
+  pending: boolean;
+  dateKey: string;
+  difficulty?: string | null;
+  streak?: number | null;
+  countdown: string;
+}) {
+  const title = args.pending ? 'Opening…'
+    : args.status === 'resume' ? 'Resume Daily'
+    : args.status === 'completed' ? 'Daily solved' : 'Daily Challenge';
+  const level = args.difficulty ? args.difficulty.charAt(0).toUpperCase() + args.difficulty.slice(1) : '';
+  const detail = [level, args.streak ? args.streak + '-day streak' : '', 'Next puzzle in ' + args.countdown]
+    .filter(Boolean).join(' · ');
+  const date = dailyDateLabel(args.dateKey);
+  const spoken = [
+    title, level, args.streak ? args.streak + '-day streak' : '',
+    'next puzzle in ' + spokenCountdown(args.countdown), dailyDateLabel(args.dateKey, true),
+  ].filter(Boolean).join(', ');
+  return { title, detail, date, spoken };
+}

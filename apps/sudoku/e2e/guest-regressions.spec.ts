@@ -31,15 +31,15 @@ test.beforeEach(async ({ page, baseURL }) => {
 test('unreadable Daily history leaves Continue available and Retry recovers today’s result', async ({ page }) => {
   await page.goto('/');
   await button(page, 'New Game').click();
-  await button(page, 'Novice').click();
+  await button(page, 'Novice, level 1 of 6').click();
   await button(page, 'Start puzzle').click();
   await button(page, 'Notes off').click();
   await page.getByRole('button', { name: /^Cell row .+, empty/ }).first().click();
   await page.getByRole('button', { name: /^Digit [1-9]/, disabled: false }).first().click();
   const note = page.getByRole('button', { name: /, notes \d/ }).first();
   await expect(note).toBeVisible();
-  await button(page, 'Menu').click();
-  await button(page, 'Exit').click();
+  await button(page, 'Pause game').click();
+  await button(page, 'Save and go Home').click();
   await expect(button(page, 'Continue')).toBeVisible();
 
   const key = 'cynnix.save.sudoku.daily:completion_index_v1';
@@ -48,8 +48,8 @@ test('unreadable Daily history leaves Continue available and Retry recovers toda
   await expect(page.getByText('Couldn’t read Daily results.')).toBeVisible();
   await button(page, 'Continue').click();
   await expect(note).toBeVisible();
-  await button(page, 'Menu').click();
-  await button(page, 'Exit').click();
+  await button(page, 'Pause game').click();
+  await button(page, 'Save and go Home').click();
   await expect(button(page, 'Retry')).toBeVisible();
   expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe('{broken');
 
@@ -62,7 +62,7 @@ test('unreadable Daily history leaves Continue available and Retry recovers toda
     }));
   }, key);
   await button(page, 'Retry').click();
-  await expect(button(page, 'Daily solved')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Daily solved, / })).toBeVisible();
   await expect(button(page, 'Continue')).toBeVisible();
   await expect(button(page, 'Retry')).toHaveCount(0);
 });
@@ -70,10 +70,14 @@ test('unreadable Daily history leaves Continue available and Retry recovers toda
 test('guests see when signing in is required for a Daily rank', async ({ page }) => {
   await page.goto('/');
   await button(page, 'Archive').click();
-  await expect(page.getByText(/Sign in before playing to rank · Next puzzle in/)).toBeVisible();
+  // A guest is offered sign-in at the ranking decision, before the first move (D5).
+  await expect(page.getByText('Sign in before playing to rank.', { exact: true })).toBeVisible();
+  await expect(button(page, 'Sign in to rank')).toBeVisible();
+  await expect(page.getByText(/^Next puzzle in \d+h \d+m · Midnight UTC$/)).toBeVisible();
   const day = (daysAgo: number) => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);
   await page.goto('/?daily=' + day(1));
-  await expect(page.getByText('Sign in before playing to rank · No streak change')).toBeVisible();
+  await expect(page.getByText('Sign in before playing to rank.', { exact: true })).toBeVisible();
+  await expect(button(page, 'Sign in to rank')).toBeVisible();
   await page.goto('/?daily=' + day(2));
   await expect(page.getByText('Practice only · No rank or streak change')).toBeVisible();
 });
@@ -105,9 +109,9 @@ test('difficulty rows show solve rates only when starts are known', async ({ pag
   await button(page, 'By difficulty').click();
   await expect(page.getByText('3 of 4 solved · 75%')).toBeVisible();
   await expect(page.getByText('1 solved', { exact: true })).toBeVisible();
-  await button(page, 'Free Play').click();
+  await page.getByRole('tab', { name: 'Free Play', exact: true }).click();
   await expect(page.getByText('2 of 3 solved · 67%')).toBeVisible();
-  await button(page, 'Daily').click();
+  await page.getByRole('tab', { name: 'Daily', exact: true }).click();
   await expect(page.getByText('1 of 1 solved · 100%')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

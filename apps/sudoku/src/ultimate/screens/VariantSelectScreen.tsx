@@ -1,11 +1,13 @@
 import React from 'react';
-import { Platform, Pressable, ScrollView, useWindowDimensions, View, type PressableProps } from 'react-native';
-import { ChevronLeft, ChevronRight } from 'lucide-react-native';
+import { Pressable, ScrollView, useWindowDimensions, View, type PressableProps } from 'react-native';
+import { ChevronLeft } from 'lucide-react-native';
 
 import { MakeButton } from '../../components/make/MakeButton';
+import { MakeListGroup } from '../../components/make/MakeList';
 import { MakeScreen } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
+import { PuzzleTypeRow } from '../components/setup/PuzzleTypeRow';
 import { VARIANT_DEFINITIONS, type UltimateVariant } from '../variants';
 import type { PlayVariant } from './game/variantRules';
 
@@ -13,17 +15,23 @@ export const playable = Object.values(VARIANT_DEFINITIONS)
   .filter((variant) => !variant.comingSoon)
   .sort((a, b) => a.popularityRank - b.popularityRank);
 
-// Keep both halves of the Killer and Even/Odd rules visible before the player commits.
+// Both halves of every rule stay visible before the player commits: what a cage adds up to and that
+// it cannot repeat, what the circles are and what every other cell is (setup-type, change 2).
 export const rules: Partial<Record<UltimateVariant, string>> = {
-  classic: 'Use 1–9 once per row, column and box.',
+  classic: 'Use 1–9 once in each row, column and box.',
   'sudoku-x': 'Both long diagonals also use 1–9.',
-  killer: 'Match each cage total without repeats.',
-  'even-odd': 'Circled cells are even. The rest are odd.',
-  windoku: 'Four shaded boxes also use 1–9.',
+  killer: 'Digits in a cage add up to its total. No repeats in a cage.',
+  'even-odd': 'Circled cells are even. All other cells are odd.',
+  windoku: 'Each of the four shaded boxes also uses 1–9.',
 } satisfies Record<PlayVariant, string>;
 
 export function puzzleName(variant: UltimateVariant) {
   return VARIANT_DEFINITIONS[variant].name.replace(/ Sudoku$/, '');
+}
+
+/** The name as New Game shows it: Classic keeps its "Sudoku", the others read as in the type list. */
+export function puzzleTitle(variant: UltimateVariant) {
+  return variant === 'classic' ? VARIANT_DEFINITIONS.classic.name : puzzleName(variant);
 }
 
 // The two steps share one column. Let the whole screen scroll on short devices or with larger text.
@@ -57,8 +65,7 @@ export function FreePlayStep({
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <MakeButton
               title=""
-              variant="ghost"
-              elevation="flat"
+              variant="text"
               accessibilityLabel="Back"
               leftIcon={<ChevronLeft width={22} height={22} color={theme.text.primary} />}
               contentStyle={{ minHeight: 46, minWidth: 46 }}
@@ -117,40 +124,26 @@ export function UltimateVariantSelectScreen({
   onBack: () => void;
   onSelectVariant: (variant: UltimateVariant) => void;
 }) {
-  const { theme } = useMakeTheme();
-  const { height } = useWindowDimensions();
-
   return (
     <FreePlayStep
       title="New game"
-      heading="Choose Your Puzzle"
+      heading="Puzzle type"
       onBack={onBack}
       footer={<MakeText tone="secondary" style={{ fontSize: 14 }}>Next, choose your difficulty.</MakeText>}
     >
-      {playable.map(({ id, name, shortDescription }) => {
-        const rule = rules[id] ?? shortDescription;
-        const ruleId = `rule-${id}`;
-        return (
-          <FreePlayRow
+      <MakeListGroup>
+        {playable.map(({ id, name, shortDescription }) => (
+          <PuzzleTypeRow
             key={id}
-            minHeight={height < 740 ? 72 : 86}
-            accessibilityLabel={`Play ${name}`}
-            accessibilityHint={rule}
-            {...(Platform.OS === 'web' ? { 'aria-describedby': ruleId } : null)}
+            variant={id as PlayVariant}
+            title={puzzleTitle(id)}
+            spokenName={name}
+            rule={rules[id] ?? shortDescription}
+            chosen={false}
             onPress={() => onSelectVariant(id)}
-          >
-            <View style={{ flex: 1, gap: 4 }}>
-              <MakeText weight="semibold" style={{ fontSize: 17 }}>
-                {puzzleName(id)}
-              </MakeText>
-              <MakeText nativeID={ruleId} tone="secondary" style={{ fontSize: 14, lineHeight: 20 }}>
-                {rule}
-              </MakeText>
-            </View>
-            <ChevronRight width={19} height={19} color={theme.text.secondary} />
-          </FreePlayRow>
-        );
-      })}
+          />
+        ))}
+      </MakeListGroup>
     </FreePlayStep>
   );
 }

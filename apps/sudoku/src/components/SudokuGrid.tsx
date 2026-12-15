@@ -207,7 +207,8 @@ function Cell({
             : baseBg;
 
   const digitColor = isWrongEntry ? board.errorDigit : given ? board.digitGiven : board.digitUser;
-  const hintColor = makeTheme.accentWarm;
+  // The hint's amber ring and crossed-off notes use warm text, the hint card's own colour.
+  const hintColor = makeTheme.warmText;
   const description = [
     isWrongEntry ? 'Check this entry' : isConflictPeer ? 'Conflicting clue' : '',
     logicCue === 'focus' ? 'Logic hint focus' : logicCue === 'evidence' ? 'Logic hint evidence' : '',
@@ -500,6 +501,7 @@ function Cell({
               >
                 <MakeText
                   tone="muted"
+                  weight="semibold"
                   style={{
                     fontSize: noteSize,
                     lineHeight: noteSize,
@@ -652,8 +654,8 @@ export function SudokuGrid({
   const { theme: makeTheme } = useMakeTheme();
   const highlights = React.useMemo(() => computeGridHighlights({ puzzle, selectedIndex }), [puzzle, selectedIndex]);
 
-  // Midnight Focus board frame:
-  // - the outer wrapper paints the board frame (theme.board.frame)
+  // Board frame (design system board.md):
+  // - the outer wrapper paints the board frame (theme.board.frame, the box-line colour since D1)
   // - the inner container paints the 3×3 box separators (theme.board.boxSeparator) through 2px gaps
   // - minor lines are 1px right/bottom cell borders (theme.board.minorLine); cells are opaque
   // Important: don't round the cell size; fractional px keeps the board perfectly “flush” inside its card.
@@ -676,7 +678,10 @@ export function SudokuGrid({
   const noteSizePct = uiSizing?.noteSizePct ?? 200;
   const subCellSize = cellSize / 3;
   const notePercentage = 0.5 + (noteSizePct - 100) / 500; // 100→50%, 150→60%, ..., 300→90%
-  const noteFontSize = Math.max(7, Math.round(subCellSize * notePercentage));
+  // Design system (board.md, review change "Make small notes easy to read"): notes never go under
+  // 11px. The cell itself still caps them (a 3x3 mini grid has to fit), so this floor only bites
+  // where there is room for it: about 39px cells and up, i.e. every phone in portrait.
+  const noteFontSize = Math.max(11, Math.round(subCellSize * notePercentage));
   const effectiveHighlightContrast = typeof highlightContrast === 'number' && Number.isFinite(highlightContrast) ? highlightContrast : 100;
   const effectiveHighlightAssistance = typeof highlightAssistance === 'boolean' ? highlightAssistance : effectiveHighlightContrast > 0;
 
@@ -890,8 +895,15 @@ export function SudokuGrid({
                               logicHint?.eliminations?.[i]?.length ? 'target' : undefined}
                             eliminated={logicHint?.eliminations?.[i]}
                             selected={selectedIndex === i}
-                            highlightRowCol={logicHint ? !!logicHint.support?.includes(i) :
-                              effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
+                            // A hint gently lights the row, column and box that matter: for a naked single all
+                            // three around its square, otherwise the unit the step uses. It follows the
+                            // player's highlight setting like any other highlight.
+                            highlightRowCol={logicHint
+                              ? effectiveHighlightAssistance && (logicHint.technique === 'NAKED_SINGLE' && selectedIndex != null &&
+                                selectedIndex === logicHint.focusCell
+                                ? highlights.row.has(i) || highlights.col.has(i) || highlights.box.has(i)
+                                : !!logicHint.support?.includes(i))
+                              : effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
                             highlightBox={!logicHint && effectiveHighlightAssistance && selectedIndex != null && highlights.box.has(i)}
                             highlightSameValue={!logicHint && effectiveHighlightAssistance && selectedIndex != null && highlights.sameValue.has(i)}
                             hasConflict={!!conflicts?.has(i) || flashCell === i || !!errorCells?.has(i)}

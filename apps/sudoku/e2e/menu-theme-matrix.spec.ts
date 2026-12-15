@@ -119,28 +119,30 @@ async function expectIconsVisible(
   daily: DailyStatus,
   freeInProgress: boolean,
 ) {
-  // A completed Daily leads to the calendar and its first result.
-  const action = page.getByRole('button', { name: { play: 'Daily Challenge', completed: 'Daily solved', resume: 'Resume Daily' }[daily], exact: true });
+  // One Daily entry: a wide button that says what today's puzzle is (a calendar icon, the title,
+  // today's level and countdown, the date, and a chevron), spoken as one sentence starting with its title.
+  const title = { play: 'Daily Challenge', completed: 'Daily solved', resume: 'Resume Daily' }[daily];
+  const action = page.getByRole('button', { name: new RegExp('^' + title + ', ') });
   await expect(action).toBeVisible();
-  await expect(action.locator('svg')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: /^(Daily Challenge|Resume Daily|Daily solved)$/ })).toHaveCount(1);
-  if (daily === 'completed') {
-    await expect(action).toBeEnabled();
-    await expect(action).toContainText('Daily solved');
-  } else {
-    await expect(action).toBeEnabled();
-  }
-  const primary = page.getByRole('button', { name: freeInProgress ? 'Continue' : 'New Game' });
+  await expect(action).toBeEnabled();
+  await expect(action.locator('svg')).toHaveCount(2);
+  await expect(action).toContainText(title);
+  await expect(page.getByRole('button', { name: /^(Daily Challenge|Resume Daily|Daily solved), / })).toHaveCount(1);
+
+  const primary = page.getByRole('button', { name: freeInProgress ? 'Continue' : 'New Game', exact: true });
+  const start = page.getByRole('button', { name: 'New Game', exact: true });
   await expect(primary).toBeVisible();
-  await expect(page.getByRole('button', { name: /^New Game$/ })).toHaveCount(1);
+  await expect(start).toHaveCount(1);
+  const below = async (upper: import('@playwright/test').Locator, lower: import('@playwright/test').Locator) => {
+    const a = (await upper.boundingBox())!;
+    const b = (await lower.boundingBox())!;
+    expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+  };
+  // One column: what you were playing, then Continue, New Game and the Daily, top to bottom.
+  await below(start, action);
   if (freeInProgress) {
     await expect(primary).toHaveText('Continue');
-    const start = await page.getByRole('button', { name: 'New Game' }).boundingBox();
-    const dailyBox = await action.boundingBox();
-    expect(start!.y).toBe(dailyBox!.y);
-    expect(start!.x + start!.width).toBeLessThan(dailyBox!.x);
-    expect((await primary.boundingBox())!.y).toBeGreaterThanOrEqual(start!.y + start!.height);
-    await expect(page.getByRole('button', { name: 'New Game' })).toBeVisible();
+    await below(primary, start);
     // A persistent summary replaces the hover-only tooltip. It must be
     // readable before hover as well as after it, including on touch devices.
     const summary = page.getByTestId('free-play-summary');
@@ -148,16 +150,14 @@ async function expectIconsVisible(
     await expect(summary).toBeInViewport({ ratio: 1 });
     await primary.hover();
     await expect(summary).toBeInViewport({ ratio: 1 });
-    const primaryBox = await primary.boundingBox();
-    const summaryBox = await summary.boundingBox();
-    expect(summaryBox!.y + summaryBox!.height).toBeLessThanOrEqual(primaryBox!.y);
+    await below(summary, primary);
   } else {
     await expect(primary).toHaveText('New Game');
-    await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
   }
 
   for (const name of ['Progress', 'Archive', 'Rankings', 'Settings']) {
-    const button = page.getByRole('button', { name });
+    const button = page.getByRole('button', { name, exact: true });
     await expect(button).toBeVisible();
     await expect(button.locator('svg')).toHaveCount(1);
   }

@@ -23,8 +23,8 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.goto('/');
   await button(page, 'New Game').click();
   await button(page, 'Change puzzle type').click();
-  await button(page, 'Play Classic Sudoku').click();
-  await button(page, 'Novice').click();
+  await button(page, 'Choose Classic Sudoku').click();
+  await button(page, 'Novice, level 1 of 6').click();
 });
 
 async function checkKeys(page: Page, width: number, height: number, rows: number) {
@@ -57,14 +57,14 @@ async function checkKeys(page: Page, width: number, height: number, rows: number
 test('large digits, notes and counts fit through Why and Next without moving the board or charging again', async ({ page }) => {
   test.setTimeout(120_000);
   await button(page, 'Start puzzle').click();
-  await button(page, 'Menu').click();
-  await button(page, 'Gameplay Assists').click();
+  await button(page, 'Pause game').click();
+  await button(page, 'Gameplay assists').click();
   const remaining = page.getByRole('switch', { name: 'Show remaining counts' });
   await remaining.click();
   await expect(remaining).toBeChecked();
-  await button(page, 'Customize Grid').click();
-  await button(page, 'Digit Size XL').click();
-  await button(page, 'Note Size XL').click();
+  await button(page, 'Customize grid').click();
+  await button(page, 'Digit size XL').click();
+  await button(page, 'Note size XL').click();
   await button(page, 'Apply settings').click();
   await button(page, 'Resume').click();
   await button(page, 'Notes off').click();
@@ -77,23 +77,26 @@ test('large digits, notes and counts fit through Why and Next without moving the
     [844, 390, 3], [768, 1024, 3], [1366, 768, 3]] as const) {
     await page.setViewportSize({ width, height });
     await button(page, 'Hint').tap();
-    await expect(page.getByTestId('play-message')).toContainText('Logic hint');
+    await expect(button(page, 'Show why')).toBeVisible();
     await checkKeys(page, width, height, rows);
     const board = await page.getByTestId('puzzle-board').boundingBox();
-    for (const action of ['Why?', 'Next']) {
+    for (const action of ['Show why', 'Next step']) {
       await button(page, action).tap();
       await checkKeys(page, width, height, rows);
       expect(await page.getByTestId('puzzle-board').boundingBox()).toEqual(board);
-      // Reserve the title and two full lines even in short landscape, three elsewhere.
-      // Longer explanations can scroll, but a short hint must not require a tiny swipe.
+      // The technique and its square always show on their own line, with two full lines of the
+      // explanation below. In very short landscape (a slot under 76px) the title scrolls with the
+      // text instead, and the title and two lines still show. Longer explanations scroll, but a
+      // short hint must not require a tiny swipe.
+      const slot = (await page.getByTestId('play-guidance').boundingBox())!;
       const message = page.getByTestId('play-message-scroll');
       const { visible, full } = await message.evaluate((el) => ({ visible: el.clientHeight, full: el.scrollHeight }));
-      const lines = height < 320 ? 3 : 4;
-      expect(visible).toBeGreaterThanOrEqual(Math.min(full, lines * 16 + 1));
+      const needed = slot.height >= 76 ? 2 * 20 : 3 * 18;
+      expect(visible).toBeGreaterThanOrEqual(Math.min(full, needed));
     }
     await button(page, 'Close hint').tap();
   }
-  await button(page, 'Menu').click();
+  await button(page, 'Pause game').click();
   await expect(page.getByLabel('Hints used: 1')).toBeVisible();
 });
 
@@ -106,7 +109,7 @@ test('arrow keys move focus and selection across boxes without placing a locked 
   const digit = page.getByRole('button', { name: /^Digit [1-9]/, disabled: false }).first();
   const chosen = (await digit.getAttribute('aria-label'))!.match(/^Digit (\d)/)![1]!;
   await digit.click();
-  await expect(button(page, 'Turn off lock mode')).toHaveText(chosen);
+  await expect(page.getByTestId('play-readout')).toContainText('Lock mode: placing ' + chosen);
 
   for (const [key, row, col] of [
     ['ArrowRight', 1, 4], ['ArrowDown', 2, 4], ['ArrowDown', 3, 4], ['ArrowDown', 4, 4],
@@ -116,7 +119,7 @@ test('arrow keys move focus and selection across boxes without placing a locked 
     await expect(cell(row, col)).toBeFocused();
     await expect(cell(row, col)).toHaveAttribute('aria-label', /, selected/);
   }
-  await expect(button(page, 'Turn off lock mode')).toHaveText(chosen);
+  await expect(page.getByTestId('play-readout')).toContainText('Lock mode: placing ' + chosen);
   await expect(button(page, 'Undo')).toBeDisabled();
   await expect(page.getByRole('button', { name: /, entered/ })).toHaveCount(0);
 });
@@ -137,13 +140,13 @@ test('a Zen puzzle stays untimed across settings, cancelled restart and resume',
   const zen = page.getByRole('switch', { name: 'Zen mode' });
   await zen.click();
   await expect(zen).not.toBeChecked();
-  await button(page, 'Back').click();
-  await button(page, 'Restart').click();
+  await button(page, 'Back to game').click();
+  await button(page, 'Restart puzzle').click();
   await button(page, 'Keep playing').click();
   await expect(clock(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: /notes 3/ })).toHaveCount(1);
-  await button(page, 'Menu').click();
-  await button(page, 'Exit').click();
+  await button(page, 'Pause game').click();
+  await button(page, 'Save and go Home').click();
   await button(page, 'Continue').click();
   await expect(page.getByText('Zen · Novice', { exact: true })).toBeVisible();
   await expect(clock(page)).toHaveCount(0);
@@ -165,10 +168,13 @@ test('the hint button owns its label without an extra image, caption or switch',
   await expect(hide.locator('svg')).toBeVisible();
   await expect(hide.getByText('Hide hint', { exact: true })).toHaveAttribute('aria-hidden', 'true');
   await expect(tools.locator('svg:not([aria-hidden="true"])')).toHaveCount(0);
-  await expect(page.getByTestId('play-message').locator('svg')).toHaveAttribute('aria-hidden', 'true');
+  // Every drawing in the hint card (light bulb, Close, Show why) is decorative.
+  const card = page.getByTestId('play-message');
+  await expect(card.locator('svg').first()).toBeVisible();
+  await expect(card.locator('svg:not([aria-hidden="true"])')).toHaveCount(0);
   await expect(button(page, 'Close hint').locator('svg')).toHaveAttribute('aria-hidden', 'true');
-  await button(page, 'Why?').tap();
-  await expect(button(page, 'Less').locator('svg')).toHaveAttribute('aria-hidden', 'true');
+  await button(page, 'Show why').tap();
+  await expect(button(page, 'Previous step').locator('svg')).toHaveAttribute('aria-hidden', 'true');
   await expect(page.locator('#us3-a11y-live-region')).toContainText('Logic hint');
   await hide.tap();
   await expect(button(page, 'Hint')).toHaveAttribute('aria-expanded', 'false');
@@ -178,12 +184,12 @@ test('the hint button owns its label without an extra image, caption or switch',
 test('pause after a hint focuses Resume and keeps the summary separate from announcements', async ({ page }) => {
   await button(page, 'Start puzzle').click();
   await button(page, 'Hint').click();
-  await button(page, 'Why?').click();
-  await button(page, 'Next').click();
+  await button(page, 'Show why').click();
+  await button(page, 'Next step').click();
   const announcements = page.locator('#us3-a11y-live-region');
   await expect(announcements).toContainText('Logic hint');
   await button(page, 'Close hint').click();
-  await button(page, 'Menu').click();
+  await button(page, 'Pause game').click();
 
   const pause = page.getByRole('region', { name: 'Paused', exact: true });
   await expect(pause).toBeVisible();
@@ -196,22 +202,27 @@ test('pause after a hint focuses Resume and keeps the summary separate from anno
   await expect(announcements).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Cell row / })).toHaveCount(0);
 
+  // Reading order: Resume game (the X), Resume, Save and go Home, the rules, ... Restart puzzle,
+  // and focus wraps within the pause screen.
   await page.keyboard.press('Tab');
-  await expect(button(page, 'Rules — Classic')).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Shift+Tab');
-  await expect(button(page, 'Close menu')).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await expect(button(page, 'Exit')).toBeFocused();
+  await expect(button(page, 'Save and go Home')).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(button(page, 'Close menu')).toBeFocused();
+  await expect(button(page, 'Classic Sudoku rules')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(button(page, 'Resume game')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(button(page, 'Restart puzzle')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Resume game')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(button(page, 'Resume')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(pause).toHaveCount(0);
   await expect(page.getByTestId('puzzle-board')).toBeVisible();
-  await button(page, 'Menu').click();
-  await button(page, 'Restart').click();
+  await button(page, 'Pause game').click();
+  await button(page, 'Restart puzzle').click();
   const restart = page.getByRole('dialog', { name: 'Restart this puzzle?' });
   await expect(restart).toHaveAttribute('aria-modal', 'true');
   await button(page, 'Cancel restart').click();
@@ -229,12 +240,12 @@ test('returning from the background keeps the board hidden until the player resu
     Reflect.deleteProperty(document, 'hidden');
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await expect(button(page, 'Resume Game')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Welcome Back!', exact: true })).toBeVisible();
-  await expect(button(page, 'Resume Game')).toBeFocused();
+  await expect(button(page, 'Resume')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Welcome back', exact: true })).toBeVisible();
+  await expect(button(page, 'Resume')).toBeFocused();
   await expect(grid).toBeHidden();
   await page.keyboard.press('6');
-  await button(page, 'Resume Game').click();
+  await button(page, 'Resume').click();
   await expect(grid).toBeVisible();
   await expect(page.getByRole('button', { name: /, entered/ })).toHaveCount(0);
 });
@@ -270,7 +281,8 @@ test('Play again waits for a completed save, then starts a clean puzzle at the s
   await page.evaluate(() => window.dispatchEvent(new Event('free-space')));
   await button(page, 'Retry save').click();
   await expect(button(page, 'Undo')).toBeDisabled();
-  await expect(button(page, 'Redo')).toHaveCount(0);
+  // Redo keeps its place (decision D3, rule X7) and is inactive with nothing to redo.
+  await expect(button(page, 'Redo')).toBeDisabled();
   await expect(page.getByRole('button', { name: /, entered/ })).toHaveCount(0);
   await expect.poll(saved).toMatchObject({
     runId: expect.not.stringMatching(new RegExp('^' + original.runId + '$')),

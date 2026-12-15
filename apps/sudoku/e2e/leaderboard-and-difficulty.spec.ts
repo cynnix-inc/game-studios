@@ -22,15 +22,20 @@ test('Daily rankings emphasize the selected time even when Free Play Zen is on',
   });
   await page.goto('/');
   // The 42-second solve incurred two mistakes. A clean 48-second solve beats it by score.
-  await expect(page.getByRole('button', { name: /^Rank 1, ElitePlayer/ })).toBeVisible();
-  await expect(page.getByLabel('Score 01:42', { exact: true })).toHaveText('01:42');
-  await expect(page.getByText('Raw time 00:42', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /^Rank 3, ProGamer2024/ }).click();
+  // Rows carry values only (the column names are written once above the list); the figure the
+  // list is sorted by is the bolder one.
+  const weight = (row: ReturnType<typeof page.getByRole>, value: string) =>
+    row.getByText(value, { exact: true }).evaluate((node) => Number(getComputedStyle(node).fontWeight));
+  const leader = page.getByRole('button', { name: /^Rank 1, ElitePlayer, raw time \d\d:\d\d, score \d\d:\d\d/ });
+  await expect(leader).toBeVisible();
+  const quick = page.getByRole('button', { name: /^Rank 3, ProGamer2024, raw time 00:42, score 01:42/ });
+  expect(await weight(quick, '01:42')).toBeGreaterThan(await weight(quick, '00:42'));
+  await quick.click();
   await expect(page.getByText('2 mistakes · 0 hints · Penalty +01:00')).toBeVisible();
-  await page.getByRole('button', { name: 'Raw time ranking' }).click();
-  await expect(page.getByRole('button', { name: /^Rank 1, ProGamer2024/ })).toBeVisible();
-  await expect(page.getByLabel('Raw time 00:42', { exact: true })).toHaveText('00:42');
-  await expect(page.getByText('Score 01:42', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Raw time ranking' }).click();
+  const fastest = page.getByRole('button', { name: /^Rank 1, ProGamer2024, raw time 00:42, score 01:42/ });
+  await expect(fastest).toBeVisible();
+  expect(await weight(fastest, '00:42')).toBeGreaterThan(await weight(fastest, '01:42'));
 });
 
 test('a completed archive day opens its own rankings and keeps its first result', async ({ page }) => {
@@ -60,7 +65,7 @@ test('a completed archive day opens its own rankings and keeps its first result'
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Previous month' }).click();
-  await expect(page.getByRole('button', { name: 'Day 31, completed' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'July 31, solved' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('First solve · 1 mistake · 0 hints')).toBeVisible();
   await expect(page.getByLabel('Raw time 01:31')).toBeVisible();
   await expect(page.getByLabel('Penalty +00:30')).toBeVisible();
@@ -82,19 +87,19 @@ test('each playable puzzle gets one labelled row and its rule', async ({ page })
   await prepareForVisualSnapshot(page, 'mobile', { ultimateState: { screen: 'variantSelect' } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Change puzzle type' }).click();
-  await expect(page.getByRole('button', { name: /^Play / })).toHaveCount(5);
+  await expect(page.getByRole('button', { name: /^Choose / })).toHaveCount(5);
   for (const [name, rule] of [
     ['Classic Sudoku', /row, column and box/],
     ['Sudoku X', /both long diagonals/i],
-    ['Killer Sudoku', /cage total without repeats/],
-    ['Even/Odd Sudoku', /circled cells are even.*rest are odd/i],
+    ['Killer Sudoku', /add up to its total.*No repeats in a cage/],
+    ['Even/Odd Sudoku', /circled cells are even.*other cells are odd/i],
     ['Windoku', /four shaded boxes/i],
   ] as const) {
-    const choice = page.getByRole('button', { name: `Play ${name}`, exact: true });
+    const choice = page.getByRole('button', { name: `Choose ${name}`, exact: true });
     await expect(choice).toHaveAccessibleDescription(rule);
     await expect(choice).toBeInViewport({ ratio: 1 });
   }
-  await page.getByRole('button', { name: 'Play Sudoku X' }).press('Enter');
+  await page.getByRole('button', { name: 'Choose Sudoku X' }).press('Enter');
   await expect(page.getByText('Sudoku X', { exact: true })).toBeVisible();
   await expect(page.getByText('Select Difficulty')).toBeVisible();
 });
@@ -102,14 +107,13 @@ test('each playable puzzle gets one labelled row and its rule', async ({ page })
 test('Classic explains its ratings without fixed clue counts and waits for Start puzzle', async ({ page }) => {
   await prepareForVisualSnapshot(page, 'mobile', { ultimateState: { screen: 'difficulty', selectedVariant: 'classic' } });
   await page.goto('/');
-  await expect(page.getByText(/Classic levels reflect the techniques/)).toBeVisible();
   await expect(page.getByText(/\d+ clues$/)).toHaveCount(0);
   const start = page.getByRole('button', { name: 'Start puzzle', exact: true });
   await expect(start).toBeInViewport({ ratio: 1 });
-  const novice = page.getByRole('button', { name: 'Novice', exact: true });
+  const novice = page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true });
   await expect(novice).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText(/just one possible digit/)).toBeVisible();
-  const expert = page.getByRole('button', { name: 'Expert', exact: true });
+  const expert = page.getByRole('button', { name: 'Expert, level 4 of 6', exact: true });
   await expert.press('Space');
   await expect(expert).toHaveAttribute('aria-pressed', 'true');
   await expect(novice).toHaveAttribute('aria-pressed', 'false');
@@ -128,9 +132,11 @@ test('Zen is one keyboard-operable switch and survives leaving setup', async ({ 
   await expect(zen).not.toBeChecked();
   await zen.press('Space');
   await expect(zen).toBeChecked();
-  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'New Game', exact: true }).click();
+  await expect(zen).toBeChecked();
   await page.getByRole('button', { name: 'Change puzzle type' }).click();
-  await page.getByRole('button', { name: 'Play Killer Sudoku' }).click();
+  await page.getByRole('button', { name: 'Choose Killer Sudoku' }).click();
   await expect(zen).toBeChecked();
   await expect(page.getByRole('button', { name: 'Start puzzle' })).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
@@ -145,7 +151,7 @@ for (const [selectedVariant, novice, ultimate] of [
   test(`${selectedVariant} shows its own starting counts`, async ({ page }) => {
     await prepareForVisualSnapshot(page, 'mobile', { ultimateState: { screen: 'difficulty', selectedVariant } });
     await page.goto('/');
-    await expect(page.getByRole('button', { name: 'Novice', exact: true })).toContainText(novice);
-    await expect(page.getByRole('button', { name: 'Ultimate', exact: true })).toContainText(ultimate);
+    await expect(page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true })).toContainText(novice);
+    await expect(page.getByRole('button', { name: 'Ultimate, level 6 of 6', exact: true })).toContainText(ultimate);
   });
 }

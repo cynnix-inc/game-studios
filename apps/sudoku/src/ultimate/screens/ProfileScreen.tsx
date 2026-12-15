@@ -1,15 +1,17 @@
 import React from 'react';
-import { TextInput, View } from 'react-native';
-import { ArrowLeft, Clock, Mail, Target, TrendingUp, Trophy, User } from 'lucide-react-native';
+import { Platform, TextInput, View, useWindowDimensions } from 'react-native';
+import { User } from 'lucide-react-native';
 
-import { theme } from '@cynnix-studios/ui';
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeCard } from '../../components/make/MakeCard';
+import { MakeNotice } from '../../components/make/MakeIndicators';
 import { MakeScreen } from '../../components/make/MakeScreen';
+import { MakeScreenHeader } from '../../components/make/MakeScreenHeader';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
+import { radius, size, space, type as typeScale } from '../../theme/tokens';
 import { AchievementsSection } from '../components/achievements/AchievementsSection';
 import { refreshAchievements } from '../../services/achievements';
 import type { AchievementsStateV1 } from '../../services/achievementsModel';
@@ -47,7 +49,12 @@ function formatDuration(ms: number): string {
   return `${hours}h ${minutes.toString().padStart(2, '0')}m`;
 }
 
-export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProfile | null; onBack: () => void }) {
+export function UltimateProfileScreen({ profile, onBack, backLabel = 'Back to Home' }: {
+  profile: PlayerProfile | null;
+  onBack: () => void;
+  /** Spoken name of the back arrow: where it returns (Home, or Settings when opened from there). */
+  backLabel?: string;
+}) {
   const { theme: makeTheme } = useMakeTheme();
   const name = displayName(profile);
   const settings = useSettingsStore((s) => s.settings);
@@ -96,7 +103,7 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
       if (!alive) return;
       if (res.applied) {
         setLbName({ status: 'ready', name: res.name });
-        setNameNotice({ tone: 'ok', text: 'We picked this name from your account — change it any time.' });
+        setNameNotice({ tone: 'ok', text: 'We picked this name from your account. You can change it any time.' });
         return;
       }
       if (res.reason === 'no_player_row') {
@@ -129,7 +136,7 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
     setNameEditing(false);
     setNameNotice({
       tone: 'ok',
-      text: res.retroApplied ? 'Saved — the leaderboard shows your new name.' : 'Saved — new scores will use this name.',
+      text: res.retroApplied ? 'Saved. Rankings now show your new name.' : 'Saved. New scores will use this name.',
     });
   }, [nameDraft, nameSaving]);
 
@@ -163,213 +170,246 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
   }, [signedIn, owner, progressRevision, statsRevision]);
 
   // Zen Mode hides time-pressure numbers (parity with the in-game HUD and Stats screen).
+  // The label leads and names the number; no decorative icons (they crowded the labels on phones).
   const statTiles = [
-    { label: 'Puzzles Solved', value: loading || !summary ? '—' : summary.completedCount.toLocaleString(), icon: Target },
-    { label: 'Win Rate', value: loading || !summary ? '—' : `${winRatePct(summary)}%`, icon: TrendingUp },
+    { label: 'Solved', value: loading || !summary ? '—' : summary.completedCount.toLocaleString() },
+    { label: 'Win rate', value: loading || !summary ? '—' : `${winRatePct(summary)}%` },
     ...(zenModeEnabled
       ? []
-      : [{ label: 'Play Time', value: loading || !summary ? '—' : formatDuration(summary.playTimeMs), icon: Clock }]),
+      : [{ label: 'Play time', value: loading || !summary ? '—' : formatDuration(summary.playTimeMs) }]),
   ] as const;
 
-  return (
-    <MakeScreen style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
-      <View style={{ width: '100%', maxWidth: 896, alignSelf: 'center' }}>
-        <MakeButton
-          accessibilityLabel="Back"
-          title="Back"
-          variant="secondary"
-          onPress={onBack}
-          leftIcon={<ArrowLeft width={18} height={18} color={makeTheme.text.primary} />}
-          contentStyle={{ paddingVertical: 10, paddingHorizontal: 14 }}
-        />
+  const { width } = useWindowDimensions();
+  // From 1000 wide the account stays beside the awards (a sticky-feeling left column).
+  const wide = width >= 1000;
+  const email = profile?.mode === 'supabase' ? profile.email ?? null : null;
 
-        <MakeText weight="bold" style={{ fontSize: 32, marginTop: 12, marginBottom: 16 }}>
-          Profile
+  const identity = (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[4] }}>
+      <View
+        style={{
+          width: size.controlLg,
+          height: size.controlLg,
+          borderRadius: radius.full,
+          backgroundColor: makeTheme.card.background,
+          borderWidth: 1,
+          borderColor: makeTheme.card.border,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <MakeText style={[typeScale.title3, { color: makeTheme.text.primary }]}>{initials(name)}</MakeText>
+      </View>
+      {/* The account address shows once, labelled, and apart from the public name below. */}
+      <View style={{ flex: 1, minWidth: 0 }} accessible accessibilityLabel={`Signed in as ${email ?? name}`}>
+        <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>Signed in as</MakeText>
+        <MakeText
+          style={[
+            typeScale.title3,
+            { color: makeTheme.text.primary },
+            Platform.OS === 'web' ? ({ overflowWrap: 'anywhere' } as unknown as object) : null,
+          ]}
+        >
+          {email ?? name}
         </MakeText>
+      </View>
+    </View>
+  );
+
+  // Public name: what strangers see next to scores. Kept apart from the account details (rule X8).
+  // Every state is visible: a load failure shows the error with Retry beside it, rather than
+  // silently hiding the one place a player can change their public name.
+  const publicName = (
+    <View style={{ gap: space[2] }}>
+      {lbName.status === 'unavailable' ? (
+        <MakeNotice
+          tone="error"
+          title="Public name"
+          detail="Couldn’t load the name shown in Rankings."
+          action={
+            <MakeButton
+              title="Retry"
+              variant="secondary"
+              accessibilityLabel="Retry loading public name"
+              onPress={() => setNameLoadNonce((n) => n + 1)}
+              contentStyle={{ paddingHorizontal: space[3] }}
+            />
+          }
+        />
+      ) : (
+        <MakeCard>
+          <View style={{ padding: space[4], gap: space[3] }}>
+            {lbName.status === 'loading' ? (
+              <View style={{ gap: space[1] }}>
+                <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>Public name</MakeText>
+                <MakeText style={[typeScale.body, { color: makeTheme.text.secondary }]}>Loading…</MakeText>
+              </View>
+            ) : lbName.status === 'none' ? (
+              <View style={{ gap: space[1] }}>
+                <MakeText style={[typeScale.headline, { color: makeTheme.text.primary }]}>Public name</MakeText>
+                <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>
+                  Shown in Rankings after your first ranked Daily. You can pick your own name here then.
+                </MakeText>
+              </View>
+            ) : nameEditing ? (
+              <View style={{ gap: space[3] }}>
+                <View style={{ gap: space[2] }}>
+                  <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>Public name</MakeText>
+                  <TextInput
+                    accessibilityLabel="Public name"
+                    editable={!nameSaving}
+                    value={nameDraft}
+                    onChangeText={(t) => {
+                      setNameDraft(t);
+                      setNameNotice(null);
+                    }}
+                    onSubmitEditing={() => void saveLeaderboardName()}
+                    placeholder="e.g. Neil"
+                    placeholderTextColor={makeTheme.input.placeholder}
+                    maxLength={DISPLAY_NAME_MAX_LENGTH}
+                    autoCapitalize="words"
+                    autoCorrect={false}
+                    style={[
+                      typeScale.body,
+                      {
+                        height: size.control,
+                        borderWidth: 1,
+                        borderColor: makeTheme.input.border,
+                        borderRadius: radius.md,
+                        paddingHorizontal: space[4],
+                        paddingVertical: 0,
+                        color: makeTheme.input.text,
+                        backgroundColor: makeTheme.input.background,
+                      },
+                    ]}
+                  />
+                </View>
+                <View style={{ flexDirection: 'row', gap: space[2] }}>
+                  <MakeButton
+                    title={nameSaving ? 'Saving…' : 'Save name'}
+                    disabled={nameSaving}
+                    onPress={() => void saveLeaderboardName()}
+                    style={{ flex: 1 }}
+                  />
+                  <MakeButton
+                    title="Cancel"
+                    variant="secondary"
+                    onPress={() => {
+                      setNameEditing(false);
+                      setNameNotice(null);
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                </View>
+              </View>
+            ) : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>Public name</MakeText>
+                  <MakeText style={[typeScale.headline, { color: makeTheme.text.primary }]} numberOfLines={1}>
+                    {lbName.status === 'ready' ? (lbName.name ?? 'Not set') : 'Not set'}
+                  </MakeText>
+                </View>
+                <MakeButton
+                  title={lbName.status === 'ready' && lbName.name ? 'Change' : 'Set name'}
+                  variant="text"
+                  accessibilityLabel={lbName.status === 'ready' && lbName.name ? 'Change public name' : 'Set public name'}
+                  onPress={() => {
+                    setNameDraft(lbName.status === 'ready' ? (lbName.name ?? '') : '');
+                    setNameNotice(null);
+                    setNameEditing(true);
+                  }}
+                />
+              </View>
+            )}
+          </View>
+        </MakeCard>
+      )}
+
+      {nameNotice?.tone === 'error' ? (
+        <MakeNotice tone="error" title="Couldn’t save the name" detail={nameNotice.text} />
+      ) : nameNotice ? (
+        <MakeText accessibilityLiveRegion="polite" style={[typeScale.footnote, { color: makeTheme.text.secondary }]}>
+          {nameNotice.text}
+        </MakeText>
+      ) : null}
+    </View>
+  );
+
+  // Aggregate stats (same local-first stats service as the Stats screen): label above, bigger value below.
+  const stats = (
+    <View style={{ flexDirection: 'row', gap: space[2] }}>
+      {statTiles.map(({ label, value }) => (
+        <MakeCard key={label} style={{ flex: 1, minWidth: 0 }}>
+          <View
+            accessible
+            accessibilityLabel={`${label}: ${value}`}
+            style={{ paddingVertical: space[3], paddingHorizontal: space[1], alignItems: 'center', gap: space[1] }}
+          >
+            <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>{label}</MakeText>
+            <MakeText
+              numberOfLines={1}
+              style={[typeScale.title1, { color: makeTheme.text.primary, fontVariant: ['tabular-nums'] }]}
+            >
+              {value}
+            </MakeText>
+          </View>
+        </MakeCard>
+      ))}
+    </View>
+  );
+
+  return (
+    <MakeScreen style={{ paddingBottom: space[8] }}>
+      <View style={{ width: '100%', maxWidth: wide ? size.dialog + size.column + space[12] : size.column, alignSelf: 'center' }}>
+        <MakeScreenHeader title="Profile" onBack={onBack} backLabel={backLabel} />
 
         {signedIn ? (
-          <>
-            {/* Account card: real fields only (auth profile). */}
-            <MakeCard style={{ marginBottom: 16, borderRadius: 18 }}>
-              <View style={{ padding: 16 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <View
-                    style={{
-                      width: 72,
-                      height: 72,
-                      borderRadius: 36,
-                      borderWidth: 1,
-                      borderColor: makeTheme.card.border,
-                      backgroundColor: makeTheme.input.background,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <MakeText weight="bold" style={{ fontSize: 22 }}>
-                      {initials(name)}
-                    </MakeText>
-                  </View>
-
-                  <View style={{ flex: 1 }}>
-                    <MakeText weight="bold" style={{ fontSize: 22 }} numberOfLines={1}>
-                      {name}
-                    </MakeText>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Mail width={14} height={14} color={makeTheme.text.muted} />
-                      <MakeText tone="secondary" numberOfLines={1}>
-                        {profile?.mode === 'supabase' ? profile.email ?? '—' : '—'}
-                      </MakeText>
-                    </View>
-                  </View>
-                </View>
-
-                {/* Leaderboard name: what strangers see next to your scores. Every state is
-                    visible — a load failure shows Retry rather than silently hiding the one
-                    place a player can change their public name. */}
-                {(
-                  <View
-                    style={{
-                      marginTop: 14,
-                      paddingTop: 14,
-                      borderTopWidth: 1,
-                      borderTopColor: makeTheme.card.border,
-                      gap: 8,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Trophy width={14} height={14} color={makeTheme.text.muted} />
-                      <MakeText tone="muted" style={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' }}>
-                        Leaderboard name
-                      </MakeText>
-                    </View>
-
-                    {lbName.status === 'loading' ? (
-                      <MakeText tone="secondary">Loading…</MakeText>
-                    ) : lbName.status === 'unavailable' ? (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                        <MakeText tone="secondary" style={{ fontSize: 13, flex: 1 }}>
-                          Couldn’t load your leaderboard name.
-                        </MakeText>
-                        <MakeButton
-                          title="Retry"
-                          variant="secondary"
-                          onPress={() => setNameLoadNonce((n) => n + 1)}
-                          contentStyle={{ paddingVertical: 8, paddingHorizontal: 14 }}
-                        />
-                      </View>
-                    ) : lbName.status === 'none' ? (
-                      <MakeText tone="secondary" style={{ fontSize: 13 }}>
-                        Shown after your first ranked daily. You can pick your own name here then.
-                      </MakeText>
-                    ) : nameEditing ? (
-                      <View style={{ gap: 8 }}>
-                        <TextInput
-                          accessibilityLabel="Leaderboard name"
-                          editable={!nameSaving}
-                          value={nameDraft}
-                          onChangeText={(t) => {
-                            setNameDraft(t);
-                            setNameNotice(null);
-                          }}
-                          onSubmitEditing={() => void saveLeaderboardName()}
-                          placeholder="e.g. Neil"
-                          placeholderTextColor={makeTheme.input.placeholder}
-                          maxLength={DISPLAY_NAME_MAX_LENGTH}
-                          autoCapitalize="words"
-                          autoCorrect={false}
-                          style={{
-                            height: 44,
-                            borderWidth: 1,
-                            borderColor: makeTheme.input.border,
-                            borderRadius: 10,
-                            paddingHorizontal: 12,
-                            color: makeTheme.text.primary,
-                            backgroundColor: makeTheme.input.background,
-                          }}
-                        />
-                        <View style={{ flexDirection: 'row', gap: 8 }}>
-                          <MakeButton
-                            title={nameSaving ? 'Saving…' : 'Save'}
-                            onPress={() => void saveLeaderboardName()}
-                            contentStyle={{ paddingVertical: 10, paddingHorizontal: 16 }}
-                          />
-                          <MakeButton
-                            title="Cancel"
-                            variant="secondary"
-                            onPress={() => {
-                              setNameEditing(false);
-                              setNameNotice(null);
-                            }}
-                            contentStyle={{ paddingVertical: 10, paddingHorizontal: 16 }}
-                          />
-                        </View>
-                      </View>
-                    ) : (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                        <MakeText weight="semibold" style={{ fontSize: 16, flex: 1 }} numberOfLines={1}>
-                          {lbName.name ?? 'Not set'}
-                        </MakeText>
-                        <MakeButton
-                          title={lbName.name ? 'Change' : 'Set name'}
-                          variant="secondary"
-                          onPress={() => {
-                            setNameDraft(lbName.status === 'ready' ? (lbName.name ?? '') : '');
-                            setNameNotice(null);
-                            setNameEditing(true);
-                          }}
-                          contentStyle={{ paddingVertical: 8, paddingHorizontal: 14 }}
-                        />
-                      </View>
-                    )}
-
-                    {nameNotice ? (
-                      <MakeText
-                        accessibilityLiveRegion="polite"
-                        style={{
-                          fontSize: 12,
-                          color: nameNotice.tone === 'error' ? makeTheme.board.errorDigit : makeTheme.text.secondary,
-                        }}
-                      >
-                        {nameNotice.text}
-                      </MakeText>
-                    ) : null}
-                  </View>
-                )}
-              </View>
-            </MakeCard>
-
-            {/* Aggregate stats (same local-first stats service as the Stats screen). */}
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
-              {statTiles.map(({ label, value, icon: Icon }) => (
-                <MakeCard key={label} style={{ borderRadius: 18, flexGrow: 1, flexBasis: '30%' as unknown as number }}>
-                  <View style={{ padding: 14, gap: 8, alignItems: 'center' }}>
-                    <Icon width={20} height={20} color={makeTheme.text.muted} />
-                    <MakeText weight="bold" style={{ fontSize: 20, fontVariant: ['tabular-nums'] }}>
-                      {value}
-                    </MakeText>
-                    <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center' }}>
-                      {label}
-                    </MakeText>
-                  </View>
-                </MakeCard>
-              ))}
+          <View
+            style={{
+              marginTop: space[4],
+              flexDirection: wide ? 'row' : 'column',
+              alignItems: wide ? 'flex-start' : 'stretch',
+              columnGap: space[12],
+              rowGap: space[8],
+            }}
+          >
+            {/* Account: who you are, the public name, the numbers, what is saved where, Sign out. */}
+            <View style={{ gap: space[5], ...(wide ? { width: size.dialog } : null) }}>
+              {identity}
+              {publicName}
+              {stats}
+              <AccountSavePanel key={profile.userId} owner={profile.userId} />
             </View>
 
-            {/* Real achievements: earned badges with how + when; locked ones with an honest how-to. */}
-            <AchievementsSection state={achievements} style={{ marginBottom: 16 }} />
-
-            <AccountSavePanel key={profile.userId} owner={profile.userId} />
-          </>
+            {/* Awards: beside the account on desktop, below it on a phone. */}
+            <View
+              style={
+                wide
+                  ? {
+                      width: size.column,
+                      borderLeftWidth: 1,
+                      borderLeftColor: makeTheme.card.border,
+                      paddingLeft: space[8],
+                    }
+                  : null
+              }
+            >
+              <AchievementsSection state={achievements} />
+            </View>
+          </View>
         ) : (
-          <>
+          <View style={{ marginTop: space[4], gap: space[5] }}>
             {/* Signed out: friendly sign-in prompt, no invented data. */}
-            <MakeCard style={{ borderRadius: 18 }}>
-              <View style={{ padding: 24, gap: 10, alignItems: 'center' }}>
+            <MakeCard>
+              <View style={{ padding: space[6], gap: space[3], alignItems: 'center' }}>
                 <View
                   style={{
-                    width: 72,
-                    height: 72,
-                    borderRadius: 36,
+                    width: size.controlLg + space[4],
+                    height: size.controlLg + space[4],
+                    borderRadius: radius.full,
                     borderWidth: 1,
                     borderColor: makeTheme.card.border,
                     backgroundColor: makeTheme.input.background,
@@ -377,25 +417,23 @@ export function UltimateProfileScreen({ profile, onBack }: { profile: PlayerProf
                     justifyContent: 'center',
                   }}
                 >
-                  <User width={32} height={32} color={makeTheme.text.muted} />
+                  <User size={size.iconLg + space[2]} color={makeTheme.text.secondary} />
                 </View>
-                <MakeText weight="bold" style={{ fontSize: 20 }}>
+                <MakeText accessibilityRole="header" style={[typeScale.title3, { color: makeTheme.text.primary, textAlign: 'center' }]}>
                   {profile?.mode === 'guest' ? `Playing as ${name}` : 'You’re not signed in'}
                 </MakeText>
-                <MakeText tone="secondary" style={{ fontSize: 13, textAlign: 'center', maxWidth: 420 }}>
+                <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary, textAlign: 'center', maxWidth: size.dialog }]}>
                   {isSupabaseConfigured()
-                    ? 'Sign in from the main menu to keep your progress and stats in sync across devices.'
+                    ? 'Sign in from Home to keep your progress and stats in sync across devices.'
                     : unsaved ? 'Some records are waiting to save on this device.' : 'Your progress and stats are saved on this device.'}
                 </MakeText>
               </View>
             </MakeCard>
 
             {/* Unattributed device records stay in the guest collection. */}
-            <AchievementsSection state={achievements} style={{ marginTop: 16 }} />
-          </>
+            <AchievementsSection state={achievements} />
+          </View>
         )}
-
-        <View style={{ height: theme.spacing.lg }} />
       </View>
     </MakeScreen>
   );

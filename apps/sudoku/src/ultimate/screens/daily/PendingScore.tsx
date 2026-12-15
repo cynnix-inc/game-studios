@@ -1,11 +1,15 @@
 import React from 'react';
-import { View } from 'react-native';
+import { CloudOff } from 'lucide-react-native';
 import { MakeButton } from '../../../components/make/MakeButton';
-import { MakeText } from '../../../components/make/MakeText';
+import { MakeNotice } from '../../../components/make/MakeIndicators';
 import { usePlayerStore } from '../../../state/usePlayerStore';
 import { flushPendingDailySubmissions, hasPendingDailyScore } from '../../../services/leaderboard';
 
-/** A missing queue entry alone never proves that the server posted a score. */
+/**
+ * A result that is saved on this device but not yet posted to Rankings (rule X4: a queued score
+ * must look different from a posted one). A missing queue entry alone never proves that the server
+ * posted a score.
+ */
 export function PendingScore({ day, onRefresh }: { day: string; onRefresh?: () => void }) {
   const owner = usePlayerStore(s => s.profile?.mode === 'supabase' ? s.profile.userId : null);
   const [queued, setQueued] = React.useState(false);
@@ -27,22 +31,27 @@ export function PendingScore({ day, onRefresh }: { day: string; onRefresh?: () =
   }, [owner, day]);
   if (!queued || !owner) return null;
   return (
-    <View style={{ gap: 4, alignItems: 'center', paddingVertical: 8 }}>
-      <MakeText accessibilityLiveRegion="polite" tone="secondary" style={{ textAlign: 'center' }}>
-        {failed ? 'Still waiting to upload. Check your connection.' : 'Your score is waiting to upload from this device.'}
-      </MakeText>
-      <MakeButton title={busy ? 'Sending…' : 'Retry upload'} variant="secondary" disabled={busy}
-        onPress={async () => {
-          setBusy(true);
-          try {
-            await flushPendingDailySubmissions();
-            const pending = await hasPendingDailyScore(owner, day);
-            setQueued(pending);
-            setFailed(pending);
-            if (!pending) onRefresh?.();
-          } catch { setFailed(true); }
-          finally { setBusy(false); }
-        }} />
-    </View>
+    <MakeNotice
+      icon={CloudOff}
+      title={failed ? 'Still waiting to upload. Check your connection.' : 'Your score is waiting to upload from this device.'}
+      action={
+        <MakeButton
+          title={busy ? 'Sending…' : 'Retry upload'}
+          variant="secondary"
+          disabled={busy}
+          onPress={async () => {
+            setBusy(true);
+            try {
+              await flushPendingDailySubmissions();
+              const pending = await hasPendingDailyScore(owner, day);
+              setQueued(pending);
+              setFailed(pending);
+              if (!pending) onRefresh?.();
+            } catch { setFailed(true); }
+            finally { setBusy(false); }
+          }}
+        />
+      }
+    />
   );
 }

@@ -1,9 +1,10 @@
 import React from 'react';
-import { AppState, Pressable, View } from 'react-native';
+import { AppState, View } from 'react-native';
 
-import { theme } from '@cynnix-studios/ui';
-
+import { MakeButton } from '../components/make/MakeButton';
 import { MakeText } from '../components/make/MakeText';
+import { useMakeTheme } from '../components/make/MakeThemeProvider';
+import { radius, space, type as typeScale } from '../theme/tokens';
 import { usePlayerStore } from '../state/usePlayerStore';
 import { computeNextProfileFromSession } from '../services/authBootstrapLogic';
 import { getSessionUser, subscribeToAuthEvents } from '../services/auth';
@@ -33,6 +34,9 @@ async function readSession(): Promise<SessionRead> {
 }
 
 export function AuthBootstrap() {
+  // This component sits outside the theme provider, so it reads the default theme. The inverse
+  // (toast) colours are the same in every theme, so that is the right look either way.
+  const { theme } = useMakeTheme();
   const [signInNotice, setSignInNotice] = React.useState<string | null>(null);
 
   // Magic-link failures (expired link, second click, mail scanner consumed the token) come back
@@ -159,35 +163,36 @@ export function AuthBootstrap() {
       pointerEvents="box-none"
       style={{
         position: 'absolute',
-        left: theme.spacing.md,
-        right: theme.spacing.md,
-        top: theme.spacing.lg,
+        left: space[4],
+        right: space[4],
+        top: space[6],
         alignItems: 'center',
         zIndex: 300,
       }}
     >
       <View
+        accessibilityRole="alert"
         style={{
-          backgroundColor: 'rgba(15,23,42,0.92)',
+          backgroundColor: theme.inverse.surface,
           borderWidth: 1,
-          borderColor: 'rgba(255,255,255,0.15)',
-          borderRadius: 12,
-          paddingHorizontal: 16,
-          paddingVertical: 10,
+          borderColor: theme.inverse.border,
+          borderRadius: radius.md,
+          paddingHorizontal: space[4],
+          paddingVertical: space[3],
           maxWidth: 480,
+          gap: space[2],
         }}
       >
-        <MakeText style={{ color: '#ffffff' }}>{signInNotice}</MakeText>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss sign-in message"
-          onPress={() => setSignInNotice(null)}
-          style={{ alignSelf: 'flex-end', marginTop: 8, paddingHorizontal: 8, paddingVertical: 4 }}
-        >
-          <MakeText weight="semibold" style={{ color: '#ffffff' }}>
-            Dismiss
-          </MakeText>
-        </Pressable>
+        <MakeText style={[typeScale.callout, { color: theme.inverse.text }]}>{signInNotice}</MakeText>
+        <View style={{ alignSelf: 'flex-end' }}>
+          <MakeButton
+            accessibilityLabel="Dismiss sign-in message"
+            title="Dismiss"
+            variant="plain"
+            onPress={() => setSignInNotice(null)}
+            titleStyle={{ color: theme.inverse.text }}
+          />
+        </View>
       </View>
     </View>
   );

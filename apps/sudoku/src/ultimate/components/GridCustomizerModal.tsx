@@ -4,9 +4,11 @@ import { Check, GripVertical, X } from 'lucide-react-native';
 
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeCard } from '../../components/make/MakeCard';
+import { MakeIconButton } from '../../components/make/MakeIconButton';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { SudokuGrid } from '../../components/SudokuGrid';
+import { breakpoint, radius, size, space, type as typeScale } from '../../theme/tokens';
 import {
   getGridHighlightSettings,
   getUiSizingSettings,
@@ -172,17 +174,23 @@ function DiscreteSlider({
   value: string;
   onChange: (next: string) => void;
 }) {
-  const { theme: makeTheme, resolvedThemeType } = useMakeTheme();
+  const { theme: makeTheme } = useMakeTheme();
   const currentIndex = Math.max(0, options.indexOf(value));
 
   return (
-    <View style={{ gap: 10 }}>
+    <View style={{ gap: space[3] }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <MakeText tone="secondary" style={{ fontSize: 14 }}>
-          {label}
-        </MakeText>
-        <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, borderWidth: 1, borderColor: makeTheme.card.border }}>
-          <MakeText style={{ fontSize: 14 }}>{value}</MakeText>
+        <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>{label}</MakeText>
+        <View
+          style={{
+            paddingHorizontal: space[3],
+            paddingVertical: space[1],
+            borderRadius: radius.sm,
+            borderWidth: 1,
+            borderColor: makeTheme.control.border,
+          }}
+        >
+          <MakeText style={[typeScale.callout, { color: makeTheme.text.primary }]}>{value}</MakeText>
         </View>
       </View>
 
@@ -209,8 +217,8 @@ function DiscreteSlider({
           justifyContent: 'center',
           borderRadius: 999,
           borderWidth: 1,
-          borderColor: makeTheme.card.border,
-          backgroundColor: resolvedThemeType === 'light' ? 'rgba(15,23,42,0.04)' : 'rgba(255,255,255,0.05)',
+          borderColor: makeTheme.control.border,
+          backgroundColor: makeTheme.control.track,
           paddingHorizontal: 2,
         }}
       >
@@ -236,7 +244,7 @@ function DiscreteSlider({
                 width: 6,
                 height: 6,
                 borderRadius: 3,
-                backgroundColor: i <= currentIndex ? makeTheme.accent : makeTheme.card.border,
+                backgroundColor: i <= currentIndex ? makeTheme.accent : makeTheme.control.border,
                 transform: [{ scale: i === currentIndex ? 1.2 : 1 }],
               }}
             />
@@ -252,7 +260,7 @@ function DiscreteSlider({
             borderRadius: 10,
             backgroundColor: makeTheme.accent,
             borderWidth: 2,
-            borderColor: '#ffffff',
+            borderColor: makeTheme.control.knob,
             ...(Platform.OS === 'web'
               ? ({
                   boxShadow: '0 10px 20px rgba(0,0,0,0.25)',
@@ -269,13 +277,20 @@ function DiscreteSlider({
             key={opt}
             accessibilityRole="button"
             accessibilityLabel={`${label} ${opt}`}
+            accessibilityState={{ selected: i === currentIndex }}
+            hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}
             onPress={() => onChange(opt)}
             style={({ pressed }) => ({
               paddingVertical: 2,
               opacity: pressed ? 0.85 : 1,
             })}
           >
-            <MakeText tone={i === currentIndex ? 'secondary' : 'muted'} style={{ fontSize: 12 }}>
+            <MakeText
+              style={[
+                typeScale.caption,
+                { color: i === currentIndex ? makeTheme.text.primary : makeTheme.text.secondary, textDecorationLine: i === currentIndex ? 'underline' : 'none' },
+              ]}
+            >
               {opt}
             </MakeText>
           </Pressable>
@@ -317,6 +332,9 @@ export function GridCustomizerModal({
   // Match the real game board sizing logic (see `UltimateGameScreen`):
   // compute a base cell size that fits the viewport at scale=1.0,
   // then apply Make's grid size scale with "fit" clamping.
+  // Phones dock the panel along the bottom (it cannot be dragged); wider screens float it.
+  const docked = width < breakpoint.sheetFloat;
+  const dockedWidth = Math.min(420, width - 2 * space[4]);
   const isMd = width >= 768;
   const isLg = width >= 1024;
   const isXl = width >= 1280;
@@ -402,13 +420,16 @@ export function GridCustomizerModal({
             right: 0,
             top: 0,
             bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.50)',
+            backgroundColor: makeTheme.scrim,
             ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(10px)' } as unknown as object) : null),
           }}
         />
 
         {/* Full-width preview board (pointer-events none like Make) */}
-        <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }} pointerEvents="none">
+        <View
+          style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: docked ? 330 : 0, alignItems: 'center', justifyContent: 'center' }}
+          pointerEvents="none"
+        >
           <View
             style={{
               alignItems: 'center',
@@ -420,7 +441,7 @@ export function GridCustomizerModal({
             {/* Important: Use the same "glass board card" surface as the real game.
                 `SudokuGrid` intentionally leaves unhighlighted cells transparent (Make parity),
                 so without this surface the backdrop/app can "bleed" through. */}
-            <MakeCard style={{ borderRadius: 24, padding: stackPad }}>
+            <MakeCard style={{ borderRadius: radius.xl, padding: stackPad }}>
               <SudokuGrid
                 puzzle={SAMPLE_PUZZLE as unknown as import('@cynnix-studios/sudoku-core').Grid}
                 givensMask={SAMPLE_GIVENS_MASK}
@@ -447,19 +468,24 @@ export function GridCustomizerModal({
 
         {/* Floating draggable control panel */}
         <View
-          style={{
-            position: 'absolute',
-            left: Platform.OS === 'web' ? position.x : Math.max(16, width - 344),
-            top: Platform.OS === 'web' ? position.y : 80,
-            width: 320,
-          }}
+          style={
+            docked
+              ? { position: 'absolute', bottom: space[4], width: dockedWidth, left: (width - dockedWidth) / 2 }
+              : {
+                  position: 'absolute',
+                  left: Platform.OS === 'web' ? position.x : Math.max(16, width - 344),
+                  top: Platform.OS === 'web' ? position.y : 80,
+                  width: 320,
+                }
+          }
         >
-          <MakeCard style={{ borderRadius: 18, overflow: 'hidden' }}>
+          <MakeCard style={{ borderRadius: radius.lg, overflow: 'hidden' }}>
             {/* Drag handle header */}
             <View
               style={{
-                paddingHorizontal: 14,
-                paddingVertical: 12,
+                paddingLeft: space[4],
+                paddingRight: space[2],
+                minHeight: 56,
                 borderBottomWidth: 1,
                 borderBottomColor: makeTheme.card.border,
                 flexDirection: 'row',
@@ -467,55 +493,61 @@ export function GridCustomizerModal({
                 justifyContent: 'space-between',
               }}
             >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Drag grid settings panel"
-                onPress={() => {
-                  // no-op: click doesn't do anything; drag is the interaction
-                }}
-                // RN Web: `onPressIn` reliably fires on mouse down; use it to start dragging (Make parity: drag handle only).
-                onPressIn={(e) => {
-                  if (Platform.OS !== 'web') return;
-                  const ne = e.nativeEvent as unknown as { pageX?: number; pageY?: number; preventDefault?: () => void };
-                  ne.preventDefault?.();
-                  setIsDragging(true);
-                  dragStartRef.current = { x: ne.pageX ?? 0, y: ne.pageY ?? 0 };
-                  dragOriginRef.current = { x: position.x, y: position.y };
-                }}
-                style={({ pressed }) => ({
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 10,
-                  opacity: pressed ? 0.92 : 1,
-                  ...(Platform.OS === 'web' ? ({ cursor: isDragging ? 'grabbing' : 'grab', userSelect: 'none' } as unknown as object) : null),
-                })}
-              >
-                <GripVertical width={16} height={16} color={makeTheme.text.muted} />
-                <MakeText style={{ fontSize: 14 }}>Grid Settings</MakeText>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel="Close grid customizer panel" onPress={onClose} style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
-                <X width={16} height={16} color={makeTheme.text.muted} />
-              </Pressable>
+              {docked ? (
+                <MakeText accessibilityRole="header" style={[typeScale.headline, { color: makeTheme.text.primary }]}>
+                  Customize grid
+                </MakeText>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Drag grid settings panel"
+                  onPress={() => {
+                    // no-op: click doesn't do anything; drag is the interaction
+                  }}
+                  // RN Web: `onPressIn` reliably fires on mouse down; use it to start dragging (Make parity: drag handle only).
+                  onPressIn={(e) => {
+                    if (Platform.OS !== 'web') return;
+                    const ne = e.nativeEvent as unknown as { pageX?: number; pageY?: number; preventDefault?: () => void };
+                    ne.preventDefault?.();
+                    setIsDragging(true);
+                    dragStartRef.current = { x: ne.pageX ?? 0, y: ne.pageY ?? 0 };
+                    dragOriginRef.current = { x: position.x, y: position.y };
+                  }}
+                  style={({ pressed }) => ({
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: space[2],
+                    minHeight: size.touch,
+                    opacity: pressed ? 0.92 : 1,
+                    ...(Platform.OS === 'web' ? ({ cursor: isDragging ? 'grabbing' : 'grab', userSelect: 'none' } as unknown as object) : null),
+                  })}
+                >
+                  <GripVertical size={size.iconSm} color={makeTheme.text.muted} />
+                  <MakeText style={[typeScale.headline, { color: makeTheme.text.primary }]}>Customize grid</MakeText>
+                </Pressable>
+              )}
+              <MakeIconButton
+                accessibilityLabel="Close"
+                onPress={onClose}
+                icon={<X size={size.iconLg} color={makeTheme.text.primary} />}
+              />
             </View>
 
             {/* Controls */}
-            <View style={{ padding: 14, gap: 14 }}>
-              <DiscreteSlider label="Grid Size" options={['S', 'M', 'L', 'XL']} value={gridSize} onChange={(v) => setGridSize(v as GridSizeOption)} />
-              <DiscreteSlider label="Digit Size" options={['XS', 'S', 'M', 'L', 'XL']} value={digitSize} onChange={(v) => setDigitSize(v as DigitSizeOption)} />
-              <DiscreteSlider label="Note Size" options={['XS', 'S', 'M', 'L', 'XL']} value={noteSize} onChange={(v) => setNoteSize(v as NoteSizeOption)} />
+            <View style={{ padding: space[4], gap: space[4] }}>
+              <DiscreteSlider label="Grid size" options={['S', 'M', 'L', 'XL']} value={gridSize} onChange={(v) => setGridSize(v as GridSizeOption)} />
+              <DiscreteSlider label="Digit size" options={['XS', 'S', 'M', 'L', 'XL']} value={digitSize} onChange={(v) => setDigitSize(v as DigitSizeOption)} />
+              <DiscreteSlider label="Note size" options={['XS', 'S', 'M', 'L', 'XL']} value={noteSize} onChange={(v) => setNoteSize(v as NoteSizeOption)} />
               <DiscreteSlider label="Highlight" options={['Off', 'Normal', 'High', 'Max']} value={contrast} onChange={(v) => setContrast(v as ContrastOption)} />
             </View>
 
             {/* Footer */}
-            <View style={{ padding: 14, borderTopWidth: 1, borderTopColor: makeTheme.card.border }}>
+            <View style={{ padding: space[4], borderTopWidth: 1, borderTopColor: makeTheme.card.border }}>
               <MakeButton
-                title="Apply Settings"
+                title="Apply settings"
                 accessibilityLabel="Apply settings"
-                elevation="flat"
-                radius={12}
                 onPress={apply}
-                leftIcon={<Check width={16} height={16} color={makeTheme.button.textOnPrimary} />}
-                contentStyle={{ height: 44, paddingVertical: 0, paddingHorizontal: 16 }}
+                leftIcon={<Check size={size.icon} color={makeTheme.button.textOnPrimary} />}
               />
             </View>
           </MakeCard>

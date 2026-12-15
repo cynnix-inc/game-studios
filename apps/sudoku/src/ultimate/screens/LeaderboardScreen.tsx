@@ -1,26 +1,31 @@
 import React from 'react';
-import { Platform, Pressable, View } from 'react-native';
-import { CalendarDays, ChevronDown, ChevronUp } from 'lucide-react-native';
+import { View } from 'react-native';
+import { CalendarDays } from 'lucide-react-native';
 import { computeScoreMs } from '@cynnix-studios/sudoku-core';
 
 import { MakeButton } from '../../components/make/MakeButton';
+import { MakeNotice } from '../../components/make/MakeIndicators';
+import { MakeSegmentedControl } from '../../components/make/MakeSegmentedControl';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { buildDailyDateNav } from '../../services/dailyCalendarModel';
 import { getDailyAroundYou, getDailyTop100, type DailyLeaderboardRow, type LeaderboardTab } from '../../services/leaderboard';
 import { trackEvent } from '../../services/telemetry';
 import { usePlayerStore } from '../../state/usePlayerStore';
+import { size, space, type as typeScale } from '../../theme/tokens';
+import { PeriodControl } from '../components/daily/PeriodControl';
+import { RankLabels, RankRow } from '../components/daily/RankRow';
 import { PendingScore } from './daily/PendingScore';
 import { DailyFrame, useDailySelection } from './daily/DailyFrame';
-import { formatRunTime, penaltyLabel, runDetails, visibleStandings } from './daily/competitionModel';
-import { formatUtcDateLabel } from './daily/daySelectionModel';
+import { visibleStandings } from './daily/competitionModel';
+import { longDateWithYear, shortDateWithYear, weekdayName } from './daily/dateLabels';
 
 const PAGE_SIZE = 25;
 
 const TABS = [
-  { key: 'score', label: 'Score', caption: 'Score ranking' },
-  { key: 'raw_time', label: 'Raw time', caption: 'Raw time ranking' },
-] as const;
+  { value: 'score', label: 'Score', accessibilityLabel: 'Score ranking' },
+  { value: 'raw_time', label: 'Raw time', accessibilityLabel: 'Raw time ranking' },
+] as const satisfies ReadonlyArray<{ value: LeaderboardTab; label: string; accessibilityLabel: string }>;
 
 // Only the visual harness uses local examples. Its two views deliberately have different winners.
 function visualRows(dateKey: string, tab: LeaderboardTab): DailyLeaderboardRow[] {
@@ -41,65 +46,6 @@ function visualRows(dateKey: string, tab: LeaderboardTab): DailyLeaderboardRow[]
     }))
     .sort((a, b) => a[metric] - b[metric])
     .map((row, i) => ({ ...row, rank: i + 1 }));
-}
-
-function RankingRow({ row, isMe, tab }: { row: DailyLeaderboardRow; isMe: boolean; tab: LeaderboardTab }) {
-  const { theme } = useMakeTheme();
-  const [expanded, setExpanded] = React.useState(false);
-  const byTime = tab === 'raw_time';
-  const name = row.display_name?.trim() || 'Player';
-  const primary = formatRunTime(byTime ? row.raw_time_ms : row.score_ms);
-  const secondary = byTime ? `Score ${formatRunTime(row.score_ms)}` : `Raw time ${formatRunTime(row.raw_time_ms)}`;
-  const label = `${byTime ? 'Raw time' : 'Score'} ${primary}`;
-  const Chevron = expanded ? ChevronUp : ChevronDown;
-  return (
-    <View style={{ borderBottomWidth: 1, borderBottomColor: theme.card.border }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Rank ${row.rank}, ${name}${isMe ? ', you' : ''}, ${label}, ${secondary}`}
-        accessibilityHint="Show or hide mistakes, hints and time penalties"
-        accessibilityState={{ expanded }}
-        onPress={() => setExpanded((value) => !value)}
-        style={(state) => ({
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 10,
-          paddingHorizontal: 8,
-          paddingVertical: 12,
-          backgroundColor: isMe || state.pressed || ('hovered' in state && state.hovered)
-            ? theme.card.hoverBackground
-            : 'transparent',
-        })}
-      >
-        <MakeText
-          weight="semibold"
-          style={{ minWidth: 26, color: isMe ? theme.accent : row.rank === 1 ? theme.accentWarm : theme.text.secondary, fontVariant: ['tabular-nums'] }}
-        >
-          {row.rank}
-        </MakeText>
-        <View style={{ flex: 1, gap: 3 }}>
-          <MakeText weight="semibold" numberOfLines={expanded ? undefined : 1}>
-            {name}
-          </MakeText>
-          {isMe ? <MakeText weight="semibold" style={{ color: theme.accent, fontSize: 13 }}>You</MakeText> : null}
-        </View>
-        <View style={{ alignItems: 'flex-end', gap: 3 }}>
-          <MakeText accessibilityLabel={label} weight="bold" style={{ fontSize: 18, fontVariant: ['tabular-nums'] }}>
-            {primary}
-          </MakeText>
-          <MakeText tone="secondary" style={{ fontSize: 13, fontVariant: ['tabular-nums'] }}>
-            {secondary}
-          </MakeText>
-        </View>
-        <Chevron color={theme.text.secondary} size={15} />
-      </Pressable>
-      {expanded ? (
-        <MakeText tone="secondary" style={{ fontSize: 14, paddingHorizontal: 8, paddingBottom: 14 }}>
-          {runDetails(row.mistakes_count, row.hints_used_count)} · Penalty {penaltyLabel(row.raw_time_ms, row.score_ms)}
-        </MakeText>
-      ) : null}
-    </View>
-  );
 }
 
 type Board = { status: 'loading' | 'unavailable' | 'error' } | { status: 'ready'; rows: DailyLeaderboardRow[] };
@@ -148,49 +94,60 @@ function Standings({ dateKey, tab, signedIn, visual }: {
 
   // A newly posted result can appear in the personal lookup before the public list refreshes.
   if (board.status !== 'ready' || (!board.rows.length && !viewer?.row)) {
+    if (board.status === 'error') {
+      return (
+        <MakeNotice
+          tone="error"
+          title="Couldn’t load rankings. Check your connection."
+          action={
+            <MakeButton
+              title="Try again"
+              variant="secondary"
+              onPress={() => {
+                setBoard({ status: 'loading' });
+                setViewer(null);
+                setAttempt((value) => value + 1);
+              }}
+            />
+          }
+        />
+      );
+    }
     const message = {
       loading: 'Loading rankings…',
       unavailable: 'Rankings are unavailable.',
-      error: 'Couldn’t load rankings. Check your connection.',
       ready: 'No scores recorded for this day.',
     }[board.status];
     return (
-      <View style={{ paddingVertical: 42, alignItems: 'center', gap: 16 }}>
-        <MakeText accessibilityLiveRegion="polite" tone="secondary" style={{ textAlign: 'center' }}>
+      <View style={{ paddingVertical: space[10], alignItems: 'center' }}>
+        <MakeText accessibilityLiveRegion="polite" style={[typeScale.body, { color: theme.text.secondary, textAlign: 'center' }]}>
           {message}
         </MakeText>
-        {board.status === 'error' ? (
-          <MakeButton
-            title="Try again"
-            variant="secondary"
-            elevation="flat"
-            onPress={() => {
-              setBoard({ status: 'loading' });
-              setViewer(null);
-              setAttempt((value) => value + 1);
-            }}
-          />
-        ) : null}
       </View>
     );
   }
 
   const { visible, pinned } = visibleStandings(board.rows, count, viewer);
   return (
-    <View style={{ borderTopWidth: 1, borderTopColor: theme.card.border }}>
-      {pinned ? <RankingRow row={pinned} isMe tab={tab} /> : null}
+    <View>
+      <RankLabels />
+      {pinned ? <RankRow row={pinned} isMe tab={tab} /> : null}
       {visible.map((row) => (
-        <RankingRow key={row.player_id} row={row} isMe={viewer?.id === row.player_id} tab={tab} />
+        <RankRow key={row.player_id} row={row} isMe={viewer?.id === row.player_id} tab={tab} />
       ))}
       {count < board.rows.length ? (
-        <MakeButton title="Show more" variant="ghost" onPress={() => setCount((value) => value + PAGE_SIZE)} />
+        <View style={{ paddingTop: space[2] }}>
+          <MakeButton title="Show more" variant="text" onPress={() => setCount((value) => value + PAGE_SIZE)} />
+        </View>
       ) : null}
     </View>
   );
 }
 
-export function UltimateLeaderboardScreen({ onBack, initialDateKey, onOpenArchive }: {
+export function UltimateLeaderboardScreen({ onBack, backLabel = 'Back to Home', initialDateKey, onOpenArchive }: {
   onBack: () => void;
+  /** Spoken label for the header's back arrow, naming where it goes ("Back to Home", "Back to Daily Challenge"). */
+  backLabel?: string;
   initialDateKey?: string | null;
   onOpenArchive?: (dateKey: string) => void;
 }) {
@@ -210,54 +167,46 @@ export function UltimateLeaderboardScreen({ onBack, initialDateKey, onOpenArchiv
 
   return (
     <DailyFrame
-      title="Leaderboard"
+      title="Rankings"
       onBack={onBack}
-      onToday={isToday ? undefined : () => selectDate(null)}
-      period="day"
-      heading={`${formatUtcDateLabel(dateKey)}, ${dateKey.slice(0, 4)}`}
-      onPrevious={prevDateKey ? () => selectDate(prevDateKey) : undefined}
-      onNext={nextDateKey ? () => selectDate(nextDateKey) : undefined}
-    >
-      {onOpenArchive ? (
+      backLabel={backLabel}
+      trailing={onOpenArchive ? (
         <MakeButton
-          variant="ghost"
-          title="Open calendar"
-          leftIcon={<CalendarDays size={16} color={theme.accent} />}
-          contentStyle={{ minHeight: 44 }}
-          titleStyle={{ fontSize: 14, color: theme.accent }}
+          variant="text"
+          compact
+          title="Calendar"
+          accessibilityLabel="Open calendar"
+          leftIcon={<CalendarDays size={size.icon} color={theme.accent} />}
+          style={{ marginRight: -space[2] }}
           onPress={() => onOpenArchive(dateKey)}
         />
-      ) : null}
-      <View style={{ flexDirection: 'row', padding: 4, marginTop: 10, backgroundColor: theme.input.background, borderRadius: 16 }}>
-        {TABS.map((item) => {
-          const selected = item.key === tab;
-          return (
-            <Pressable
-              key={item.key}
-              accessibilityRole="button"
-              accessibilityLabel={item.caption}
-              accessibilityState={{ selected }}
-              {...(Platform.OS === 'web' ? { 'aria-pressed': selected } : null)}
-              onPress={() => setTab(item.key)}
-              style={(state) => ({
-                flex: 1,
-                minHeight: 44,
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: 12,
-                backgroundColor: selected ? theme.accent : state.pressed ? theme.card.hoverBackground : 'transparent',
-              })}
-            >
-              <MakeText weight="semibold" style={{ color: selected ? theme.button.textOnPrimary : theme.text.secondary }}>
-                {item.label}
-              </MakeText>
-            </Pressable>
-          );
-        })}
+      ) : undefined}
+    >
+      <PeriodControl
+        title={shortDateWithYear(dateKey)}
+        titleSpoken={longDateWithYear(dateKey)}
+        subtitle={isToday ? `Today · ${weekdayName(dateKey)}` : weekdayName(dateKey)}
+        action={isToday ? undefined : {
+          label: 'Back to today',
+          accessibilityLabel: 'Jump back to today',
+          onPress: () => selectDate(null),
+        }}
+        previousLabel="Previous day"
+        nextLabel="Next day"
+        onPrevious={prevDateKey ? () => selectDate(prevDateKey) : undefined}
+        onNext={nextDateKey ? () => selectDate(nextDateKey) : undefined}
+      />
+      <View style={{ gap: space[3] }}>
+        <MakeSegmentedControl
+          accessibilityLabel="Ranking"
+          options={TABS}
+          value={tab}
+          onChange={setTab}
+        />
+        <MakeText style={[typeScale.callout, { color: theme.text.secondary, textAlign: 'center' }]}>
+          {tab === 'score' ? 'Lowest score wins. Mistakes and hints add time.' : 'Fastest solve wins. Penalties are excluded.'}
+        </MakeText>
       </View>
-      <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 20, marginVertical: 16, textAlign: 'center' }}>
-        {tab === 'score' ? 'Lowest score wins. Mistakes and hints add time.' : 'Fastest solve wins. Penalties are excluded.'}
-      </MakeText>
       <PendingScore key={dateKey} day={dateKey} onRefresh={() => setRefresh(value => value + 1)} />
       <Standings
         key={`${dateKey}/${tab}/${accountId ?? 'guest'}/${refresh}`}

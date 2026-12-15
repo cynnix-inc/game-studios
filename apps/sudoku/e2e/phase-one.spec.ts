@@ -53,14 +53,14 @@ async function choose(page: Page, name: string, level: string) {
   await expect(page.getByTestId('free-play-summary')).toBeVisible();
   await setup.click();
   await button(page, 'Change puzzle type').click();
-  await button(page, 'Play ' + name).click();
-  await button(page, level).click();
+  await button(page, 'Choose ' + name).click();
+  await page.getByRole('button', { name: new RegExp('^' + level + ', level \\d of 6$') }).click();
   await button(page, 'Start puzzle').click();
 }
 
 async function leave(page: Page) {
-  await button(page, 'Menu').click();
-  await button(page, 'Exit').click();
+  await button(page, 'Pause game').click();
+  await button(page, 'Save and go Home').click();
   await expect(home(page)).toBeVisible();
 }
 
@@ -91,12 +91,12 @@ async function makeMove(page: Page, note = false) {
 
 async function archive(page: Page) {
   await button(page, 'Archive').click();
-  await expect(page.getByRole('button', { name: /^(Play|Resume) today$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(Play|Resume) today’s puzzle$/ })).toBeVisible();
   // Select yesterday, including across month boundaries. Future days and today
-  // carry suffixes, so only past dates match the plain day label.
-  if (await button(page, 'Day 1, today').isVisible()) await button(page, 'Previous month').click();
+  // carry suffixes, so only past dates match the plain day label ("December 14").
+  if (await page.getByRole('button', { name: /^[A-Za-z]+ 1, today/ }).isVisible()) await button(page, 'Previous month').click();
   await page
-    .getByRole('button', { name: /^Day \d+$/ })
+    .getByRole('button', { name: /^[A-Za-z]+ \d+(, in progress)?$/ })
     .last()
     .click();
   await page.getByRole('button', { name: /^(Play|Resume) [A-Za-z]+ \d+$/ }).click();
@@ -121,14 +121,14 @@ test('all five Free Play boards and two Daily dates survive switching and reload
 
   // Only add pencil marks to Daily puzzles. Even the local one-blank fixture
   // must remain incomplete, and both dates must be independently resumable.
-  await button(page, 'Daily Challenge').click();
+  await page.getByRole('button', { name: /^Daily Challenge, / }).click();
   const today = await makeMove(page, true);
   await leave(page);
   await archive(page);
   const previous = await makeMove(page, true);
   await leave(page);
   await page.reload();
-  await expect(button(page, 'Resume Daily')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Resume Daily, / })).toBeVisible();
 
   // The latest Free Play game uses the large Continue card. Each of the
   // other four is available under Saved games.
@@ -141,7 +141,7 @@ test('all five Free Play boards and two Daily dates survive switching and reload
       await leave(page);
     });
   }
-  await button(page, 'Resume Daily').click();
+  await page.getByRole('button', { name: /^Resume Daily, / }).click();
   expect(await board(page)).toEqual(today);
   await leave(page);
   await archive(page);
@@ -159,7 +159,7 @@ test('replacing a parked game requires confirmation and keeps other variants', a
   await choose(page, 'Classic Sudoku', 'Skilled');
   await expect(page.getByText('Replace your Classic game?', { exact: true })).toBeVisible();
   await button(page, 'Keep saved game').click();
-  await button(page, 'Back').click();
+  await button(page, 'Close').click();
   await expect(home(page)).toBeVisible();
   await button(page, 'Saved games').click();
   await button(page, 'Continue Classic · Novice').click();
@@ -194,10 +194,11 @@ test('Restart clears entries and notes but keeps the original Killer clues and c
   await makeMove(page, true);
   await expect(button(page, 'Undo')).toBeEnabled();
 
-  await button(page, 'Menu').click();
-  await button(page, 'Restart').click();
+  await button(page, 'Pause game').click();
   await button(page, 'Restart puzzle').click();
-  await expect(button(page, 'Menu')).toBeVisible();
+  await expect(page.getByText('Restart this puzzle?', { exact: true })).toBeVisible();
+  await button(page, 'Restart puzzle').click();
+  await expect(button(page, 'Pause game')).toBeVisible();
   expect(await board(page)).toEqual(original);
   await expect(button(page, 'Undo')).toBeDisabled();
 
@@ -241,19 +242,19 @@ test('the first hint explains the move without obscuring the grid or filling a s
   }
   const grid = page.getByTestId('puzzle-board');
   const position = await grid.boundingBox();
-  await button(page, 'Why?').click();
+  await button(page, 'Show why').click();
   await expect(prompt).toContainText(/Full house|Naked single|Hidden single/);
-  await button(page, 'Less').click();
+  await button(page, 'Previous step').click();
   expect(await grid.boundingBox()).toEqual(position);
   expect(await board(page)).toEqual(original);
   await page.getByRole('button', { name: /^Digit [1-9]/, disabled: false }).first().click();
   await expect(prompt).toHaveCount(0);
   await expect(page.getByRole('button', { name: /, entered/ })).toHaveCount(1);
-  await button(page, 'Menu').click();
+  await button(page, 'Pause game').click();
   await expect(page.getByLabel('Hints used: 1')).toBeVisible();
   await button(page, 'Resume').first().click();
   await leave(page);
-  await button(page, 'Daily Challenge').click();
+  await page.getByRole('button', { name: /^Daily Challenge, / }).click();
   await expect(button(page, 'Hint +30s')).toBeVisible();
 });
 
@@ -262,7 +263,7 @@ test('keyboard input works from Why, and Erase and Undo work for entries and pen
   const original = await board(page);
   await expect(button(page, 'Erase')).toBeDisabled();
   await button(page, 'Hint').click();
-  await button(page, 'Why?').click();
+  await button(page, 'Show why').click();
   await page.keyboard.press('1');
   await expect(page.getByRole('button', { name: /, entered/ })).toHaveCount(1);
   await button(page, 'Erase').click();
@@ -285,14 +286,15 @@ test('keypad preferences persist and Escalate never primes Reveal for another sq
   const pad = page.getByTestId('digit-pad');
   await expect(pad).toBeVisible();
   expect((await pad.boundingBox())!.height).toBeGreaterThan(140);
-  await button(page, 'Menu').click();
-  await button(page, 'Gameplay Assists').click();
+  await button(page, 'Pause game').click();
+  await button(page, 'Gameplay assists').click();
   for (const name of ['Single-row keypad', 'Show remaining counts']) {
     const setting = page.getByRole('switch', { name });
     await setting.click();
     await expect(setting).toBeChecked();
   }
-  await page.getByRole('radio', { name: 'Escalate' }).click();
+  await button(page, 'Select hint mode').click();
+  await page.getByRole('radio', { name: 'Hint mode: Escalate' }).click();
   await button(page, 'Resume').first().click();
   await button(page, 'Hint').click();
   await button(page, 'Assist').click();
@@ -313,7 +315,7 @@ test('a full device offers retry and an explicit exit instead of stranding the p
 }) => {
   await choose(page, 'Classic Sudoku', 'Novice');
   const game = await makeMove(page);
-  await button(page, 'Menu').click();
+  await button(page, 'Pause game').click();
   await page.evaluate(() => {
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
@@ -329,7 +331,7 @@ test('a full device offers retry and an explicit exit instead of stranding the p
       { once: true },
     );
   });
-  await button(page, 'Exit').click();
+  await button(page, 'Save and go Home').click();
   await expect(button(page, 'Exit without saving')).toBeVisible();
   await button(page, 'Retry save').focus();
   await page.keyboard.press('Tab');
@@ -337,7 +339,7 @@ test('a full device offers retry and an explicit exit instead of stranding the p
   await page.keyboard.press('Tab');
   await expect(button(page, 'Exit without saving')).toBeFocused();
   await button(page, 'Stay in game').click();
-  await button(page, 'Exit').click();
+  await button(page, 'Save and go Home').click();
   await expect(button(page, 'Retry save')).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event('storage-restored')));
   await button(page, 'Retry save').click();
@@ -349,16 +351,16 @@ test('a full device offers retry and an explicit exit instead of stranding the p
 test('practice from a paused Killer starts with cages and preserves the game', async ({ page }) => {
   await choose(page, 'Killer Sudoku', 'Novice');
   const original = await makeMove(page, true);
-  await button(page, 'Menu').click();
+  await button(page, 'Pause game').click();
   await button(page, 'Practice techniques').click();
-  const lesson = page.getByRole('dialog').filter({ hasText: 'Practice · 1 of 3' });
+  const lesson = page.getByRole('dialog').filter({ hasText: 'Step 1 of 3' });
   await expect(lesson.getByText('Finish a cage')).toBeVisible();
   await page.keyboard.press('4');
   await expect(lesson.getByText('3 + 4 makes 7. The cage needs 10.')).toBeVisible();
   await page.keyboard.press('7');
   await expect(lesson.getByText(/10 minus 3 leaves 7/)).toBeVisible();
-  await lesson.getByRole('button', { name: 'Back' }).click();
-  await expect(button(page, 'Exit')).toBeVisible();
+  await lesson.getByRole('button', { name: 'Back to game', exact: true }).click();
+  await expect(button(page, 'Save and go Home')).toBeVisible();
   await expect(page.getByLabel('Hints used: 0')).toBeVisible();
   await button(page, 'Resume').first().click();
   expect(await board(page)).toEqual(original);
@@ -371,10 +373,10 @@ test('a shared archive link opens its date and leaves a parked puzzle alone', as
   await page.goto('/?daily=2026-07-06');
   await expect(button(page, 'Play July 6')).toBeVisible();
   await button(page, 'View rankings').click();
-  await expect(page.getByText('July 6, 2026', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'July 6, 2026', exact: true })).toBeVisible();
   await button(page, 'Open calendar').click();
   await expect(button(page, 'Play July 6')).toBeVisible();
-  await button(page, 'Back').click();
+  await button(page, 'Back to Home').click();
   await button(page, 'Continue').click();
   expect(await board(page)).toEqual(original);
 });
@@ -419,7 +421,7 @@ test('Number Lock is one tap away and repeats a digit without shifting the keypa
   await button(page, 'Lock mode off').click();
   const key = pad.getByRole('button', { name: new RegExp('^Digit ' + first.digit + '(,|$)') });
   await key.click();
-  await expect(button(page, 'Turn off lock mode')).toHaveText(first.digit);
+  await expect(page.getByTestId('play-readout')).toContainText('Lock mode: placing ' + first.digit);
   for (const { position, digit } of pair) {
     const target = page.getByRole('button', { name: new RegExp('^' + position + ',') });
     await target.click();
@@ -452,7 +454,7 @@ test('Number Lock is one tap away and repeats a digit without shifting the keypa
   await button(page, 'Continue').click();
   await button(page, 'Lock mode on').click();
   await expect(button(page, 'Lock mode off')).toBeVisible();
-  await expect(button(page, 'Turn off lock mode')).toHaveCount(0);
+  await expect(page.getByTestId('play-readout')).not.toContainText('Lock mode');
 });
 
 test('guest solve survives a failed save and a retry restores the result without double counting', async ({ page }) => {
@@ -481,7 +483,7 @@ test('guest solve survives a failed save and a retry restores the result without
   await expect(warning).toHaveCount(0);
   await expect(page.getByText('First recorded time')).toBeVisible();
   expect(await canLeave()).toBe(true);
-  await button(page, 'Exit to Menu').click();
+  await button(page, 'Home').click();
   await expect(home(page)).toBeVisible();
   await page.reload();
   await button(page, 'Progress').click();
@@ -497,7 +499,7 @@ test('the first new timed solve sets a record and survives reload', async ({ pag
   await expect.poll(solution).toHaveLength(81);
   await solveLocalPuzzle(page, await solution());
   await expect(page.getByText('First recorded time')).toBeVisible();
-  await button(page, 'Exit to Menu').click();
+  await button(page, 'Home').click();
   await expect(home(page)).toBeVisible();
   await page.reload();
   await button(page, 'Progress').click();
@@ -506,13 +508,14 @@ test('the first new timed solve sets a record and survives reload', async ({ pag
 
 test('a guest Daily shows the time cost, queues once, and keeps the first result on replay', async ({ page }) => {
   const today = new Date().toISOString().slice(0, 10);
-  await button(page, 'Daily Challenge').click();
+  await page.getByRole('button', { name: /^Daily Challenge, / }).click();
   await expect(cells(page)).toHaveCount(81);
   const solution = await cachedSolution(page, today);
   await button(page, 'Hint +30s').click();
-  await expect(button(page, 'Why?')).toBeVisible();
+  await expect(button(page, 'Show why')).toBeVisible();
   await solveLocalPuzzle(page, solution);
-  await expect(page.getByText(/Saved on this device. Sign in/)).toBeVisible();
+  await expect(page.getByTestId('result-status')).toContainText('Saved on this device');
+  await expect(page.getByTestId('result-status')).toContainText('Sign in before your next Daily');
   await expect(page.getByText(/\+30s hints/)).toBeVisible();
   await expect(page.getByText('First recorded time')).toBeVisible();
   const result = () => page.evaluate(() => localStorage.getItem('cynnix.save.sudoku.daily:completion_index_v1'));
@@ -521,7 +524,7 @@ test('a guest Daily shows the time cost, queues once, and keeps the first result
   const queue = () => page.evaluate(() => localStorage.getItem('cynnix.save.sudoku.pending_daily_submissions'));
   const queued = await queue();
   expect(queued).toContain(today);
-  await button(page, 'Restart').click();
+  await button(page, 'Replay').click();
   await solveLocalPuzzle(page, solution);
   await expect(page.getByText('Replay · Your first result stands')).toBeVisible();
   await expect(page.getByText(/First recorded time|New personal best/)).toHaveCount(0);
@@ -532,16 +535,21 @@ test('a guest Daily shows the time cost, queues once, and keeps the first result
 });
 
 test('an archive finish is practice and never enters the score queue', async ({ page }) => {
-  await page.goto('/?daily=2026-07-06');
-  await button(page, 'Play July 6').click();
+  // Three days back: outside the ranked window, and still served by the local Daily server (which
+  // only keeps the last 30 days, so a fixed date here stops working a month after it was written).
+  const day = new Date(Date.now() - 3 * 86400000);
+  const key = day.toISOString().slice(0, 10);
+  const label = day.toLocaleString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+  await page.goto('/?daily=' + key);
+  await button(page, 'Play ' + label).click();
   await expect(cells(page)).toHaveCount(81);
-  const solution = await cachedSolution(page, '2026-07-06');
+  const solution = await cachedSolution(page, key);
   await solveLocalPuzzle(page, solution);
   await expect(page.getByText('Archive practice · No rank or streak change')).toBeVisible();
   await expect(page.getByText(/First recorded time|New personal best/)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('cynnix.save.sudoku.pending_daily_submissions'))).toBeNull();
   await button(page, 'View rankings').click();
-  await expect(page.getByText('July 6, 2026', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: label + ', ' + day.getUTCFullYear(), exact: true })).toBeVisible();
   await button(page, 'Open calendar').click();
   await expect(page.getByText(/First solve/)).toBeVisible();
 });
@@ -558,15 +566,15 @@ test('Settings on a small phone shows one group at a time and persists actual ch
   await page.keyboard.press('Space');
   await expect(zen).toBeChecked();
   await expect(page.getByRole('slider', { name: 'Lives limit' })).toBeDisabled();
-  await button(page, 'Preferences').click();
+  await button(page, 'Theme and keypad').click();
   await expect(zen).toHaveCount(0);
   const counts = page.getByRole('switch', { name: 'Show remaining counts' });
   const initial = await counts.isChecked();
   await counts.click();
-  await button(page, 'Back').click();
+  await button(page, 'Back to Home').click();
   await page.reload();
   await button(page, 'Settings').click();
-  await button(page, 'Preferences').click();
+  await button(page, 'Theme and keypad').click();
   await expect(counts).toBeChecked({ checked: !initial });
   await button(page, 'Gameplay').click();
   await expect(zen).toBeChecked();
@@ -585,7 +593,7 @@ test('Zen completion has no clock or timed record and New game reopens the saved
   await expect(page.getByLabel(/^Time: /)).toHaveCount(0);
   await expect(page.getByText(/First recorded time|New personal best/)).toHaveCount(0);
   await button(page, 'New game').click();
-  await expect(button(page, 'Novice')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, 'Novice, level 1 of 6')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('switch', { name: 'Zen mode' })).toBeChecked();
   await button(page, 'Start puzzle').click();
   await expect(cells(page)).toHaveCount(81);
@@ -599,7 +607,7 @@ test('losing the last life offers a fresh attempt with the same clues and no pri
   await lives.press('Home');
   await lives.press('ArrowRight');
   await expect(lives).toHaveValue('1');
-  await button(page, 'Back').click();
+  await button(page, 'Back to Home').click();
   await choose(page, 'Classic Sudoku', 'Novice');
   const initial = await board(page);
   const empty = initial.findIndex(c => c.includes(', empty'));
@@ -607,11 +615,12 @@ test('losing the last life offers a fresh attempt with the same clues and no pri
   await expect.poll(solution).toHaveLength(81);
   await cells(page).nth(empty).click();
   await page.keyboard.press(String(Number((await solution())[empty]) % 9 + 1));
-  await expect(page.getByRole('dialog', { name: 'Game over' })).toBeVisible();
-  await expect(page.getByLabel('Mistakes: 1')).toBeVisible();
+  const over = page.getByRole('dialog', { name: 'Game over' });
+  await expect(over).toBeVisible();
+  await expect(over.getByText('1 mistake. No hints.', { exact: true })).toBeVisible();
   await button(page, 'Try Again').click();
   expect(await board(page)).toEqual(initial);
-  await button(page, 'Menu').click();
+  await button(page, 'Pause game').click();
   await expect(page.getByText(/0 mistakes/)).toBeVisible();
 });
 
@@ -632,7 +641,7 @@ test('a scene choice survives reload, never displaces the pinned scene and suppo
   await button(page, 'Northern Lights').click();
   await expect(page.getByText('Win 12 Weekly Challenges.')).toBeVisible();
   await expect(button(page, 'Use one choice')).toHaveCount(0);
-  await page.getByRole('dialog').getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
   await button(page, 'Cedar Mist').click();
   await button(page, 'Use one choice').click();
   await expect(page.getByText('First Light · Pinned')).toBeVisible();
@@ -658,7 +667,7 @@ test('blocked storage cannot bypass replacement consent or lose the original boa
   const saved = await makeMove(page, true);
   await leave(page);
   await button(page, 'New Game').click();
-  await button(page, 'Skilled').click();
+  await button(page, 'Skilled, level 2 of 6').click();
   await page.evaluate(() => {
     const read = Storage.prototype.getItem;
     Storage.prototype.getItem = function (key: string) {
@@ -674,7 +683,7 @@ test('blocked storage cannot bypass replacement consent or lose the original boa
   await button(page, 'Start puzzle').click();
   await expect(page.getByText('Replace your Classic game?', { exact: true })).toBeVisible();
   await button(page, 'Keep saved game').click();
-  await button(page, 'Back').click();
+  await button(page, 'Close').click();
   await button(page, 'Continue').click();
   expect(await board(page)).toEqual(saved);
 });
@@ -687,9 +696,9 @@ test('a shared Daily link reopens the selected date without starting a game', as
     });
   });
   await button(page, 'Archive').click();
-  await expect(button(page, 'Play today')).toBeVisible();
-  if (await button(page, 'Day 1, today').isVisible()) await button(page, 'Previous month').click();
-  await page.getByRole('button', { name: /^Day \d+$/ }).last().click();
+  await expect(button(page, 'Play today’s puzzle')).toBeVisible();
+  if (await page.getByRole('button', { name: /^[A-Za-z]+ 1, today/ }).isVisible()) await button(page, 'Previous month').click();
+  await page.getByRole('button', { name: /^[A-Za-z]+ \d+$/ }).last().click();
   const action = page.getByRole('button', { name: /^Play [A-Za-z]+ \d+$/ });
   await expect(action).toBeVisible();
   const original = await action.innerText();
