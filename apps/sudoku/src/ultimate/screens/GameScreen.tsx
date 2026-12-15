@@ -149,9 +149,9 @@ function ResultAchievements({ items }: { items: readonly UnlockedAchievement[] }
           opacity: pressed ? 0.7 : 1,
         })}
       >
-        <Award size={21} color={makeTheme.text.secondary} />
+        <Award aria-hidden size={21} color={makeTheme.text.secondary} />
         <MakeText weight="semibold" style={{ flex: 1, fontSize: 15 }}>{label}</MakeText>
-        <Chevron size={18} color={makeTheme.text.secondary} />
+        <Chevron aria-hidden size={18} color={makeTheme.text.secondary} />
       </Pressable>
       {expanded ? (
         <View style={{ gap: 14, paddingLeft: 33, paddingBottom: 12 }}>
@@ -254,7 +254,7 @@ function CelebrationBadge({ size, color, timings }: { size: number; color: strin
         />
       ) : null}
       <Animated.View style={{ transform: [{ scale: pop }] }}>
-        <Trophy width={size} height={size} color={color} />
+        <Trophy aria-hidden width={size} height={size} color={color} />
       </Animated.View>
     </View>
   );
@@ -338,7 +338,7 @@ function MenuInfoHelp({ text, label, theme: makeTheme }: { text: string; label: 
           }}
           style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
         >
-          <Info width={14} height={14} color={makeTheme.text.muted} />
+          <Info aria-hidden width={14} height={14} color={makeTheme.text.muted} />
         </Pressable>
 
         {isShown && anchor ? (
@@ -384,7 +384,7 @@ function MenuInfoHelp({ text, label, theme: makeTheme }: { text: string; label: 
         onPress={() => setOpen(true)}
         style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
       >
-        <Info width={14} height={14} color={makeTheme.text.muted} />
+        <Info aria-hidden width={14} height={14} color={makeTheme.text.muted} />
       </Pressable>
 
       {open ? (
@@ -479,7 +479,7 @@ function SwitchRow({
     >
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {Icon ? <Icon width={14} height={14} color={value ? makeTheme.accent : makeTheme.text.muted} /> : null}
+          {Icon ? <Icon aria-hidden width={14} height={14} color={value ? makeTheme.accent : makeTheme.text.muted} /> : null}
           <MakeText weight="semibold" tone="secondary">
             {label}
           </MakeText>
@@ -1338,7 +1338,7 @@ export function UltimateGameScreen({
           >
             <View style={{ width: '100%', maxWidth: 420, minHeight: Math.min(650, Math.max(0, height - 40)) }}>
               {gameType === 'classic' && height >= 640 ? (
-                <Image source={sceneArt['first-light']} resizeMode="cover"
+                <Image aria-hidden source={sceneArt['first-light']} resizeMode="cover"
                   accessible={false} style={{ width: '100%', height: Math.min(172, height * 0.18), borderRadius: 18, marginBottom: 8 }} />
               ) : null}
               <MakeText weight="medium" tone="secondary" style={{ textAlign: 'center', fontSize: 15, paddingVertical: 10 }}>
@@ -1350,7 +1350,7 @@ export function UltimateGameScreen({
                 {isComplete ? (
                   <CelebrationBadge size={compactWin || gameType === 'classic' ? 30 : isMd ? 50 : 44} color={makeTheme.accentWarm} timings={winTimings} />
                 ) : (
-                  <AlertTriangle size={48} color={makeTheme.feedback.errorText} />
+                  <AlertTriangle aria-hidden size={48} color={makeTheme.feedback.errorText} />
                 )}
                 <MakeText accessibilityRole="header" weight="bold" style={{ fontSize: isMd ? 36 : 31, textAlign: 'center' }}>
                   {result.headline}
@@ -1393,7 +1393,7 @@ export function UltimateGameScreen({
                         accessibilityLabel={`Daily streak: ${dailyStreak.value} ${dailyStreak.value === 1 ? 'day' : 'days'}`}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
                       >
-                        <Flame size={17} color={makeTheme.accentWarm} />
+                        <Flame aria-hidden size={17} color={makeTheme.accentWarm} />
                         <MakeText weight="medium" tone="secondary" style={{ fontSize: 15 }}>{dailyStreak.value}-day streak</MakeText>
                       </View>
                     ) : null}
@@ -1468,9 +1468,9 @@ export function UltimateGameScreen({
                       contentGap={6}
                       leftIcon={width < 375 ? undefined :
                         shareCopyState === 'copied' ? (
-                          <Check size={16} color={makeTheme.accent} />
+                          <Check aria-hidden size={16} color={makeTheme.accent} />
                         ) : (
-                          <Copy size={16} color={makeTheme.text.secondary} />
+                          <Copy aria-hidden size={16} color={makeTheme.text.secondary} />
                         )
                       }
                       titleStyle={{ fontSize: 14, color: makeTheme.text.secondary }}
@@ -1520,7 +1520,7 @@ export function UltimateGameScreen({
               onPress={toggleLock}
               style={{ minHeight: 44, minWidth: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}
             >
-              <Lock size={17} color={makeTheme.accent} />
+              <Lock aria-hidden size={17} color={makeTheme.accent} />
               {lockedDigit ? <MakeText weight="semibold" style={{ color: makeTheme.accent }}>{lockedDigit}</MakeText> : null}
             </Pressable>
           ) : null}
@@ -1531,8 +1531,8 @@ export function UltimateGameScreen({
                 <View accessible accessibilityLabel={livesInfinite ? `Mistakes: ${mistakes}` : `Lives: ${livesRemaining} of ${livesLimit} remaining`}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                   {livesInfinite
-                    ? <AlertTriangle size={15} color={mistakes ? makeTheme.feedback.errorText : makeTheme.text.secondary} />
-                    : <Heart size={15} fill={makeTheme.accentWarm} color={makeTheme.accentWarm} />}
+                    ? <AlertTriangle aria-hidden size={15} color={mistakes ? makeTheme.feedback.errorText : makeTheme.text.secondary} />
+                    : <Heart aria-hidden size={15} fill={makeTheme.accentWarm} color={makeTheme.accentWarm} />}
                   <MakeText tone="secondary" style={{ fontSize: 14 }}>{livesInfinite ? mistakes : livesRemaining}</MakeText>
                 </View>
               ) : null}
@@ -1552,7 +1552,7 @@ export function UltimateGameScreen({
               backgroundColor: pressed ? menuHoverBg : makeTheme.button.secondaryBackground,
             })}
           >
-            <Pause size={21} color={makeTheme.text.primary} />
+            <Pause aria-hidden size={21} color={makeTheme.text.primary} />
           </Pressable>
         </View>
       </View>
@@ -1582,7 +1582,7 @@ export function UltimateGameScreen({
                   accessibilityHint={confirmRestart ? 'Return to the paused puzzle' : 'Resume playing'}
                   onPress={confirmRestart ? () => setConfirmRestart(false) : closeMenu}
                   style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-                  <X size={22} color={makeTheme.text.secondary} />
+                  <X aria-hidden size={22} color={makeTheme.text.secondary} />
                 </Pressable>
               </View>
               <RecordSaveWarning />
@@ -1623,7 +1623,7 @@ export function UltimateGameScreen({
                     </View>
                   </View>
                   <MakeButton nativeID="pause-resume" title={autoResumeNeeded ? 'Resume Game' : 'Resume'} accessibilityLabel={autoResumeNeeded ? 'Resume Game' : 'Resume'}
-                    onPress={closeMenu} leftIcon={<Play size={18} color={makeTheme.button.textOnPrimary} />}
+                    onPress={closeMenu} leftIcon={<Play aria-hidden size={18} color={makeTheme.button.textOnPrimary} />}
                     elevation="flat" contentStyle={{ minHeight: 52 }} />
                   <View style={{ gap: 1 }}>
                     <View>
@@ -1634,9 +1634,9 @@ export function UltimateGameScreen({
                         onPress={() => setRulesExpanded((v) => !v)}
                         style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, gap: 10 }}
                       >
-                        <BookOpen size={20} color={makeTheme.accent} />
+                        <BookOpen aria-hidden size={20} color={makeTheme.accent} />
                         <MakeText style={{ flex: 1 }}>{`Rules — ${variantLabel}`}</MakeText>
-                        {rulesExpanded ? <ChevronUp size={20} color={makeTheme.text.muted} /> : <ChevronDown size={20} color={makeTheme.text.muted} />}
+                        {rulesExpanded ? <ChevronUp aria-hidden size={20} color={makeTheme.text.muted} /> : <ChevronDown aria-hidden size={20} color={makeTheme.text.muted} />}
                       </Pressable>
                       {rulesExpanded ? (
                         <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}>
@@ -1669,10 +1669,10 @@ export function UltimateGameScreen({
                         })}
                       >
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                          <Gamepad2 width={20} height={20} color={makeTheme.accent} />
+                          <Gamepad2 aria-hidden width={20} height={20} color={makeTheme.accent} />
                           <MakeText>Gameplay Assists</MakeText>
                         </View>
-                        {gameplayExpanded ? <ChevronUp width={20} height={20} color={makeTheme.text.muted} /> : <ChevronDown width={20} height={20} color={makeTheme.text.muted} />}
+                        {gameplayExpanded ? <ChevronUp aria-hidden width={20} height={20} color={makeTheme.text.muted} /> : <ChevronDown aria-hidden width={20} height={20} color={makeTheme.text.muted} />}
                       </Pressable>
                       {gameplayExpanded ? (
                         <View style={{ paddingHorizontal: 16, paddingBottom: 14, gap: 10 }}>
@@ -1734,7 +1734,7 @@ export function UltimateGameScreen({
                                   is unchanged: setGameplaySettings → updateLocalSettings. */}
                               <View style={{ gap: 8 }}>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                  <Lightbulb width={14} height={14} color={makeTheme.accent} />
+                                  <Lightbulb aria-hidden width={14} height={14} color={makeTheme.accent} />
                                   <MakeText weight="semibold" tone="secondary">
                                     Hint mode
                                   </MakeText>
@@ -1837,9 +1837,9 @@ export function UltimateGameScreen({
                             flexDirection: 'row', paddingHorizontal: 16, minHeight: 51, gap: 10, alignItems: 'center',
                             backgroundColor: pressed ? menuHoverBg : undefined,
                           })}>
-                          <Icon size={20} color={makeTheme.accent} />
+                          <Icon aria-hidden size={20} color={makeTheme.accent} />
                           <MakeText style={{ flex: 1 }}>{label}</MakeText>
-                          <ChevronRight size={19} color={makeTheme.text.muted} />
+                          <ChevronRight aria-hidden size={19} color={makeTheme.text.muted} />
                         </Pressable>
                       </React.Fragment>
                     ))}
@@ -1995,6 +1995,9 @@ export function UltimateGameScreen({
               <View testID="play-tools" style={{ flexDirection: 'row', marginBottom: layout.toolGap }}>
                 {playTools.map(({ id, text, label, icon: Icon, active, disabled, onPress }) => {
                   const inactive = disabled || isComplete || isFailed;
+                  // Notes and Lock are toggles. Hint opens guidance, so announcing it as
+                  // an on/off switch obscures the action when its label changes to Hide hint.
+                  const pressed = id === 'hint' ? undefined : active;
                   // Keep the Daily time cost legible when Redo joins the row on a narrow screen.
                   const longHint = id === 'hint' && text.length >= 8;
                   const stackLabel = longHint && layout.panel / playTools.length < 58;
@@ -2005,8 +2008,9 @@ export function UltimateGameScreen({
                       key={id ?? text}
                       accessibilityRole="button"
                       accessibilityLabel={label ?? text}
-                      accessibilityState={{ disabled: inactive, selected: active }}
-                      {...(Platform.OS === 'web' ? { 'aria-pressed': active } : {})}
+                      accessibilityState={{ disabled: inactive, selected: pressed }}
+                      aria-expanded={id === 'hint' && hint.action === 'logic' ? showingHint : undefined}
+                      {...(Platform.OS === 'web' ? { 'aria-pressed': pressed } : {})}
                       disabled={inactive}
                       onPress={onPress}
                       style={(state) => ({
@@ -2016,8 +2020,9 @@ export function UltimateGameScreen({
                         opacity: inactive ? 0.5 : state.pressed ? 0.7 : 1,
                       })}
                     >
-                      {!stackLabel ? <Icon size={layout.tools < 50 ? 19 : 22} color={color} /> : null}
-                      <MakeText weight="semibold" style={{ color, fontSize: text.length > 8 ? 11 : 13, lineHeight: 16, textAlign: 'center' }}>
+                      {/* The button owns the spoken label. TalkBack otherwise reads the SVG and caption again. */}
+                      {!stackLabel ? <Icon aria-hidden size={layout.tools < 50 ? 19 : 22} color={color} /> : null}
+                      <MakeText aria-hidden weight="semibold" style={{ color, fontSize: text.length > 8 ? 11 : 13, lineHeight: 16, textAlign: 'center' }}>
                         {stackLabel ? text.replace(' ', '\n') : text}
                       </MakeText>
                     </Pressable>

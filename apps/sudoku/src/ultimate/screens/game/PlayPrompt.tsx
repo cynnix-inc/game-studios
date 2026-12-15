@@ -69,7 +69,7 @@ export function PlayPrompt({ message, dismiss, dismissLabel, tight = false }: {
         >
           {guided ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <HintIcon size={14} color={tone} />
+              <HintIcon aria-hidden size={14} color={tone} />
               <MakeText weight="semibold" style={{ flex: 1, color: tone, fontSize: 12, lineHeight: 16 }}>
                 {page === 0 ? caption : message.title}
               </MakeText>
@@ -82,7 +82,7 @@ export function PlayPrompt({ message, dismiss, dismissLabel, tight = false }: {
         <Pressable accessibilityRole="button" accessibilityLabel={page === 1 ? 'Less' : 'Previous'}
           onPress={() => setPage((i) => i - 1)}
           style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-          <ChevronLeft size={19} color={tone} />
+          <ChevronLeft aria-hidden size={19} color={tone} />
         </Pressable>
       ) : null}
       {pages.length > 1 ? (
@@ -105,7 +105,7 @@ export function PlayPrompt({ message, dismiss, dismissLabel, tight = false }: {
       {dismiss ? (
         <Pressable accessibilityRole="button" accessibilityLabel={dismissLabel} onPress={dismiss}
           style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-          <X size={18} color={theme.text.secondary} />
+          <X aria-hidden size={18} color={theme.text.secondary} />
         </Pressable>
       ) : null}
     </View>

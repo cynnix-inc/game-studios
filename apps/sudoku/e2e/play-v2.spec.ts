@@ -150,6 +150,31 @@ test('a Zen puzzle stays untimed across settings, cancelled restart and resume',
   await expect(page.getByRole('button', { name: /notes 3/ })).toHaveCount(1);
 });
 
+test('the hint button owns its label without an extra image, caption or switch', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(page, 'Start puzzle').click();
+  const tools = page.getByTestId('play-tools');
+  await expect(button(page, 'Notes off')).toHaveAttribute('aria-pressed', 'false');
+  await expect(button(page, 'Lock mode off')).toHaveAttribute('aria-pressed', 'false');
+  await expect(button(page, 'Hint')).toHaveAttribute('aria-expanded', 'false');
+  await button(page, 'Hint').tap();
+
+  const hide = button(page, 'Hide hint');
+  await expect(hide).toHaveAttribute('aria-expanded', 'true');
+  await expect(hide).not.toHaveAttribute('aria-pressed');
+  await expect(hide.locator('svg')).toBeVisible();
+  await expect(hide.getByText('Hide hint', { exact: true })).toHaveAttribute('aria-hidden', 'true');
+  await expect(tools.locator('svg:not([aria-hidden="true"])')).toHaveCount(0);
+  await expect(page.getByTestId('play-message').locator('svg')).toHaveAttribute('aria-hidden', 'true');
+  await expect(button(page, 'Close hint').locator('svg')).toHaveAttribute('aria-hidden', 'true');
+  await button(page, 'Why?').tap();
+  await expect(button(page, 'Less').locator('svg')).toHaveAttribute('aria-hidden', 'true');
+  await expect(page.locator('#us3-a11y-live-region')).toContainText('Logic hint');
+  await hide.tap();
+  await expect(button(page, 'Hint')).toHaveAttribute('aria-expanded', 'false');
+  await expect(button(page, 'Close hint')).toHaveCount(0);
+});
+
 test('pause after a hint focuses Resume and keeps the summary separate from announcements', async ({ page }) => {
   await button(page, 'Start puzzle').click();
   await button(page, 'Hint').click();
