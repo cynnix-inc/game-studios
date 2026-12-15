@@ -477,7 +477,7 @@ function Cell({
       ) : null}
       {/* A bar under the entered digit, a dot beside a clashing clue. */}
       {hasConflict ? (
-        <View pointerEvents="none" style={{
+        <View pointerEvents="none" {...(Platform.OS === 'web' ? { dataSet: { sudokuInk: 'error' } } : {})} style={{
           position: 'absolute', backgroundColor: board.errorDigit, borderRadius: 4,
           ...(isWrongEntry
             ? { width: Math.round(cellSize * 0.42), height: 2, bottom: 3 }
@@ -822,6 +822,7 @@ export function SudokuGrid({
     >
       {/* Outer wrapper: board frame */}
       <View
+        {...(Platform.OS === 'web' ? { dataSet: { sudokuInk: 'frame' } } : {})}
         style={{
           width: boardSize,
           height: boardSize,
@@ -834,6 +835,7 @@ export function SudokuGrid({
       >
         {/* 3×3 major grid; this container's background shows through the 2px gaps as the box separators */}
         <View
+          {...(Platform.OS === 'web' ? { dataSet: { sudokuInk: 'boxes' } } : {})}
           style={{
             width: boardSize - 2 * outerPad,
             height: boardSize - 2 * outerPad,

@@ -90,6 +90,7 @@ export function MakeDigitPad({
                 accessibilityRole="button"
                 accessibilityLabel={buildDigitKeyAccessibilityLabel({ digit: d, state: keyState })}
                 accessibilityState={{ disabled: keyState.pressDisabled, selected: isLocked }}
+                {...(Platform.OS === 'web' && lockMode ? { 'aria-pressed': isLocked } : {})}
                 disabled={keyState.pressDisabled}
                 onPress={() => onDigit(d)}
                 style={(state) => ({

@@ -73,7 +73,7 @@ test('large digits, notes and counts fit through Why and Next without moving the
   await page.keyboard.press('8');
   await button(page, 'Notes on').click();
   await expect(page.getByRole('button', { name: /notes 2, 8/ })).toHaveCount(1);
-  for (const [width, height, rows] of [[320, 568, 2], [375, 667, 3], [390, 844, 3], [568, 320, 3],
+  for (const [width, height, rows] of [[320, 568, 2], [375, 667, 3], [390, 844, 3], [568, 264, 2], [667, 297, 2], [568, 320, 3],
     [844, 390, 3], [768, 1024, 3], [1366, 768, 3]] as const) {
     await page.setViewportSize({ width, height });
     await button(page, 'Hint').tap();
@@ -84,6 +84,12 @@ test('large digits, notes and counts fit through Why and Next without moving the
       await button(page, action).tap();
       await checkKeys(page, width, height, rows);
       expect(await page.getByTestId('puzzle-board').boundingBox()).toEqual(board);
+      // Reserve the title and two full lines even in short landscape, three elsewhere.
+      // Longer explanations can scroll, but a short hint must not require a tiny swipe.
+      const message = page.getByTestId('play-message-scroll');
+      const { visible, full } = await message.evaluate((el) => ({ visible: el.clientHeight, full: el.scrollHeight }));
+      const lines = height < 320 ? 3 : 4;
+      expect(visible).toBeGreaterThanOrEqual(Math.min(full, lines * 16 + 1));
     }
     await button(page, 'Close hint').tap();
   }
@@ -180,7 +186,11 @@ test('Play again waits for a completed save, then starts a clean puzzle at the s
     items.map((el) => el.getAttribute('aria-label')!.split(', empty')[0]!));
   for (const label of blanks) {
     const [, row, col] = label.match(/row (\d), column (\d)/)!;
-    await page.getByRole('button', { name: new RegExp('^' + label + ',') }).click();
+    // Use the actual touch target and verify selection before sending the digit.
+    const cell = page.getByRole('button', { name: new RegExp('^' + label + ',') });
+    const box = (await cell.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(cell).toHaveAccessibleName(/selected/);
     await page.keyboard.press(original.serializedSolution[(Number(row) - 1) * 9 + Number(col) - 1]);
   }
   await button(page, 'Play again').click();

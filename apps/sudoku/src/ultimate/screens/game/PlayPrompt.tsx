@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
-import { ChevronLeft, Lightbulb, X } from 'lucide-react-native';
+import { ChevronLeft, ChevronsDown, Lightbulb, X } from 'lucide-react-native';
 
 import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
@@ -27,13 +27,17 @@ function pagesFor(message: PlayMessage): string[] {
   return pages;
 }
 
-export function PlayPrompt({ message, dismiss, dismissLabel }: {
+export function PlayPrompt({ message, dismiss, dismissLabel, tight = false }: {
   message: PlayMessage;
   dismiss?: () => void;
   dismissLabel: string;
+  tight?: boolean;
 }) {
   const { theme, resolvedThemeType } = useMakeTheme();
   const [page, setPage] = React.useState(0);
+  const [contentHeight, setContentHeight] = React.useState(0);
+  const [visibleHeight, setVisibleHeight] = React.useState(0);
+  const HintIcon = visibleHeight > 0 && contentHeight > visibleHeight + 1 ? ChevronsDown : Lightbulb;
   const pages = React.useMemo(() => pagesFor(message), [message]);
   const guided = !!message.step;
   const tone = guided ? (resolvedThemeType === 'light' ? '#854000' : theme.accentWarm) : theme.accent;
@@ -52,16 +56,25 @@ export function PlayPrompt({ message, dismiss, dismissLabel }: {
       borderWidth: guided ? 1 : 0, borderColor: tone, borderRadius: 12,
       backgroundColor: guided ? (resolvedThemeType === 'light' ? '#fff5de' : 'rgba(255,181,67,0.08)') : undefined,
     }}>
-      <View testID="play-message" style={{ flex: 1, maxHeight: '100%', paddingVertical: 4 }}>
-        {guided ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <Lightbulb size={14} color={tone} />
-            <MakeText weight="semibold" style={{ flex: 1, color: tone, fontSize: 12, lineHeight: 16 }}>
-              {page === 0 ? caption : message.title}
-            </MakeText>
-          </View>
-        ) : null}
-        <ScrollView key={page} style={{ flexGrow: 0, flexShrink: 1 }} nestedScrollEnabled>
+      <View testID="play-message" style={{ flex: 1, maxHeight: '100%', paddingVertical: tight ? 2 : 4 }}>
+        {/* Keep the title in the scroll region so a long technique name can never crowd out the explanation. */}
+        <ScrollView
+          key={page}
+          testID="play-message-scroll"
+          style={{ flexGrow: 0, flexShrink: 1 }}
+          contentContainerStyle={guided ? { paddingBottom: 1 } : undefined}
+          onLayout={guided ? (event) => setVisibleHeight(event.nativeEvent.layout.height) : undefined}
+          onContentSizeChange={guided ? (_, height) => setContentHeight(height) : undefined}
+          nestedScrollEnabled
+        >
+          {guided ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <HintIcon size={14} color={tone} />
+              <MakeText weight="semibold" style={{ flex: 1, color: tone, fontSize: 12, lineHeight: 16 }}>
+                {page === 0 ? caption : message.title}
+              </MakeText>
+            </View>
+          ) : null}
           <MakeText style={{ fontSize: 14, lineHeight: 16 }}>{text}</MakeText>
         </ScrollView>
       </View>

@@ -49,6 +49,28 @@ export default function Root({ children }: { children: React.ReactNode }) {
           (multi-size .ico + injected <link rel="icon">), so no icon link is needed here.
         */}
         <ScrollViewStyleReset />
+        <style>{`
+          @media (forced-colors: active) {
+            /* The grid uses the gaps between opaque blocks as its heavy lines.
+               Preserve only the ink layers. Cells still use the player's palette. */
+            [data-sudoku-ink] {
+              forced-color-adjust: none;
+              background-color: CanvasText !important;
+            }
+            [data-sudoku-ink="boxes"] > * {
+              forced-color-adjust: auto;
+            }
+            /* Lucide sets stroke on both the SVG and its individual shapes. */
+            #sudoku-play svg[stroke]:not([stroke="none"]),
+            #sudoku-play svg [stroke]:not([stroke="none"]) {
+              stroke: CanvasText;
+            }
+            #sudoku-play [aria-pressed="true"] {
+              outline: 2px solid Highlight;
+              outline-offset: -3px;
+            }
+          }
+        `}</style>
       </head>
       <body>{children}</body>
     </html>

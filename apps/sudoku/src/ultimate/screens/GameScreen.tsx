@@ -1232,6 +1232,8 @@ export function UltimateGameScreen({
   const canErase = selectedIndex != null && !givensMask[selectedIndex] &&
     (!!puzzle[selectedIndex] || !!notes[selectedIndex]?.size);
   const showingHint = hint.action === 'logic' && !!hintLogic?.prompt;
+  // Reclaim padding inside the fixed guidance slot, without shifting the board or keys.
+  const tightHint = !!hintLogic?.step && layout.prompt < 82;
   const keypadRows = Math.ceil(9 / layout.columns);
   const controlsHeight = layout.prompt + layout.tools + layout.toolGap +
     keypadRows * layout.keyHeight + (keypadRows - 1) * layout.keyGap;
@@ -1313,7 +1315,7 @@ export function UltimateGameScreen({
 
   const paused = menuOpen || autoResumeNeeded;
   return (
-    <MakeScreen scroll={false} style={{ padding: 0 }}>
+    <MakeScreen id="sudoku-play" scroll={false} style={{ padding: 0 }}>
       {result ? (
         <View
           ref={terminalOverlayRef}
@@ -1946,11 +1948,12 @@ export function UltimateGameScreen({
               />
             </View>
             <View style={{ width: layout.panel }}>
-              <View testID="play-guidance" style={{ height: layout.prompt, justifyContent: 'center', paddingVertical: 3 }}>
+              <View testID="play-guidance" style={{ height: layout.prompt, justifyContent: 'center', paddingVertical: tightHint ? 1 : 3 }}>
                 {hintLogic ? (
                   <PlayPrompt
                     key={hintLogic.body}
                     message={hintLogic}
+                    tight={tightHint}
                     dismissLabel="Close hint"
                     dismiss={() => setHintLogic(null)}
                   />
@@ -1992,6 +1995,7 @@ export function UltimateGameScreen({
                       accessibilityRole="button"
                       accessibilityLabel={label ?? text}
                       accessibilityState={{ disabled: inactive, selected: active }}
+                      {...(Platform.OS === 'web' ? { 'aria-pressed': active } : {})}
                       disabled={inactive}
                       onPress={onPress}
                       style={(state) => ({
