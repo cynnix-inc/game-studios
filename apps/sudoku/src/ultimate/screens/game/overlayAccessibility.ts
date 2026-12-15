@@ -38,14 +38,15 @@ function focusableWithin(container: HTMLElement): HTMLElement[] {
  * Moves focus into `container`, keeps Tab inside it, and restores focus to whatever was focused
  * before when the returned cleanup runs. Returns a no-op cleanup when there is no DOM.
  */
-export function trapFocusWithin(container: unknown): () => void {
+export function trapFocusWithin(container: unknown, initialFocusId?: string): () => void {
   const el = asElement(container);
   if (!el || typeof document === 'undefined') return () => {};
 
   const doc = el.ownerDocument ?? document;
   const previouslyFocused = doc.activeElement as HTMLElement | null;
 
-  const initial = focusableWithin(el)[0];
+  const candidates = focusableWithin(el);
+  const initial = candidates.find((item) => item.id === initialFocusId) ?? candidates[0];
   if (initial) {
     initial.focus();
   } else {
@@ -91,6 +92,11 @@ export function trapFocusWithin(container: unknown): () => void {
   };
 }
 
+/** Retire the board's live region when a dialog replaces it, including any delayed hint. */
+export function clearBoardAnnouncement(): void {
+  if (typeof document !== 'undefined') document.getElementById(LIVE_REGION_ID)?.remove();
+}
+
 /**
  * Announces a state change (puzzle complete, game over) to screen readers via a polite live region.
  */
@@ -115,6 +121,6 @@ export function announceForScreenReaders(message: string): void {
   region.textContent = '';
   const node = region;
   setTimeout(() => {
-    node.textContent = message;
+    if (node.isConnected) node.textContent = message;
   }, 50);
 }

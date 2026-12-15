@@ -98,7 +98,7 @@ import { canCheckSelectedCell } from './game/checkHints';
 import { HINT_HELP, hintCost, hintModeChips, oneTimeHelperRows, toolbarHint } from './game/hintDrawerModel';
 import { mistakeDisplayGating, solutionWrongCells } from './game/mistakeDisplayGating';
 import { wrongEntryFlashCell } from './game/wrongEntryFlash';
-import { announceForScreenReaders, trapFocusWithin } from './game/overlayAccessibility';
+import { announceForScreenReaders, clearBoardAnnouncement, trapFocusWithin } from './game/overlayAccessibility';
 import { browserClipboardEnv, copyTextToClipboard } from './game/clipboard';
 import { buildDailyShareText } from './game/dailyShareText';
 import { computeDailyStreak } from './daily/streakModel';
@@ -657,10 +657,13 @@ export function UltimateGameScreen({
   }, [pauseRun]);
 
   const [nowMs, setNowMs] = React.useState(() => Date.now());
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
+    // Freeze at the actual pause time. A late tick can change the summary while TalkBack reads it.
+    if (runStatus === 'paused') return;
+    setNowMs(Date.now());
     const t = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [runStatus]);
 
   // Auto-pause on background / tab hidden (parity with legacy screen).
   React.useEffect(() => {
@@ -728,7 +731,7 @@ export function UltimateGameScreen({
     pauseRun();
   }, [pauseRun]);
 
-  const rawTimeMs = getRunTimerElapsedMs(runTimer, completedAtMs ?? nowMs);
+  const rawTimeMs = getRunTimerElapsedMs(runTimer, completedAtMs ?? runTimer.pausedAtMs ?? nowMs);
   const elapsedSeconds = Math.floor(rawTimeMs / 1000);
   const timeLabel = formatElapsedSecondsMMSS(elapsedSeconds);
   const difficultyLabel = capitalizeDifficulty(difficulty);
@@ -1013,7 +1016,10 @@ export function UltimateGameScreen({
   React.useEffect(() => {
     if (Platform.OS !== 'web' || modalOpen) return;
     if (isComplete || isFailed) return trapFocusWithin(terminalOverlayRef.current);
-    if (autoResumeNeeded || menuOpen) return trapFocusWithin(menuPanelRef.current);
+    if (autoResumeNeeded || menuOpen) {
+      clearBoardAnnouncement();
+      return trapFocusWithin(menuPanelRef.current, confirmRestart ? undefined : 'pause-resume');
+    }
     return undefined;
   }, [isComplete, isFailed, menuOpen, autoResumeNeeded, modalOpen, confirmRestart]);
 
@@ -1559,13 +1565,17 @@ export function UltimateGameScreen({
       />
 
       {paused && !result ? (
-        <View ref={menuPanelRef} role="dialog" aria-modal accessibilityViewIsModal accessibilityLabel="Paused"
+        // Pause replaces the board. TalkBack re-reads all static text on every focus change
+        // when this full screen is a dialog. Only the restart confirmation is modal.
+        <View ref={menuPanelRef} role={confirmRestart ? 'dialog' : 'region'}
+          aria-modal={confirmRestart || undefined} accessibilityViewIsModal={confirmRestart}
+          aria-labelledby={confirmRestart ? 'restart-title' : 'pause-title'}
           style={{ position: 'absolute', inset: 0, zIndex: 50, backgroundColor: makeTheme.backgroundGradient[0] }}>
           <ScrollView key={confirmRestart ? 'restart' : 'pause'}
             contentContainerStyle={{ flexGrow: 1, padding: isMd ? 28 : 16, alignItems: 'center' }}>
             <View style={{ width: '100%', maxWidth: 470, gap: 14 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48 }}>
-                <MakeText accessibilityRole="header" weight="bold" style={{ flex: 1, fontSize: 26 }}>
+                <MakeText nativeID="pause-title" accessibilityRole="header" weight="bold" style={{ flex: 1, fontSize: 26 }}>
                   {autoResumeNeeded ? 'Welcome Back!' : 'Paused'}
                 </MakeText>
                 <Pressable accessibilityRole="button" accessibilityLabel={confirmRestart ? 'Cancel restart' : 'Close menu'}
@@ -1578,7 +1588,7 @@ export function UltimateGameScreen({
               <RecordSaveWarning />
               {confirmRestart ? (
                 <View style={{ gap: 18, paddingTop: 20 }}>
-                  <MakeText accessibilityRole="header" weight="semibold" style={{ fontSize: 23 }}>Restart this puzzle?</MakeText>
+                  <MakeText nativeID="restart-title" accessibilityRole="header" weight="semibold" style={{ fontSize: 23 }}>Restart this puzzle?</MakeText>
                   <MakeText tone="secondary" style={{ fontSize: 16, lineHeight: 23 }}>
                     Your entries and notes will be cleared. The original clues will stay the same.
                   </MakeText>
@@ -1597,7 +1607,8 @@ export function UltimateGameScreen({
                   {autoResumeNeeded ? (
                     <MakeText tone="secondary">Your game paused while you were away.</MakeText>
                   ) : null}
-                  <View style={{ gap: 5, paddingVertical: 6 }}>
+                  {/* Keep these details available for exploration, separate from the dialog name. */}
+                  <View role="group" accessibilityLabel="Puzzle details" aria-live="off" style={{ gap: 5, paddingVertical: 6 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <MakeText weight="semibold" style={{ flex: 1, fontSize: 20 }}>{headerTitle}</MakeText>
                       {!zenModeEnabled ? (
@@ -1611,7 +1622,7 @@ export function UltimateGameScreen({
                       <MakeText tone="secondary" accessibilityLabel={`Hints used: ${hintsUsedCount}`}>· {hintsUsedCount} {hintsUsedCount === 1 ? 'hint' : 'hints'}</MakeText>
                     </View>
                   </View>
-                  <MakeButton title={autoResumeNeeded ? 'Resume Game' : 'Resume'} accessibilityLabel={autoResumeNeeded ? 'Resume Game' : 'Resume'}
+                  <MakeButton nativeID="pause-resume" title={autoResumeNeeded ? 'Resume Game' : 'Resume'} accessibilityLabel={autoResumeNeeded ? 'Resume Game' : 'Resume'}
                     onPress={closeMenu} leftIcon={<Play size={18} color={makeTheme.button.textOnPrimary} />}
                     elevation="flat" contentStyle={{ minHeight: 52 }} />
                   <View style={{ gap: 1 }}>

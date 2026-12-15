@@ -150,6 +150,50 @@ test('a Zen puzzle stays untimed across settings, cancelled restart and resume',
   await expect(page.getByRole('button', { name: /notes 3/ })).toHaveCount(1);
 });
 
+test('pause after a hint focuses Resume and keeps the summary separate from announcements', async ({ page }) => {
+  await button(page, 'Start puzzle').click();
+  await button(page, 'Hint').click();
+  await button(page, 'Why?').click();
+  await button(page, 'Next').click();
+  const announcements = page.locator('#us3-a11y-live-region');
+  await expect(announcements).toContainText('Logic hint');
+  await button(page, 'Close hint').click();
+  await button(page, 'Menu').click();
+
+  const pause = page.getByRole('region', { name: 'Paused', exact: true });
+  await expect(pause).toBeVisible();
+  await expect(pause).not.toHaveAttribute('aria-modal', 'true');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(button(page, 'Resume')).toBeFocused();
+  const details = pause.getByRole('group', { name: 'Puzzle details' });
+  await expect(details).toHaveAttribute('aria-live', 'off');
+  await expect(details.getByLabel('Hints used: 1')).toBeVisible();
+  await expect(announcements).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Cell row / })).toHaveCount(0);
+
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Rules — Classic')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(button(page, 'Close menu')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(button(page, 'Exit')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Close menu')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Resume')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(pause).toHaveCount(0);
+  await expect(page.getByTestId('puzzle-board')).toBeVisible();
+  await button(page, 'Menu').click();
+  await button(page, 'Restart').click();
+  const restart = page.getByRole('dialog', { name: 'Restart this puzzle?' });
+  await expect(restart).toHaveAttribute('aria-modal', 'true');
+  await button(page, 'Cancel restart').click();
+  await expect(restart).toHaveCount(0);
+  await expect(button(page, 'Resume')).toBeFocused();
+});
+
 test('returning from the background keeps the board hidden until the player resumes', async ({ page }) => {
   await button(page, 'Start puzzle').click();
   const grid = page.getByTestId('puzzle-board');
@@ -161,6 +205,8 @@ test('returning from the background keeps the board hidden until the player resu
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await expect(button(page, 'Resume Game')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Welcome Back!', exact: true })).toBeVisible();
+  await expect(button(page, 'Resume Game')).toBeFocused();
   await expect(grid).toBeHidden();
   await page.keyboard.press('6');
   await button(page, 'Resume Game').click();
