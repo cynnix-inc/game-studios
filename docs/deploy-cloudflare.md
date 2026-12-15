@@ -61,9 +61,10 @@ Resend usage is shared across the team's domains. Check the Usage page and
 quota warnings before any increase in traffic. Keep paid overages off.
 
 For a website-only promotion, test and upload the same archive to both Pages
-projects. Check the custom domains as described below. A push to main that
-includes Supabase paths can independently publish migrations and functions.
-Keep that separate from reconciling previously released changes.
+projects. Check the custom domains as described below. Promote through a
+pull request with green CI and squash it into main. Backend releases require
+a separate manual run of **Deploy Supabase manually** from main with the
+intended environment selected. Leave it alone for website and template edits.
 
 ## Deploying
 
