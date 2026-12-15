@@ -242,17 +242,17 @@ export function UltimateAuthModal({
                     Check your email
                   </MakeText>
                   <MakeText tone="secondary" style={{ fontSize: 16, lineHeight: 24, textAlign: 'center' }}>
-                    We sent a sign-in link to <MakeText weight="semibold">{email.trim()}</MakeText>
+                    Look for a sign-in link at <MakeText weight="semibold">{email.trim()}</MakeText>
                   </MakeText>
                   <MakeText tone="muted" style={{ fontSize: 14, lineHeight: 21, textAlign: 'center' }}>
-                    Open the link on this device to finish signing in.
+                    Open the link on this device. If it doesn’t arrive, check spam or try Google.
                   </MakeText>
                 </View>
 
                 <View style={{ alignSelf: 'stretch', gap: providerGap }}>
                   <MakeButton
-                    accessibilityLabel="Use a different email"
-                    title="Use a different email"
+                    accessibilityLabel="Back to sign-in options"
+                    title="Back to sign-in options"
                     variant="secondary"
                     elevation="flat"
                     radius={12}
@@ -391,7 +391,7 @@ export function UltimateAuthModal({
                     borderColor: makeTheme.feedback.errorBorder,
                   }}
                 >
-                  <MakeText style={{ fontSize: 14, lineHeight: 21, color: makeTheme.feedback.errorText }}>{error}</MakeText>
+                  <MakeText accessibilityRole="alert" style={{ fontSize: 14, lineHeight: 21, color: makeTheme.feedback.errorText }}>{error}</MakeText>
                 </View>
               ) : null}
 

@@ -21,6 +21,14 @@ describe('toPlayerFacingAuthError', () => {
     expect(msg).not.toContain('.env');
   });
 
+  test('explains email delivery limits without exposing provider details', () => {
+    const error = Object.assign(new Error('Provider blocked the request'), { code: 'over_email_send_rate_limit' });
+    expect(toPlayerFacingAuthError(error)).toBe('Too many sign-in emails. Try Google or request a link later.');
+    expect(toPlayerFacingAuthError(new Error('Email address not authorized'))).toBe(
+      'We can’t send a link to this address. Check it or try Google.',
+    );
+  });
+
   test('keeps genuine auth failures informative', () => {
     expect(toPlayerFacingAuthError(new Error('Invalid login credentials'))).toBe('Invalid login credentials');
     expect(toPlayerFacingAuthError(new Error('Network request failed'))).toBe('Network request failed');

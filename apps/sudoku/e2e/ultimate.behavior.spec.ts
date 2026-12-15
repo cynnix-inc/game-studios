@@ -26,6 +26,34 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(page.getByText('Welcome to Ultimate Sudoku', { exact: true })).toHaveCount(0);
   });
 
+  test('email sign-in offers a way back to Google after acceptance or a delivery limit', async ({ page, baseURL }) => {
+    if (!['localhost', '127.0.0.1'].includes(new URL(baseURL!).hostname)) throw new Error('Local test only');
+    await page.setViewportSize({ width: 375, height: 667 });
+    const account = 'player@example.invalid';
+    let requests = 0;
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname === '/auth/v1/otp') requests++;
+    });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await gotoMenu(page);
+    await button('Sign In').click();
+    await page.getByLabel('Email', { exact: true }).fill(account);
+    await button('Send sign-in link').click();
+    await expect(page.getByText('Check your email', { exact: true })).toBeVisible();
+    await expect(page.getByText(/check spam or try Google/)).toBeVisible();
+    await button('Back to sign-in options').click();
+    await expect(button('Sign in with Google')).toBeEnabled();
+    await expect(page.getByLabel('Email', { exact: true })).toHaveValue(account);
+    expect(requests).toBe(1);
+    await page.getByLabel('Email', { exact: true }).fill('limited@example.invalid');
+    await button('Send sign-in link').click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Too many sign-in emails' })).toBeVisible();
+    await expect(button('Sign in with Google')).toBeInViewport();
+    await expect(button('Sign in with Google')).toBeEnabled();
+    await expect(page.getByText('Check your email', { exact: true })).toHaveCount(0);
+    expect(requests).toBe(2);
+  });
+
   test('game menu opens and closes (Menu button + overlay)', async ({ page }) => {
     await gotoMenu(page);
 

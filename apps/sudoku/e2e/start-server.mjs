@@ -127,10 +127,30 @@ function startMockServer() {
     // Minimal CORS for fetch in the exported web bundle.
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS');
-    res.setHeader('access-control-allow-headers', 'content-type,authorization,apikey,x-request-id');
+    res.setHeader('access-control-allow-headers', 'content-type,authorization,apikey,x-request-id,x-client-info,x-supabase-api-version');
     if (req.method === 'OPTIONS') {
       res.statusCode = 204;
       res.end();
+      return;
+    }
+
+    // Exercise the SDK and its redirect without delivering mail or sharing state between tests.
+    if (req.method === 'POST' && u.pathname === '/auth/v1/otp') {
+      let body = '';
+      req.setEncoding('utf8');
+      req.on('data', (part) => { body += part; });
+      req.on('end', () => {
+        let email;
+        try { email = JSON.parse(body).email; } catch { return json(res, 400, { msg: 'Invalid request' }); }
+        if (u.searchParams.get('redirect_to') !== `http://127.0.0.1:${PORT_WEB}`) {
+          return json(res, 400, { msg: 'Unexpected redirect' });
+        }
+        if (email === 'player@example.invalid') return json(res, 200, {});
+        if (email === 'limited@example.invalid') {
+          return json(res, 429, { code: 'over_email_send_rate_limit', msg: 'Email rate limit exceeded' });
+        }
+        return json(res, 400, { msg: 'Unexpected test address' });
+      });
       return;
     }
 

@@ -17,6 +17,13 @@ const CONFIGURATION_ERROR_PATTERNS: readonly RegExp[] = [
 export function toPlayerFacingAuthError(e: unknown): string {
   const raw = e instanceof Error ? e.message : e == null ? '' : String(e);
   if (CONFIGURATION_ERROR_PATTERNS.some((p) => p.test(raw))) return SIGN_IN_UNAVAILABLE_MESSAGE;
+  const code = e && typeof e === 'object' && 'code' in e ? e.code : undefined;
+  if (code === 'over_email_send_rate_limit' || /email rate limit exceeded/i.test(raw)) {
+    return 'Too many sign-in emails. Try Google or request a link later.';
+  }
+  if (code === 'email_address_not_authorized' || /email address not authorized/i.test(raw)) {
+    return 'We can’t send a link to this address. Check it or try Google.';
+  }
   // Genuine auth failures (wrong account, network) stay informative; guard against blank text.
   if (!raw.trim()) return SIGN_IN_GENERIC_ERROR_MESSAGE;
   return raw;
