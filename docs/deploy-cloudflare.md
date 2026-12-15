@@ -51,7 +51,19 @@ Edit `supabase/templates/render.mjs`, then run `node supabase/templates/render.m
 Run it with `--check` to check for drift in the generated bodies and subjects.
 In Supabase Authentication → Email → Templates, apply each HTML body with its
 subject from `subjects.json`. Publishing the web build alone does not update
-the hosted templates. Leave the notification switches at their existing values.
+the hosted templates. Enable only email address changed, sign-in method linked
+and sign-in method removed. Verify each saved template and switch in a new tab.
+
+Ultimate Sudoku is published by Cynnix Studios. Account mail comes from
+`sudoku@cynnixstudios.com`. Cloudflare forwards replies and
+`support@cynnixstudios.com` to the same inbox as the studio privacy address.
+Resend usage is shared across the team's domains. Check the Usage page and
+quota warnings before any increase in traffic. Keep paid overages off.
+
+For a website-only promotion, test and upload the same archive to both Pages
+projects. Check the custom domains as described below. A push to main that
+includes Supabase paths can independently publish migrations and functions.
+Keep that separate from reconciling previously released changes.
 
 ## Deploying
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Gamepad2, Grid3x3, Image as Picture, Palette, Volume2 } from 'lucide-react-native';
 
 import { MakeButton } from '../../components/make/MakeButton';
@@ -241,6 +241,24 @@ export function UltimateSettingsScreen({ onBack, onGuide, onAccount }: { onBack:
             <Cloud size={18} color={theme.text.secondary} />
             <MakeText tone="secondary" style={{ flex: 1 }}>Settings sync</MakeText>
             <MakeText tone="secondary" style={{ fontSize: 14 }}>{cloudSyncRowValue({ status: syncStatus, lastSyncAtMs, nowMs })}</MakeText>
+          </View>
+          <View style={{ alignItems: 'center', paddingBottom: 18 }}>
+            <MakeText tone="secondary" style={{ textAlign: 'center', fontSize: 14 }}>
+              Ultimate Sudoku by Cynnix Studios
+            </MakeText>
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="Email Cynnix Studios support at support@cynnixstudios.com"
+              onPress={() => {
+                void Linking.openURL('mailto:support@cynnixstudios.com?subject=Ultimate%20Sudoku')
+                  .catch(() => Alert.alert('Contact Cynnix Studios', 'Email support@cynnixstudios.com'));
+              }}
+              style={{ minHeight: 44, justifyContent: 'center' }}
+            >
+              <MakeText weight="medium" style={{ fontSize: 15, textDecorationLine: 'underline' }}>
+                support@cynnixstudios.com
+              </MakeText>
+            </Pressable>
           </View>
         </View>
       </ScrollView>

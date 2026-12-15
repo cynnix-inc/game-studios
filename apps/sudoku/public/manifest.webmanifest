@@ -1,7 +1,7 @@
 {
   "name": "Ultimate Sudoku",
   "short_name": "Sudoku",
-  "description": "Free daily Sudoku puzzles and unlimited free play — no ads, works offline.",
+  "description": "Ultimate Sudoku by Cynnix Studios. Free daily puzzles and unlimited free play, with offline support and no ads.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
