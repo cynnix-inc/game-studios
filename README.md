@@ -132,11 +132,12 @@ Note: the CI web export uses **safe dummy** `EXPO_PUBLIC_SUPABASE_*` values for 
 
 ### CD: Supabase deploy (staging/prod)
 
-Workflow: `.github/workflows/supabase-deploy.yml`
-
-- Push to `dev` deploys to **GitHub Environment** `staging`
-- Push to `main` deploys to **GitHub Environment** `production`
-- Deploy runs only when `supabase/**` changes.
+Use **Actions → Deploy Supabase manually → Run workflow** only for an approved
+backend release. Select `main` as the source and explicitly choose the target
+GitHub environment. Both targets use the reviewed code on `main`. Check the
+destination project first because the two sites can share one backend.
+The workflow in `.github/workflows/supabase-manual.yml` ignores other branches.
+Website uploads and hosted email template edits are separate operations.
 
 #### Required GitHub Environment secrets
 
@@ -150,13 +151,12 @@ The deploy workflow runs:
 - `supabase db push` (migrations under `supabase/migrations/`)
 - `supabase functions deploy` (Edge Functions under `supabase/functions/`)
 
-### GitHub branch protection (recommended)
+### Promoting changes to main
 
-In GitHub repo settings, enable branch protection for **both** `dev` and `main`:
-- Require a pull request before merging
-- Require status checks to pass before merging (CI workflow)
-- Require linear history (optional but recommended)
-- Disallow force pushes
+Open a pull request against `main`, resolve conversations, keep the branch
+up to date, and wait for the required `ci` check. Use **Squash and merge**.
+These rules include administrators. A second reviewer is optional on `main`.
+Keep CI enabled on release commits. Never force-push a release branch.
 
 ### Web deploy settings (staging/prod)
 
