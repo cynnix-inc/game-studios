@@ -20,5 +20,13 @@
 /manifest.webmanifest
   Cache-Control: no-cache
 
+/confirm
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  Cache-Control: no-store
+
+/confirm.js
+  Cache-Control: no-cache
+
 /*
   X-Content-Type-Options: nosniff

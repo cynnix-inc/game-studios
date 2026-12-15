@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+    <title>Sign in · Ultimate Sudoku</title>
+    <script src="/confirm.js" defer></script>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; display: grid; place-items: center; min-height: 100vh; min-height: 100svh;
+        font: 1rem/1.55 system-ui, sans-serif; color: #203e43; background: linear-gradient(#fff1d8, #fdfbf6 55%, #e4f1eb); }
+      main { width: min(100%, 25rem); padding: 2rem 1.5rem; text-align: center; }
+      .sun { width: 4rem; height: 2rem; margin: auto; border-radius: 4rem 4rem 0 0;
+        background: #e99b58; border-bottom: 3px solid #326862; }
+      h1 { font: 2rem/1.2 Georgia, serif; margin: 1.25rem 0; }
+      p { margin: 1rem 0 1.75rem; }
+      button, a { color: #195950; font: inherit; }
+      button { width: 100%; padding: .9rem; border: 0; border-radius: 1rem;
+        cursor: pointer; background: #195950; color: white; font-weight: 650; }
+      button:focus-visible, a:focus-visible { outline: 3px solid #8d4b15; outline-offset: 4px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="sun" aria-hidden="true"></div>
+      <h1>Ultimate Sudoku</h1>
+      <p id="message">Open the latest link from your email to sign in. If it no longer works, request a new link.</p>
+      <button type="button" hidden>Continue to Sudoku</button>
+      <a href="/">Back to the game</a>
+      <noscript><p>Enable JavaScript to sign in.</p></noscript>
+    </main>
+  </body>
+</html>

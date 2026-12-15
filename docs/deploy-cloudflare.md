@@ -38,6 +38,19 @@ Ordinary exports reuse those packs, extend the shared Daily archive and rebuild 
 
 Players’ browsers handle ongoing replenishment independently. Below 15 unseen boards in a mode and difficulty, one background worker aims to bring the total back to 40. It pauses in hidden tabs. Offline generation requires the cached worker and, for Classic, the exclusion list. If no new board is ready, the game offers a previously played board at the requested level.
 
+## Email sign-in
+
+The hosted Supabase project serves both sites. The **Confirm sign up** and
+**Magic link or OTP** bodies in `supabase/templates/` select the confirmation
+page for staging only. Keep `/confirm` and `/confirm.js` available when rolling
+back, or restore the fallback email bodies first. A preview must never redeem
+the one-time link. Only **Continue to Sudoku** does that.
+
+Before enabling this for production, verify both paths on the production host.
+Then extend both templates to that exact origin and use the corresponding fixed
+host in the link. Test a signup and a returning sign-in from a real inbox.
+Keep Resend link tracking disabled. The sending-only key belongs in Supabase SMTP.
+
 ## Deploying
 
 From the repo root:

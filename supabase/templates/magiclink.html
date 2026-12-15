@@ -1,0 +1,11 @@
+{{ if or (eq .RedirectTo "https://stage.sudoku.cynnix.com") (eq .RedirectTo "https://stage.sudoku.cynnix.com/") }}
+<h2>Sign in to Ultimate Sudoku</h2>
+<p>Open the link, then choose <strong>Continue to Sudoku</strong> to finish signing in.</p>
+<p><a href="https://stage.sudoku.cynnix.com/confirm#magiclink-{{ .TokenHash }}">Open Ultimate Sudoku</a></p>
+<p>This link works once. If you didn’t request it, you can ignore this email.</p>
+{{ else }}
+<h2>Your sign-in link</h2>
+
+<p>Follow the link below to sign in. This link expires shortly and can only be used once.</p>
+<p><a href="{{ .ConfirmationURL }}">Sign in</a></p>
+{{ end }}
