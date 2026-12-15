@@ -12,6 +12,7 @@ import {
   type MinimalStorage,
 } from './installHintState';
 import { getPwaInstallSnapshot, promptInstall, subscribePwaInstall, type PwaInstallSnapshot } from './pwaWebRuntime';
+import { type as typeScale } from '../../../theme/tokens';
 
 function webLocalStorage(): MinimalStorage | null {
   if (Platform.OS !== 'web') return null;
@@ -87,10 +88,10 @@ export function PwaInstallHint({ enabled = true }: { enabled?: boolean }) {
       >
         <Download width={18} height={18} color={makeTheme.accent} />
         <View style={{ flex: 1 }}>
-          <MakeText weight="semibold" style={{ fontSize: 14 }}>
+          <MakeText style={[typeScale.callout, { fontWeight: '600' }]}>
             Install this game
           </MakeText>
-          <MakeText tone="muted" style={{ fontSize: 12 }}>
+          <MakeText tone="secondary" style={typeScale.footnote}>
             Adds it to your home screen. Plays offline.
           </MakeText>
         </View>
@@ -98,11 +99,9 @@ export function PwaInstallHint({ enabled = true }: { enabled?: boolean }) {
           title="Install"
           accessibilityLabel="Install this game"
           variant="primary"
-          elevation="flat"
-          radius={10}
           onPress={() => void install()}
           contentStyle={{ height: 36, paddingHorizontal: 14, paddingVertical: 0 }}
-          titleStyle={{ fontSize: 13 }}
+          titleStyle={typeScale.footnote}
         />
         <Pressable
           accessibilityRole="button"

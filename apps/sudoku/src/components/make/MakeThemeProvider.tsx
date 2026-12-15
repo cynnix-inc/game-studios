@@ -153,6 +153,18 @@ export function MakeThemeProvider({ children }: { children: React.ReactNode }) {
   const resolvedThemeType = resolveThemeType({ selected: themeType, system });
   const theme = makeThemes[resolvedThemeType];
 
+  // Web: the page-wide keyboard focus ring (+html.tsx) takes the theme's focus-ring colour, and the
+  // document ground matches the app ground so overscroll never shows a different colour.
+  React.useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    try {
+      document.documentElement.style.setProperty('--us-focus-ring', theme.focusRing);
+      document.body.style.backgroundColor = theme.bg;
+    } catch {
+      // ignore: cosmetic only
+    }
+  }, [theme]);
+
   const value = React.useMemo<MakeThemeContextValue>(
     () => ({ themeType, resolvedThemeType, theme, setThemeType, reducedMotion }),
     [themeType, resolvedThemeType, theme, setThemeType, reducedMotion],

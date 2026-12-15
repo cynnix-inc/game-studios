@@ -72,7 +72,7 @@ async function device(browser: Browser, baseURL: string, accounts: Map<string, R
   }, session(first));
   const page = await context.newPage();
   await page.goto('/');
-  await expect(button(page, email(first))).toBeVisible();
+  await expect(button(page, 'Profile, ' + email(first))).toBeVisible();
   return {
     context, page,
     refusedLogouts: () => refusedLogouts,
@@ -85,8 +85,8 @@ async function device(browser: Browser, baseURL: string, accounts: Map<string, R
 }
 
 async function leave(page: Page) {
-  await button(page, 'Menu').click();
-  await button(page, 'Exit').click();
+  await button(page, 'Pause game').click();
+  await button(page, 'Save and go Home').click();
   await expect(button(page, 'Saved games')).toBeVisible();
 }
 
@@ -147,9 +147,9 @@ async function checkSharedResult(page: Page) {
 async function checkAccountResult(browser: Browser, baseURL: string, accounts: Map<string, Record<string, Slot>>) {
   const fresh = await device(browser, baseURL, accounts, false);
   try {
-    await button(fresh.page, email(first)).click();
+    await button(fresh.page, 'Profile, ' + email(first)).click();
     await expect(fresh.page.getByText('Saved to account')).toBeVisible();
-    await button(fresh.page, 'Back').click();
+    await button(fresh.page, 'Back to Home').click();
     await checkSharedResult(fresh.page);
   } finally {
     await fresh.context.close();
@@ -168,14 +168,14 @@ test('two offline completions of the same run count once after both devices sync
       copy.disconnect();
       await finishSharedRun(copy.page);
       await expect(copy.page.getByText('First recorded time')).toBeVisible();
-      await button(copy.page, 'Exit to Menu').click();
-      await button(copy.page, email(first)).click();
+      await button(copy.page, 'Home').click();
+      await button(copy.page, 'Profile, ' + email(first)).click();
       await expect(copy.page.getByText('Account save unavailable')).toBeVisible();
     }
     for (const copy of copies) {
       await copy.reconnect();
       await expect(copy.page.getByText('Saved to account')).toBeVisible();
-      await button(copy.page, 'Back').click();
+      await button(copy.page, 'Back to Home').click();
       await checkSharedResult(copy.page);
     }
     await checkAccountResult(browser, baseURL!, accounts);
@@ -204,10 +204,10 @@ for (const slot of ['stats', 'personal_bests_v1']) {
       const warning = page.getByTestId('record-save-warning');
       const retry = page.getByTestId('retry-record-save');
       await expect(warning).toBeVisible();
-      await button(page, 'Exit to Menu').click();
-      await button(page, email(first)).click();
+      await button(page, 'Home').click();
+      await button(page, 'Profile, ' + email(first)).click();
       await expect(warning).toBeVisible();
-      await button(page, 'Sign Out').click();
+      await button(page, 'Sign out').click();
       await expect(button(page, 'Sign out anyway')).toBeVisible();
       await expect(page.getByText('Saved to account')).toHaveCount(0);
       await button(page, 'Cancel').click();
@@ -218,7 +218,7 @@ for (const slot of ['stats', 'personal_bests_v1']) {
       await expect(warning).toHaveCount(0);
       await expect(page.getByText('Saved to account')).toBeVisible();
       await page.reload();
-      await expect(button(page, email(first))).toBeVisible();
+      await expect(button(page, 'Profile, ' + email(first))).toBeVisible();
       await checkSharedResult(page);
       await checkAccountResult(browser, baseURL!, accounts);
     } finally {
@@ -238,8 +238,8 @@ test('offline phone and desktop keep two playable Killer copies without touching
   try {
     await button(a, 'New Game').click();
     await button(a, 'Change puzzle type').click();
-    await button(a, 'Play Killer Sudoku').click();
-    await button(a, 'Ultimate').click();
+    await button(a, 'Choose Killer Sudoku').click();
+    await button(a, 'Ultimate, level 6 of 6').click();
     await button(a, 'Start puzzle').click();
     await expect(cells(a)).toHaveCount(81);
     await button(a, 'Notes off').click();
@@ -255,8 +255,8 @@ test('offline phone and desktop keep two playable Killer copies without touching
     const phoneId = killer()!.head.deviceId;
     await button(a, 'New Game').click();
     await button(a, 'Change puzzle type').click();
-    await button(a, 'Play Classic Sudoku').click();
-    await button(a, 'Novice').click();
+    await button(a, 'Choose Classic Sudoku').click();
+    await button(a, 'Novice, level 1 of 6').click();
     await button(a, 'Start puzzle').click();
     await expect(cells(a)).toHaveCount(81);
     await leave(a);
@@ -312,26 +312,26 @@ test('failed account saves warn before sign-out and stay separate on the same de
     await button(page, 'Start puzzle').click();
     await expect(cells(page)).toHaveCount(81);
     await leave(page);
-    await button(page, email(first)).click();
+    await button(page, 'Profile, ' + email(first)).click();
     await expect(page.getByText('Account save unavailable')).toBeVisible();
-    await button(page, 'Sign Out').click();
+    await button(page, 'Sign out').click();
     await expect(button(page, 'Sign out anyway')).toBeVisible();
     await button(page, 'Cancel').click();
-    await button(page, 'Sign Out').click();
+    await button(page, 'Sign out').click();
     await button(page, 'Retry').last().click();
     await expect(button(page, 'Sign out anyway')).toBeEnabled();
     await phone.reconnect();
     await expect(page.getByText('Saved to account')).toBeVisible();
     await button(page, 'Sign out anyway').click();
-    await expect(button(page, 'Sign In')).toBeVisible();
+    await expect(button(page, 'Sign in')).toBeVisible();
     await page.evaluate((value) => localStorage.setItem('sb-127-auth-token', JSON.stringify(value)), session(second));
     await page.reload();
-    await expect(button(page, email(second))).toBeVisible();
+    await expect(button(page, 'Profile, ' + email(second))).toBeVisible();
     await expect(button(page, 'Continue')).toHaveCount(0);
     expect(Object.keys(accounts.get(second)!).filter((slot) => slot.startsWith('free:'))).toEqual([]);
     await page.evaluate((value) => localStorage.setItem('sb-127-auth-token', JSON.stringify(value)), session(first));
     await page.reload();
-    await expect(button(page, email(first))).toBeVisible();
+    await expect(button(page, 'Profile, ' + email(first))).toBeVisible();
     await expect(button(page, 'Continue')).toBeVisible();
   } finally {
     await phone.context.close();
@@ -350,21 +350,21 @@ test('explicit offline sign-out clears this session across reload and preserves 
     await expect(cells(page)).toHaveCount(81);
     await enterNote(page, '4');
     await leave(page);
-    await button(page, email(first)).click();
+    await button(page, 'Profile, ' + email(first)).click();
     await expect(page.getByText('Account save unavailable')).toBeVisible();
-    await button(page, 'Sign Out').click();
+    await button(page, 'Sign out').click();
     await button(page, 'Sign out anyway').click();
-    await expect(button(page, 'Sign In')).toBeVisible({ timeout: 25000 });
+    await expect(button(page, 'Sign in')).toBeVisible({ timeout: 25000 });
     expect(phone.refusedLogouts()).toBeGreaterThan(0);
     await page.reload();
-    await expect(button(page, 'Sign In')).toBeVisible();
+    await expect(button(page, 'Sign in')).toBeVisible();
     await expect(button(page, 'Continue')).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('sb-127-auth-token') === null)).toBe(true);
     expect(await page.evaluate(() => localStorage.getItem('sb-unrelated-auth-token'))).toBe('synthetic-other-project');
     await phone.reconnect();
     await page.evaluate((value) => localStorage.setItem('sb-127-auth-token', JSON.stringify(value)), session(first));
     await page.reload();
-    await expect(button(page, email(first))).toBeVisible();
+    await expect(button(page, 'Profile, ' + email(first))).toBeVisible();
     await button(page, 'Continue').click();
     await expect(page.getByRole('button', { name: /notes 4/ })).toHaveCount(1);
     await expect.poll(() => accounts.get(first)?.['free:classic']?.revision).toBeGreaterThan(0);

@@ -1,10 +1,14 @@
 import React from 'react';
 import { Image, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
-import { Award, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Medal, Mountain } from 'lucide-react-native';
+import { Award, GraduationCap, Medal, Mountain } from 'lucide-react-native';
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 
 import { MakeButton } from '../../components/make/MakeButton';
-import { MakeScreen } from '../../components/make/MakeScreen';
+import { LIST_GROUP_GAP, MakeListGroup, MakeListRow } from '../../components/make/MakeList';
+import { MakeNotice } from '../../components/make/MakeIndicators';
+import { MakeScreen, screenGutter } from '../../components/make/MakeScreen';
+import { MakeScreenHeader } from '../../components/make/MakeScreenHeader';
+import { MakeSegmentedControl } from '../../components/make/MakeSegmentedControl';
 import { MakeSwitch } from '../../components/make/MakeSwitch';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
@@ -24,7 +28,7 @@ import { AwardsScreen } from './progress/AwardsScreen';
 import { sceneArt } from '../components/sceneArt';
 import { JourneyScreen } from './progress/JourneyScreen';
 import { useWeeklyProgress, WeeklyScreen } from './progress/WeeklyScreen';
-import { FreePlayRow } from './VariantSelectScreen';
+import { radius, space, type as typeScale } from '../../theme/tokens';
 import { formatElapsedSecondsMMSS } from './game/formatTime';
 import { variantShortLabel } from './menuModel';
 
@@ -58,69 +62,51 @@ function difficultyLabel(difficulty: string) {
 }
 
 function ModeFilter({ mode, onChange }: { mode: Mode; onChange: (value: Mode) => void }) {
-  const { theme } = useMakeTheme();
   return (
-    <View style={{ flexDirection: 'row', gap: 4, marginVertical: 12 }}>
-      {(Object.keys(modes) as Mode[]).map((key) => {
-        const selected = key === mode;
-        return (
-          <Pressable
-            key={key}
-            accessibilityRole="button"
-            accessibilityState={{ selected }}
-            {...(Platform.OS === 'web' ? { 'aria-pressed': selected } : null)}
-            onPress={() => onChange(key)}
-            style={({ pressed }) => ({
-              flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center',
-              borderBottomWidth: selected ? 2 : 1, borderColor: selected ? theme.accent : theme.card.border,
-              backgroundColor: pressed ? theme.card.hoverBackground : 'transparent',
-            })}
-          >
-            <MakeText weight={selected ? 'bold' : 'medium'} tone={selected ? 'primary' : 'secondary'} style={{ fontSize: 15 }}>
-              {modes[key]}
-            </MakeText>
-          </Pressable>
-        );
-      })}
-    </View>
+    <MakeSegmentedControl
+      accessibilityLabel="Puzzle type"
+      value={mode}
+      onChange={onChange}
+      options={(Object.keys(modes) as Mode[]).map((key) => ({ value: key, label: modes[key] }))}
+    />
   );
 }
 
 function Detail({ label, value, subtitle }: { label: string; value: string; subtitle?: string }) {
+  const { theme } = useMakeTheme();
   return (
     <View
       accessible
       accessibilityLabel={[label, subtitle, value].filter(Boolean).join(', ')}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 7 }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: space[3], paddingVertical: space[2] }}
     >
       <View style={{ flex: 1, gap: 2 }}>
-        <MakeText style={{ fontSize: 15 }}>{label}</MakeText>
-        {subtitle ? <MakeText tone="secondary" style={{ fontSize: 13 }}>{subtitle}</MakeText> : null}
+        <MakeText style={[typeScale.body, { color: theme.text.primary }]}>{label}</MakeText>
+        {subtitle ? <MakeText style={[typeScale.footnote, { color: theme.text.secondary }]}>{subtitle}</MakeText> : null}
       </View>
-      <MakeText weight="semibold" style={{ fontSize: 16, fontVariant: ['tabular-nums'] }}>{value}</MakeText>
+      <MakeText style={[typeScale.headline, { color: theme.text.primary, fontVariant: ['tabular-nums'] }]}>{value}</MakeText>
     </View>
   );
 }
 
+/** A row that opens in place: its chevron points down (up when open), per the list-row rule. */
 function Disclosure({ title, summary, children }: { title: string; summary?: string; children: React.ReactNode }) {
-  const { theme } = useMakeTheme();
   const [open, setOpen] = React.useState(false);
-  const Icon = open ? ChevronDown : ChevronRight;
   return (
     <>
-      <FreePlayRow
-        minHeight={54}
-        accessibilityLabel={title}
-        accessibilityHint={summary}
-        accessibilityState={{ expanded: open }}
-        {...(Platform.OS === 'web' ? { 'aria-expanded': open } : null)}
-        onPress={() => setOpen(!open)}
-      >
-        <MakeText weight="semibold" style={{ flex: 1, fontSize: 16 }}>{title}</MakeText>
-        {summary ? <MakeText tone="secondary" style={{ fontSize: 14 }}>{summary}</MakeText> : null}
-        <Icon size={18} color={theme.text.secondary} />
-      </FreePlayRow>
-      {open ? <View style={{ paddingBottom: 14 }}>{children}</View> : null}
+      <MakeListGroup flat>
+        <MakeListRow
+          title={title}
+          value={summary}
+          chevron={open ? 'up' : 'down'}
+          accessibilityLabel={title}
+          accessibilityHint={summary}
+          accessibilityState={{ expanded: open }}
+          {...(Platform.OS === 'web' ? { 'aria-expanded': open } : null)}
+          onPress={() => setOpen(!open)}
+        />
+      </MakeListGroup>
+      {open ? <View style={{ paddingVertical: space[2] }}>{children}</View> : null}
     </>
   );
 }
@@ -129,9 +115,9 @@ function PersonalBests({ records, account }: { records: PersonalBest[]; account:
   const { theme } = useMakeTheme();
   const [showAll, setShowAll] = React.useState(false);
   return (
-    <View style={{ paddingTop: 20, paddingBottom: 16, borderTopWidth: 1, borderColor: theme.card.border }}>
-      <MakeText accessibilityRole="header" weight="bold" style={{ fontSize: 20 }}>Personal bests</MakeText>
-      <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 20, marginVertical: 6 }}>
+    <View style={{ paddingTop: LIST_GROUP_GAP, paddingBottom: space[2], gap: space[2] }}>
+      <MakeText accessibilityRole="header" style={[typeScale.title3, { color: theme.text.primary }]}>Personal bests</MakeText>
+      <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
         {account ? records.length ? 'Your fastest timed solves, excluding Zen and replays.' : 'Finish a new timed puzzle to set a record.'
           : records.length
           ? 'Fastest times on this device, excluding Zen and replays.'
@@ -146,17 +132,13 @@ function PersonalBests({ records, account }: { records: PersonalBest[]; account:
         />
       ))}
       {records.length > 2 ? (
-        <Pressable
-          accessibilityRole="button"
+        <MakeButton
+          variant="text"
+          title={showAll ? 'Show fewer' : 'Show all ' + records.length + ' records'}
           accessibilityState={{ expanded: showAll }}
           {...(Platform.OS === 'web' ? { 'aria-expanded': showAll } : null)}
           onPress={() => setShowAll(!showAll)}
-          style={{ minHeight: 44, justifyContent: 'center' }}
-        >
-          <MakeText weight="semibold" style={{ fontSize: 15, color: theme.accent }}>
-            {showAll ? 'Show fewer' : 'Show all ' + records.length + ' records'}
-          </MakeText>
-        </Pressable>
+        />
       ) : null}
     </View>
   );
@@ -210,45 +192,34 @@ export function UltimateStatsScreen({
   return (
     <MakeScreen scroll={false} style={{ padding: 0 }}>
       <ScrollView contentContainerStyle={{
-        paddingHorizontal: width < 375 ? 16 : 24, paddingVertical: height < 740 ? 12 : 24, alignItems: 'center',
+        paddingHorizontal: screenGutter(width), paddingTop: height < 740 ? space[1] : space[3], paddingBottom: space[10], alignItems: 'center',
       }}>
         <View style={{ width: '100%', maxWidth: 520 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <MakeButton
-              title="" variant="ghost" elevation="flat" accessibilityLabel="Back"
-              leftIcon={<ChevronLeft size={22} color={theme.text.primary} />}
-              contentStyle={{ minHeight: 46, minWidth: 46 }}
-              onPress={onBack}
-            />
-            <MakeText accessibilityRole="header" weight="semibold" style={{ flex: 1, fontSize: 18, textAlign: 'center' }}>
-              Your Stats
-            </MakeText>
-            <View style={{ width: 46 }} />
-          </View>
+          <MakeScreenHeader title="Progress" centered onBack={onBack} backLabel="Back to Home" />
           <Image source={sceneArt['first-light']} resizeMode="cover" accessible={false}
-            style={{ width: '100%', height: Math.max(80, Math.min(170, height * 0.17)), marginTop: 8, borderRadius: 18 }} />
+            style={{ width: '100%', height: Math.max(80, Math.min(170, height * 0.17)), marginTop: space[2], marginBottom: space[3], borderRadius: radius.lg }} />
           <ModeFilter mode={mode} onChange={setMode} />
           {data && stats ? (
             <>
-              <View style={{ paddingTop: 6, paddingBottom: 14, gap: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 10 }}>
-                  <MakeText weight="bold" style={{ fontSize: 40, letterSpacing: -1, color: theme.accent }}>
+              <View style={{ paddingTop: space[5], paddingBottom: space[3], gap: space[2] }}>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: space[3] }}>
+                  <MakeText style={[typeScale.numeralXl, { color: theme.accent, fontVariant: ['tabular-nums'] }]}>
                     {stats.completedCount.toLocaleString()}
                   </MakeText>
-                  <MakeText weight="semibold" style={{ fontSize: 20 }}>
+                  <MakeText style={[typeScale.title3, { color: theme.text.primary }]}>
                     {stats.completedCount === 1 ? 'puzzle solved' : 'puzzles solved'}
                   </MakeText>
                 </View>
                 {stats.timedCompletedCount || savedFree + savedDaily ? (
-                  <MakeText tone="secondary" style={{ fontSize: 15, lineHeight: 21 }}>
+                  <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
                     {stats.timedCompletedCount
                       ? 'Average solve ' + average(stats) + '   ·   Play time ' + duration(stats.playTimeMs)
                       : 'You have a saved puzzle to finish.'}
                   </MakeText>
                 ) : null}
-                {insight ? <View style={{ gap: 4, paddingVertical: 6 }}>
-                  <MakeText weight="semibold" style={{ fontSize: 14 }}>{insight.group}</MakeText>
-                  <MakeText tone="secondary" style={{ fontSize: 15, lineHeight: 21 }}>{insight.text}</MakeText>
+                {insight ? <View style={{ gap: space[1], paddingVertical: space[2] }}>
+                  <MakeText style={[typeScale.callout, { color: theme.text.primary, fontWeight: '600' }]}>{insight.group}</MakeText>
+                  <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>{insight.text}</MakeText>
                 </View> : null}
                 {mode !== 'daily' ? (
                   <Pressable
@@ -264,44 +235,38 @@ export function UltimateStatsScreen({
                       },
                     } : null)}
                     onPress={toggleZen}
-                    style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                    style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space[2] }}
                   >
-                    <MakeText tone="secondary" style={{ flex: 1, fontSize: 15 }}>Include Zen games in totals</MakeText>
+                    <MakeText style={[typeScale.callout, { flex: 1, color: theme.text.secondary }]}>Include Zen games in totals</MakeText>
                     <MakeSwitch decorative value={includeZen} />
                   </Pressable>
                 ) : null}
               </View>
-              {!data.saved ? <View style={{ gap: 6, paddingBottom: 12 }}>
-                <MakeText accessibilityLiveRegion="polite">Progress wasn’t saved. Retry before closing the game.</MakeText>
-                <MakeButton title="Retry save" variant="secondary" onPress={() => setRetry(n => n + 1)} />
+              {!data.saved ? <View style={{ paddingBottom: space[3] }}>
+                <MakeNotice
+                  tone="error"
+                  title="Progress wasn’t saved"
+                  detail="Retry before closing the game."
+                  action={<MakeButton title="Retry save" variant="secondary" onPress={() => setRetry(n => n + 1)} />}
+                />
               </View> : null}
-              <FreePlayRow minHeight={58} accessibilityLabel="Journey" accessibilityHint={chapters + ' of 6 chapters complete'}
-                onPress={() => setPage('journey')}>
-                <Mountain size={20} color={theme.accent} />
-                <MakeText weight="semibold" style={{ flex: 1, fontSize: 16 }}>Journey</MakeText>
-                <MakeText tone="secondary" style={{ fontSize: 14 }}>{chapters} of 6</MakeText>
-                <ChevronRight size={18} color={theme.text.secondary} />
-              </FreePlayRow>
-              {onPractice ? (
-                <FreePlayRow minHeight={56} accessibilityLabel="Practice techniques" onPress={onPractice}>
-                  <BookOpen size={20} color={theme.accent} />
-                  <MakeText weight="semibold" style={{ flex: 1, fontSize: 16 }}>Practice techniques</MakeText>
-                  <ChevronRight size={18} color={theme.text.secondary} />
-                </FreePlayRow>
-              ) : null}
-              <FreePlayRow minHeight={58} accessibilityLabel="Weekly Challenges" onPress={() => setPage('weekly')}>
-                <Medal size={20} color={theme.accent} />
-                <MakeText weight="semibold" style={{ flex: 1, fontSize: 16 }}>Weekly Challenges</MakeText>
-                <MakeText tone="secondary" style={{ fontSize: 14 }}>{weekly.current.medal ?? '0 of 3'}</MakeText>
-                <ChevronRight size={18} color={theme.text.secondary} />
-              </FreePlayRow>
-              <FreePlayRow minHeight={58} accessibilityLabel="Achievements" onPress={() => setPage('awards')}>
-                <Award size={20} color={theme.accent} />
-                <MakeText weight="semibold" style={{ flex: 1, fontSize: 16 }}>Achievements</MakeText>
-                <MakeText tone="secondary" style={{ fontSize: 14 }}>{earned} of {ACHIEVEMENT_DEFS.length}</MakeText>
-                <ChevronRight size={18} color={theme.text.secondary} />
-              </FreePlayRow>
-              {available ? <MakeText tone="secondary" style={{ marginBottom: 14, fontSize: 14, lineHeight: 20 }}>
+              <View style={{ borderTopWidth: 1, borderTopColor: theme.card.border, paddingTop: space[4], gap: LIST_GROUP_GAP }}>
+                <MakeListGroup label="Learn and practise" flat>
+                  <MakeListRow icon={Mountain} title="Journey" value={chapters + ' of 6'}
+                    accessibilityLabel="Journey" accessibilityHint={chapters + ' of 6 chapters complete'}
+                    onPress={() => setPage('journey')} />
+                  {onPractice ? (
+                    <MakeListRow icon={GraduationCap} title="Practice techniques" accessibilityLabel="Practice techniques" onPress={onPractice} />
+                  ) : null}
+                </MakeListGroup>
+                <MakeListGroup label="Goals" flat>
+                  <MakeListRow icon={Medal} title="Weekly Challenges" value={weekly.current.medal ?? '0 of 3'}
+                    accessibilityLabel="Weekly Challenges" onPress={() => setPage('weekly')} />
+                  <MakeListRow icon={Award} title="Achievements" value={earned + ' of ' + ACHIEVEMENT_DEFS.length}
+                    accessibilityLabel="Achievements" onPress={() => setPage('awards')} />
+                </MakeListGroup>
+              </View>
+              {available ? <MakeText style={[typeScale.callout, { color: theme.text.secondary, marginTop: space[3] }]}>
                 {available === 1 ? 'Choose a Home scene in Settings.' : 'Choose ' + available + ' Home scenes in Settings.'}
               </MakeText> : null}
               <PersonalBests records={records} key={mode} account={profile?.mode === 'supabase'} />
@@ -327,12 +292,12 @@ export function UltimateStatsScreen({
                 <Detail label="Hints used" value={stats.hintsUsedCount.toLocaleString()} />
                 <Detail label="Mistakes" value={stats.mistakesCount.toLocaleString()} />
                 {!stats.timedCompletedCount ? <Detail label="Play time" value={stats.playTimeMs ? duration(stats.playTimeMs) : '—'} /> : null}
-                <MakeText tone="secondary" style={{ fontSize: 13, lineHeight: 18, marginTop: 8 }}>
+                <MakeText style={[typeScale.footnote, { color: theme.text.secondary, marginTop: space[2] }]}>
                   Totals sync when you’re signed in. Play time counts finished and abandoned games.
                 </MakeText>
               </Disclosure>
             </>
-          ) : <MakeText tone="secondary">Loading…</MakeText>}
+          ) : <MakeText style={[typeScale.body, { color: theme.text.secondary, paddingTop: space[4] }]}>Loading…</MakeText>}
         </View>
       </ScrollView>
     </MakeScreen>

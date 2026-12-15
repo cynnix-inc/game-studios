@@ -11,11 +11,11 @@ test('home: renders Make menu and navigates within the new screen state machine'
 
   // Today's puzzle and the archive each have one destination.
   await expect(page.getByText('Daily Challenge')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Daily Challenge' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Daily Challenge, / })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Archive' })).toBeVisible();
 
   // Only one chooser on first launch. No fake save or extra sign-in banner.
-  await expect(page.getByText('Choose a puzzle to begin.')).toBeVisible();
+  await expect(page.getByText('Choose a level or play today’s puzzle.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Saved games' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'New Game' })).toHaveText('New Game');
@@ -29,26 +29,27 @@ test('home: renders Make menu and navigates within the new screen state machine'
   // Navigation: Free Play -> difficulty -> game
   await page.getByRole('button', { name: 'New Game' }).click();
   await page.getByRole('button', { name: 'Change puzzle type' }).click();
-  await expect(page.getByText('Choose Your Puzzle')).toBeVisible();
-  await page.getByRole('button', { name: 'Classic Sudoku' }).click();
+  await expect(page.getByText('Puzzle type', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Choose Classic Sudoku', exact: true }).click();
   await expect(page.getByText('Select Difficulty')).toBeVisible();
-  await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Skilled, level 2 of 6', exact: true }).click();
   await page.getByRole('button', { name: 'Start puzzle' }).click();
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
   // Exit back to menu using in-game menu
-  await page.getByRole('button', { name: 'Menu' }).click();
-  await page.getByRole('button', { name: 'Exit' }).click();
+  await page.getByRole('button', { name: 'Pause game' }).click();
+  await page.getByRole('button', { name: 'Save and go Home', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue' })).toHaveText('Continue');
   await expect(page.getByTestId('free-play-summary')).toContainText('Classic');
-  await expect(page.getByTestId('free-play-summary')).toContainText('Skilled · 0 of');
+  await expect(page.getByTestId('free-play-summary')).toContainText('Skilled');
+  await expect(page.getByTestId('free-play-summary')).toContainText(/0 of \d+ filled/);
   await expect(page.getByRole('button', { name: 'New Game' })).toHaveText('New Game');
   await expect(page.getByRole('button', { name: 'Saved games' })).toHaveCount(0);
 
   // Navigation: Daily Challenge -> daily challenges screen (calendar button)
   await page.getByRole('button', { name: 'Archive' }).click();
-  await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to Home', exact: true })).toBeVisible();
   // The calendar is the hero now (This Week strip removed); today is pre-selected
   // so the single Play button reads 'Play today' on a fresh profile.
   await expect(page.getByRole('button', { name: 'Play today' })).toBeVisible();
@@ -56,7 +57,7 @@ test('home: renders Make menu and navigates within the new screen state machine'
   // Navigation: Leaderboard and Settings
   await page.goto('/');
   await page.getByRole('button', { name: 'Rankings' }).click();
-  await expect(page.getByText('Leaderboard', { exact: true })).toBeVisible();
+  await expect(page.getByText('Rankings', { exact: true })).toBeVisible();
 
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings' }).click();
@@ -75,10 +76,10 @@ test('home: a remembered setup starts immediately and still allows choosing anot
   await expect(page.getByRole('button', { name: 'Saved games' })).toHaveCount(0);
   await page.getByRole('button', { name: 'New Game' }).click();
   await page.getByRole('button', { name: 'Change puzzle type' }).click();
-  await expect(page.getByText('Choose Your Puzzle')).toBeVisible();
-  await page.getByRole('button', { name: 'Back' }).click();
-  await expect(page.getByText('Select Difficulty')).toBeVisible();
-  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(page.getByText('Puzzle type', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to New Game', exact: true }).click();
+  await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
   const quick = page.getByRole('button', { name: 'Play again' });
   await expect(quick).toHaveText('Play again');
   await quick.click();

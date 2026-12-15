@@ -33,7 +33,7 @@ test('forced colors keep the grid, play icons and locked digit visible', async (
     // Opting out whole cells would reintroduce the original theme instead of system colors.
     await expect(cells.first()).toHaveCSS('forced-color-adjust', 'auto');
     await expect(cells.first()).not.toHaveCSS('background-color', ink);
-    for (const name of ['Menu', 'Notes off', 'Lock mode off']) {
+    for (const name of ['Pause game', 'Notes off', 'Lock mode off']) {
       const shapes = button(name).locator('svg [stroke]:not([stroke="none"])');
       await expect(button(name).locator('svg')).toBeVisible();
       expect(await shapes.count()).toBeGreaterThan(0);

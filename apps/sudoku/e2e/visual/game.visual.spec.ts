@@ -8,11 +8,11 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
     await page.getByRole('button', { name: 'New Game' }).click();
     await page.getByRole('button', { name: 'Change puzzle type' }).click();
     // Change the type and return to the same setup.
-    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
     await expect(page.getByText('Select Difficulty')).toBeVisible();
-    await page.getByRole('button', { name: 'Novice' }).click();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
     await page.getByRole('button', { name: 'Start puzzle' }).click();
-    await expect(page.getByRole('button', { name: paused ? 'Resume Game' : 'Menu', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: paused ? 'Resume game' : 'Pause game', exact: true })).toBeVisible();
   }
 
   async function snapshotGame(page: Page, name: string) {
@@ -34,8 +34,8 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
   test('mobile.menuOpen', async ({ page }) => {
     await prepareForVisualSnapshot(page, 'mobile');
     await startGame(page);
-    await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await expect(page.getByLabel('Close menu')).toBeVisible();
+    await page.getByRole('button', { name: 'Pause game', exact: true }).click();
+    await expect(page.getByLabel('Resume game', { exact: true })).toBeVisible();
     await snapshotGame(page, 'game.menu.mobile.png');
   });
 
@@ -46,7 +46,7 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
       globalThis.__VISUAL_GAME_AUTO_RESUME_OVERLAY__ = true;
     });
     await startGame(page, true);
-    await expect(page.getByText('Welcome Back!', { exact: true })).toBeVisible();
+    await expect(page.getByText('Welcome back', { exact: true })).toBeVisible();
     await snapshotGame(page, 'game.autopause.mobile.png');
   });
 
@@ -59,8 +59,8 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
   test('tablet.menuOpen', async ({ page }) => {
     await prepareForVisualSnapshot(page, 'tablet');
     await startGame(page);
-    await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await expect(page.getByLabel('Close menu')).toBeVisible();
+    await page.getByRole('button', { name: 'Pause game', exact: true }).click();
+    await expect(page.getByLabel('Resume game', { exact: true })).toBeVisible();
     await snapshotGame(page, 'game.menu.tablet.png');
   });
 
@@ -71,7 +71,7 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
       globalThis.__VISUAL_GAME_AUTO_RESUME_OVERLAY__ = true;
     });
     await startGame(page, true);
-    await expect(page.getByText('Welcome Back!', { exact: true })).toBeVisible();
+    await expect(page.getByText('Welcome back', { exact: true })).toBeVisible();
     await snapshotGame(page, 'game.autopause.tablet.png');
   });
 
@@ -84,8 +84,8 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
   test('desktop.menuOpen', async ({ page }) => {
     await prepareForVisualSnapshot(page, 'desktop');
     await startGame(page);
-    await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await expect(page.getByLabel('Close menu')).toBeVisible();
+    await page.getByRole('button', { name: 'Pause game', exact: true }).click();
+    await expect(page.getByLabel('Resume game', { exact: true })).toBeVisible();
     await snapshotGame(page, 'game.menu.desktop.png');
   });
 
@@ -96,7 +96,7 @@ test.describe('visual: game (Ultimate Sudoku)', () => {
       globalThis.__VISUAL_GAME_AUTO_RESUME_OVERLAY__ = true;
     });
     await startGame(page, true);
-    await expect(page.getByText('Welcome Back!', { exact: true })).toBeVisible();
+    await expect(page.getByText('Welcome back', { exact: true })).toBeVisible();
     await snapshotGame(page, 'game.autopause.desktop.png');
   });
 

@@ -8,7 +8,7 @@ test.describe('visual: difficulty (Ultimate Sudoku)', () => {
     await page.getByRole('button', { name: 'New Game' }).click();
     await page.getByRole('button', { name: 'Change puzzle type' }).click();
     // Change the type and return to the same setup.
-    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
     await expect(page.getByText('Select Difficulty')).toBeVisible();
   }
 

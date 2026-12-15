@@ -11,21 +11,21 @@ test.describe('visual: leaderboard (Ultimate Sudoku)', () => {
   test('mobile', async ({ page }) => {
     await prepareForVisualSnapshot(page, 'mobile', { ultimateState: { screen: 'leaderboard' } });
     await page.goto('/');
-    await expect(page.getByText('Leaderboard', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Rankings', exact: true })).toBeVisible();
     await snap(page, 'leaderboard.mobile.png');
   });
 
   test('tablet', async ({ page }) => {
     await prepareForVisualSnapshot(page, 'tablet', { ultimateState: { screen: 'leaderboard' } });
     await page.goto('/');
-    await expect(page.getByText('Leaderboard', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Rankings', exact: true })).toBeVisible();
     await snap(page, 'leaderboard.tablet.png');
   });
 
   test('desktop', async ({ page }) => {
     await prepareForVisualSnapshot(page, 'desktop', { ultimateState: { screen: 'leaderboard' } });
     await page.goto('/');
-    await expect(page.getByText('Leaderboard', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Rankings', exact: true })).toBeVisible();
     await snap(page, 'leaderboard.desktop.png');
   });
 });

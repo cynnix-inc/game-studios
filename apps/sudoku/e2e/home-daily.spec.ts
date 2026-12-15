@@ -44,12 +44,12 @@ test('Home switches the level and action at UTC midnight and keeps yesterday’s
   });
   await page.goto('/');
   const summary = page.getByTestId('home-daily-summary');
-  await expect(summary).toHaveText('Daily · Advanced · 2-day streak · Next in 1m');
-  await expect(page.getByRole('button', { name: 'Daily solved' })).toBeInViewport({ ratio: 1 });
+  await expect(summary).toHaveText('Advanced · 2-day streak · Next puzzle in 1m');
+  await expect(page.getByRole('button', { name: /^Daily solved, / })).toBeInViewport({ ratio: 1 });
   await page.clock.fastForward(60_000);
-  await expect(summary).toHaveText('Daily · Expert · 2-day streak · Next in 24h 0m');
+  await expect(summary).toHaveText('Expert · 2-day streak · Next puzzle in 24h 0m');
   await expect(summary).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole('button', { name: 'Daily Challenge' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: /^Daily Challenge, / })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('button', { name: 'Archive' })).toBeInViewport({ ratio: 1 });
 });
 
@@ -57,10 +57,10 @@ test('Home never invents a streak for a guest or for unreadable history', async 
   await page.clock.setFixedTime(new Date('2026-12-14T11:14:00Z'));
   await page.goto('/');
   const summary = page.getByTestId('home-daily-summary');
-  await expect(summary).toHaveText('Daily · Advanced · Next in 12h 46m');
+  await expect(summary).toHaveText('Advanced · Next puzzle in 12h 46m');
   await page.evaluate(() => localStorage.setItem('cynnix.save.sudoku.daily:completion_index_v1', '{broken'));
   await page.reload();
   await expect(page.getByText('Couldn’t read Daily results.')).toBeVisible();
-  await expect(summary).toHaveText('Daily · Advanced · Next in 12h 46m');
+  await expect(summary).toHaveText('Advanced · Next puzzle in 12h 46m');
   await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
 });

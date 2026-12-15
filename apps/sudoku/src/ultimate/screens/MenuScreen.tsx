@@ -1,34 +1,35 @@
 import React from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BarChart3, CalendarDays, ChevronRight, Folder, Plus, Settings2, Trophy, User } from 'lucide-react-native';
+import { BookOpen, Folder, Play, Plus } from 'lucide-react-native';
 import type { PlayerProfile } from '@cynnix-studios/game-foundation';
 import { nowUtcDateKey } from '@cynnix-studios/sudoku-core';
 
 import { MakeButton } from '../../components/make/MakeButton';
-import { MakeScreen } from '../../components/make/MakeScreen';
+import { MakeListGroup, MakeListRow, LIST_GROUP_GAP } from '../../components/make/MakeList';
+import { MakeNotice, MakeProgressBar } from '../../components/make/MakeIndicators';
+import { MakeScreen, screenGutter } from '../../components/make/MakeScreen';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { boardVersion, subscribeToBoards } from '../../services/boardSlots';
 import { readDailyCompletionIndex } from '../../services/dailyCompletion';
 import { readLastFreePlaySetup, type LastFreePlaySetup } from '../../services/lastFreePlaySetup';
 import { readFreePlayGames, readLocalInProgressSave } from '../../services/saves';
-import { useSceneCollection } from '../../services/useSceneCollection';
+import { SCENES, useSceneCollection } from '../../services/useSceneCollection';
+import { size, space, type as typeScale } from '../../theme/tokens';
+import { HomeScenes } from '../components/HomeScenes';
+import { DailyButton, FooterNav, HomeShortcuts, SceneChip } from '../components/home/HomeParts';
 import { sceneArt } from '../components/sceneArt';
 import { Sheet } from '../components/Sheet';
 import { RecoveryList } from '../components/SaveRecovery';
 import type { UltimateScreen } from '../navigation/UltimateNavState';
-import { dailyCardStatus, dailyStreakChipValue, freePlayPreview, shouldShowSignInButton, variantShortLabel } from './menuModel';
+import {
+  dailyButtonContent, dailyCardStatus, dailyStreakChipValue, freePlayPreview, shouldShowSignInButton, variantHomeTitle, variantShortLabel,
+} from './menuModel';
 import { nextDailyCountdown } from './daily/competitionModel';
 import { useDailyDifficulties } from './daily/useDailyDifficulties';
 import { UltimateFreePlaySetupScreen } from './FreePlaySetupScreen';
 import { normalizePlayVariant } from './game/variantRules';
-
-const footer = [
-  { title: 'Progress', screen: 'stats', icon: BarChart3 },
-  { title: 'Archive', screen: 'dailyChallenges', icon: CalendarDays },
-  { title: 'Rankings', screen: 'leaderboard', icon: Trophy },
-] as const;
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 async function readHome(todayKey: string) {
@@ -59,24 +60,26 @@ async function readHome(todayKey: string) {
 }
 
 export function UltimateMenuScreen({
-  profile, nowMs, onNavigate, onShowAuth, onResumeFreePlay, onQuickStartFreePlay, onStartDailyToday, setupOpen, setupError,
+  profile, nowMs, onNavigate, onShowAuth, onGuide, onResumeFreePlay, onQuickStartFreePlay, onStartDailyToday, setupOpen, setupError,
 }: {
   profile: PlayerProfile | null;
   nowMs: number;
   onNavigate: (screen: UltimateScreen) => void;
   onShowAuth: () => void;
+  /** Opens How to play (the guide) over Home. */
+  onGuide?: () => void;
   onResumeFreePlay: (variantId: string) => void;
   onQuickStartFreePlay: (setup: LastFreePlaySetup) => void;
   onStartDailyToday: () => Promise<void>;
   setupOpen: boolean;
   setupError: string | null;
 }) {
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const wide = width >= 900 || width > height * 1.25;
   const compact = height < 740;
-  const narrow = (wide ? width / 2 : width) / fontScale < 370;
-  const { theme, resolvedThemeType } = useMakeTheme();
-  const ground = resolvedThemeType === 'default' ? '#081B21' : theme.backgroundGradient[0];
+  const gutter = wide ? space[8] : screenGutter(width);
+  const { theme } = useMakeTheme();
+  const ground = theme.bgScene;
   const { active } = useSceneCollection();
   const signedIn = profile?.mode === 'supabase';
   const todayKey = nowUtcDateKey(nowMs);
@@ -85,6 +88,7 @@ export function UltimateMenuScreen({
   const [home, setHome] = React.useState<Awaited<ReturnType<typeof readHome>> | null>(null);
   const [ready, setReady] = React.useState(false);
   const [expanded, setExpanded] = React.useState(false);
+  const [scenesOpen, setScenesOpen] = React.useState(false);
   const [pending, setPending] = React.useState(false);
   const [retry, setRetry] = React.useState(0);
   React.useEffect(() => {
@@ -100,151 +104,145 @@ export function UltimateMenuScreen({
   // At UTC rollover the previous result must not open the Archive for the new day.
   const today = home?.daily.todayKey === todayKey ? home.daily : null;
   const status = today?.status ?? 'play';
-  const difficulty = today?.difficulty ?? dailyLevels[todayKey];
-  const dailySummary = [
-    'Daily', difficulty && capitalize(difficulty),
-    today?.streak && today.streak + '-day streak', 'Next in ' + nextDailyCountdown(nowMs),
-  ].filter(Boolean).join(' · ');
+  const daily = dailyButtonContent({
+    status, pending, dateKey: todayKey, difficulty: today?.difficulty ?? dailyLevels[todayKey],
+    streak: today?.streak, countdown: nextDailyCountdown(nowMs),
+  });
   const preview = home?.preview;
-  const subtitle = !setup ? 'Choose a puzzle to begin.' : [
-    capitalize(setup.difficulty), latest?.zenModeAtStart ? 'Zen' : '',
-    preview ? preview.filled + ' of ' + preview.blankCount + ' filled' : latest ? '' : 'Last played',
-  ].filter(Boolean).join(' · ');
-  const artHeight = wide ? height : Math.round(Math.min(width * 1.08, height * (height < 600 ? 0.34 : compact ? 0.4 : 0.47)));
-  const actionSize = narrow ? 14 : 16;
-  const headerColor = wide ? theme.text.primary : '#F6FAF9';
-  const header = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: narrow ? 18 : 26, paddingRight: 12,
-      paddingTop: compact ? 8 : 20, width: '100%', maxWidth: 512, alignSelf: 'center' }}>
-      <MakeText accessibilityRole="header" weight="bold" style={{ flex: 1, fontSize: narrow ? 19 : 22, letterSpacing: -0.8, color: headerColor }}>
-        Ultimate Sudoku
-      </MakeText>
-      {signedIn || shouldShowSignInButton(profile) ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={signedIn ? profile.displayName ?? profile.email ?? 'Account' : 'Sign In'}
-          accessibilityHint={signedIn ? 'Open profile' : 'Sync progress across devices'}
-          onPress={signedIn ? () => onNavigate('profile') : onShowAuth} style={styles.icon}>
-          <User size={22} color={headerColor} strokeWidth={1.7} />
-        </Pressable>
-      ) : null}
-      <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={() => onNavigate('settings')} style={styles.icon}>
-        <Settings2 size={23} color={headerColor} strokeWidth={1.7} />
-      </Pressable>
-    </View>
-  );
-  const art = (
-    <View testID="home-art" style={{ height: artHeight, width: wide ? '50%' : '100%', overflow: 'hidden' }}>
-      <Image source={sceneArt[active]} resizeMode="cover" accessible={false} style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]} />
-      <LinearGradient colors={wide ? ['transparent', 'transparent', ground] : ['#03171DAB', 'transparent', 'transparent', ground]}
-        locations={wide ? [0, 0.65, 1] : [0, 0.27, 0.7, 1]}
-        start={{ x: 0, y: 0 }} end={{ x: wide ? 1 : 0, y: wide ? 0 : 1 }} style={StyleSheet.absoluteFill} />
-      {wide ? null : header}
-    </View>
-  );
+  const first = !setup;
   const openDaily = () => {
     if (status === 'completed') return onNavigate('dailyChallenges');
     setPending(true);
     void onStartDailyToday().finally(() => setPending(false));
   };
   const hasSaves = (home?.games.length ?? 0) > 1 || signedIn;
-  const first = !setup;
+  const account = signedIn
+    ? { title: 'Profile', label: 'Profile, ' + (profile.displayName ?? profile.email ?? 'Account'), hint: 'Open profile', onPress: () => onNavigate('profile') }
+    : shouldShowSignInButton(profile)
+      ? { title: 'Sign in', label: 'Sign in', hint: 'Sync progress across devices', onPress: onShowAuth }
+      : null;
+
+  const shortcuts = <HomeShortcuts stacked={!wide} onSettings={() => onNavigate('settings')} account={account} />;
+  const gameName = (
+    <MakeText accessibilityRole="header" style={[typeScale.title2, { flex: 1, color: wide ? theme.text.primary : theme.scene.ink }]}>
+      Ultimate Sudoku
+    </MakeText>
+  );
+  const artFill = wide
+    ? { flex: 1.15, height }
+    : { width: '100%' as const, flexGrow: 1, flexShrink: 0, minHeight: Math.round(height * (compact ? 0.3 : 0.38)) };
+  const art = (
+    <View testID="home-art" style={[{ overflow: 'hidden' }, artFill]}>
+      <Image source={sceneArt[active]} resizeMode="cover" accessible={false} style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]} />
+      {/* The fade: scrim at the top (phone), the page's own ground at the bottom (phone) or right edge (wide). */}
+      <LinearGradient
+        colors={wide ? ['transparent', 'transparent', ground] : [theme.scene.scrim, 'transparent', 'transparent', ground]}
+        locations={wide ? [0, 0.6, 1] : [0, 0.34, 0.62, 1]}
+        start={{ x: 0, y: 0 }} end={{ x: wide ? 1 : 0, y: wide ? 0 : 1 }} style={StyleSheet.absoluteFill} />
+      {wide ? (
+        <LinearGradient colors={[theme.scene.scrim, 'transparent']} locations={[0, 0.23]}
+          start={{ x: 0, y: 1 }} end={{ x: 0, y: 0 }} style={StyleSheet.absoluteFill} />
+      ) : (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', paddingLeft: gutter, paddingRight: gutter - space[2],
+          paddingTop: compact ? space[2] : gutter, width: '100%', maxWidth: size.sheet + 2 * gutter, alignSelf: 'center' }}>
+          {gameName}
+          {shortcuts}
+        </View>
+      )}
+      <View style={{ position: 'absolute', left: wide ? space[10] : gutter, bottom: wide ? space[10] : compact ? space[2] : space[5] }}>
+        <SceneChip name={SCENES[active]} onPress={() => setScenesOpen(true)} />
+      </View>
+    </View>
+  );
+
+  const heroGap = wide ? space[8] : compact ? space[3] : space[6];
+  const title = setup ? variantHomeTitle(setup.variantId) : 'Welcome';
+  const level = setup ? capitalize(setup.difficulty) + (latest?.zenModeAtStart ? ' · Zen' : '') : '';
+  const progress = !setup ? '' : preview ? preview.filled + ' of ' + preview.blankCount + ' filled' : latest ? 'In progress' : 'Last played';
+  const column = { width: '100%' as const, maxWidth: size.sheet + 2 * gutter, paddingHorizontal: gutter, alignSelf: 'center' as const };
   return (
     <MakeScreen scroll={false} style={{ padding: 0, backgroundColor: ground, flexDirection: 'row' }}>
       {wide ? art : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center' }}>
-        {wide ? header : art}
-        <View style={{ width: '100%', flexGrow: 1, justifyContent: 'center', maxWidth: 512,
-          paddingHorizontal: narrow ? 16 : 26, paddingVertical: compact ? 8 : 20 }}>
-          <View testID="free-play-summary" style={{ marginBottom: compact ? 17 : 30, gap: 6 }}>
-            <MakeText weight="bold" style={{ fontSize: compact ? 33 : 40, letterSpacing: -1.5 }}>
-              {setup ? variantShortLabel(setup.variantId) : 'Welcome'}
-            </MakeText>
-            <MakeText tone="secondary" style={{ fontSize: narrow ? 15 : 17, lineHeight: 23 }}>{subtitle}</MakeText>
+        {wide ? (
+          <View style={[column, { flexDirection: 'row', alignItems: 'center', gap: space[3], paddingVertical: space[8] }]}>
+            {gameName}
+            {shortcuts}
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: narrow ? 8 : 12 }}>
-            {[
-              { name: 'New Game', icon: Plus, press: () => onNavigate('variantSelect') },
-              { name: pending ? 'Opening…' : status === 'resume' ? 'Resume Daily' : status === 'completed' ? 'Daily solved' : 'Daily Challenge',
-                icon: CalendarDays, press: openDaily },
-            ].map(({ name, icon: Icon, press }, i) => {
-              const primary = i === 0 && first;
-              const color = primary ? theme.button.textOnPrimary : theme.text.primary;
-              return (
-                <Pressable key={i} accessibilityRole="button" accessibilityLabel={name} disabled={pending} onPress={press}
-                  style={({ pressed }) => ({ flex: 1, minHeight: compact ? 50 : 56, justifyContent: 'center', alignItems: 'center',
-                    paddingHorizontal: 4, flexDirection: 'row', gap: 7, borderRadius: 28, opacity: pressed ? 0.75 : 1,
-                    borderWidth: 1, borderColor: primary ? theme.accent : theme.button.border,
-                    backgroundColor: primary ? theme.button.primaryGradient[0] : theme.card.background })}>
-                  {narrow ? null : <Icon size={18} color={color} strokeWidth={1.8} />}
-                  <MakeText weight="semibold" style={{ fontSize: actionSize, color, flexShrink: 1, textAlign: 'center' }}>{name}</MakeText>
-                </Pressable>
-              );
-            })}
+        ) : art}
+        <View style={[column, { flexGrow: wide ? 1 : 0, justifyContent: 'center', gap: heroGap, paddingTop: space[3], paddingBottom: wide ? space[6] : compact ? space[2] : space[6] }]}>
+          <View testID="free-play-summary" style={{ gap: space[2] }}>
+            <MakeText accessibilityRole="header" style={[compact ? typeScale.title1 : typeScale.display, { color: theme.text.primary }]}>{title}</MakeText>
+            {setup ? (
+              <>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: space[3] }}>
+                  <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>{level}</MakeText>
+                  <MakeText style={[typeScale.body, { color: theme.text.secondary, fontVariant: ['tabular-nums'] }]}>{progress}</MakeText>
+                </View>
+                {preview ? <View style={{ marginTop: space[1] }}><MakeProgressBar value={preview.filled} max={preview.blankCount} /></View> : null}
+              </>
+            ) : (
+              <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>Choose a level or play today’s puzzle.</MakeText>
+            )}
           </View>
-          {setup ? (
-            <MakeButton title={latest ? 'Continue' : 'Play again'} radius={30} elevation="flat" disabled={pending}
-              accessibilityLabel={latest ? 'Continue' : 'Play again'} style={{ marginTop: 12 }}
-              titleStyle={{ fontSize: 18 }} contentStyle={{ minHeight: compact ? 52 : 58 }}
-              onPress={() => latest ? onResumeFreePlay(latest.variantId ?? 'classic') : onQuickStartFreePlay({ variantId: setup.variantId ?? 'classic', difficulty: setup.difficulty })} />
-          ) : null}
-          {hasSaves ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Saved games" onPress={() => setExpanded(true)}
-              style={{ flexDirection: 'row', minHeight: 46, gap: 7, alignItems: 'center', justifyContent: 'center', marginTop: 4 }}>
-              <Folder size={16} color={theme.text.secondary} />
-              <MakeText tone="secondary" weight="medium">Saved games{home?.games.length ? ' · ' + home.games.length : ''}</MakeText>
-              <ChevronRight size={15} color={theme.text.secondary} />
-            </Pressable>
-          ) : null}
-          <MakeText testID="home-daily-summary" tone="secondary" style={{
-            marginTop: hasSaves ? 4 : compact ? 12 : 18, textAlign: 'center',
-            fontSize: narrow ? 13 : 14, lineHeight: 20, fontVariant: ['tabular-nums'],
-          }}>{dailySummary}</MakeText>
-          {home?.warning ? (
-            <View style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <MakeText accessibilityRole="alert" style={{ flex: 1, fontSize: 14 }}>{home.warning}</MakeText>
-              <MakeButton title="Retry" variant="ghost" contentStyle={{ minHeight: 44 }}
-                onPress={() => setRetry((attempt) => attempt + 1)} />
-            </View>
-          ) : null}
+          <View style={{ gap: space[3] }}>
+            {setup ? (
+              <MakeButton title={latest ? 'Continue' : 'Play again'} size="lg" disabled={pending} accessibilityLabel={latest ? 'Continue' : 'Play again'}
+                leftIcon={<Play size={size.icon} color={theme.button.textOnPrimary} />}
+                onPress={() => latest ? onResumeFreePlay(latest.variantId ?? 'classic') : onQuickStartFreePlay({ variantId: setup.variantId ?? 'classic', difficulty: setup.difficulty })} />
+            ) : null}
+            <MakeButton title="New Game" size="lg" variant={first ? 'primary' : 'secondary'} accessibilityLabel="New Game"
+              leftIcon={<Plus size={size.icon} color={first ? theme.button.textOnPrimary : theme.text.primary} />}
+              onPress={() => onNavigate('variantSelect')} />
+            <DailyButton title={daily.title} detail={daily.detail} date={daily.date} spoken={daily.spoken} disabled={pending} onPress={openDaily} />
+            {first && onGuide ? (
+              <MakeButton title="How to play" variant="text" compact accessibilityLabel="How to play" onPress={onGuide}
+                leftIcon={<BookOpen size={size.icon} color={theme.accent} />} style={{ alignSelf: 'center' }} />
+            ) : null}
+            {hasSaves ? (
+              <MakeButton title={'Saved games' + (home?.games.length ? ' · ' + home.games.length : '')} variant="text" compact accessibilityLabel="Saved games"
+                leftIcon={<Folder size={size.icon} color={theme.accent} />} style={{ alignSelf: 'center' }} onPress={() => setExpanded(true)} />
+            ) : null}
+            {home?.warning ? (
+              <MakeNotice tone="error" title={home.warning}
+                action={<MakeButton title="Retry" variant="text" onPress={() => setRetry((attempt) => attempt + 1)} />} />
+            ) : null}
+          </View>
         </View>
-        <View style={{ maxWidth: 500, width: '100%', flexDirection: 'row', paddingTop: 8, paddingBottom: compact ? 12 : 26 }}>
-          {footer.map(({ title, screen, icon: Icon }) => (
-            <Pressable key={screen} accessibilityRole="button" accessibilityLabel={title} onPress={() => onNavigate(screen)}
-              style={({ pressed }) => ({ flex: 1, gap: 7, alignItems: 'center', justifyContent: 'center', minHeight: 56, opacity: pressed ? 0.6 : 1 })}>
-              <Icon color={theme.text.secondary} size={22} strokeWidth={1.6} />
-              <MakeText tone="secondary" weight="medium" style={{ fontSize: 14 }}>{title}</MakeText>
-            </Pressable>
-          ))}
+        <View style={[column, { paddingBottom: wide ? space[8] : compact ? space[2] : space[4] }]}>
+          <FooterNav onNavigate={onNavigate} />
         </View>
       </ScrollView>
       {setupOpen && ready ? (
         <UltimateFreePlaySetupScreen error={setupError} selectedVariant={normalizePlayVariant(home?.lastSetup?.variantId)}
           selectedDifficulty={home?.lastSetup?.difficulty} onBack={() => onNavigate('menu')} onStart={onQuickStartFreePlay} />
       ) : null}
+      {scenesOpen ? (
+        <Sheet title="Home scenes" onClose={() => setScenesOpen(false)}>
+          <HomeScenes />
+        </Sheet>
+      ) : null}
       {expanded ? (
         <Sheet title="Saved games" onClose={() => setExpanded(false)}>
-          {home?.games.length ? home.games.map((game) => {
-            const id = game.variantId ?? 'classic';
-            const title = variantShortLabel(id) + ' · ' + capitalize(game.difficulty);
-            const progress = freePlayPreview(game.serializedPuzzle, game.givensMask);
-            return (
-              <Pressable key={id} accessibilityRole="button" accessibilityLabel={'Continue ' + title}
-                onPress={() => { setExpanded(false); onResumeFreePlay(id); }}
-                style={{ borderTopWidth: 1, borderColor: theme.card.border, minHeight: 77, flexDirection: 'row', alignItems: 'center' }}>
-                <View style={{ flex: 1, gap: 6 }}>
-                  <MakeText weight="semibold" style={{ fontSize: 17 }}>{title}</MakeText>
-                  <MakeText tone="secondary">{game.zenModeAtStart ? 'Zen · ' : ''}{progress ? progress.filled + ' of ' + progress.blankCount + ' filled' : 'In progress'}</MakeText>
-                </View>
-                <ChevronRight color={theme.accent} size={18} />
-              </Pressable>
-            );
-          }) : <MakeText tone="secondary">No unfinished puzzles.</MakeText>}
-          <RecoveryList />
+          <View style={{ gap: LIST_GROUP_GAP }}>
+            {home?.games.length ? (
+              <MakeListGroup>
+                {home.games.map((game) => {
+                  const id = game.variantId ?? 'classic';
+                  const label = variantShortLabel(id) + ' · ' + capitalize(game.difficulty);
+                  const saved = freePlayPreview(game.serializedPuzzle, game.givensMask);
+                  return (
+                    <MakeListRow key={id} title={label} accessibilityLabel={'Continue ' + label}
+                      subtitle={(game.zenModeAtStart ? 'Zen · ' : '') + (saved ? saved.filled + ' of ' + saved.blankCount + ' filled' : 'In progress')}
+                      onPress={() => { setExpanded(false); onResumeFreePlay(id); }} />
+                  );
+                })}
+              </MakeListGroup>
+            ) : <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>No unfinished puzzles.</MakeText>}
+            <RecoveryList />
+          </View>
         </Sheet>
       ) : null}
     </MakeScreen>
   );
 }
-
-const styles = StyleSheet.create({
-  icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-});

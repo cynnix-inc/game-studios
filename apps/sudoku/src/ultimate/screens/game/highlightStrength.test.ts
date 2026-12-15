@@ -179,31 +179,19 @@ describe('digits stay readable on every ground they can land on', () => {
   const TEXT_FLOOR = 4.5;
 
   /**
-   * Where a digit is knowingly under the floor — one root cause, three grounds.
+   * Where a digit is knowingly under the floor. Empty since decision D1 (15 Dec 2026).
    *
-   * Light's typed digits are the accent purple `#9333ea`, which measures 5.38:1 on a white cell.
-   * That leaves only 0.88 of headroom above the 4.5:1 floor, so ANY tint under the digit spends it:
-   *
-   *     plain cell 5.38 · selected 4.56 · clashing given 4.41
-   *     row/column 4.37 (Normal) → 3.93 (High) → 3.48 (Max)
-   *     same digit 4.60 (Normal) → 4.26 (High) → 3.92 (Max)
-   *
-   * The owner chose the vivid purple deliberately on 2026-08-10 with those numbers in front of
-   * them: the alternative was deepening it, which cost 38% of the digit's distinction from the
-   * near-black givens (3.32:1 → 2.05:1), and telling your own entries from the puzzle's is the more
-   * valuable signal.
-   *
-   * The same-digit ground was lightened the same day, which is why it now leads at Normal rather
-   * than trailing at 3.95 → 2.83. The remaining three are all within 3% of the line at the default
-   * setting, and every one clears the 3:1 that applies once Digit Size is turned up — the setting a
-   * player short of contrast would already be using. Closing the last 3% would mean lightening the
-   * row/column highlight the owner had just chosen, which is a worse trade than the gap.
+   * Until then Light's typed digits were the accent purple `#9333ea` (5.38:1 on a white cell),
+   * kept vivid on purpose on 2026-08-10 to stay far from the near-black givens, at the cost of
+   * three grounds under 4.5:1: row/column (4.37 at Normal, 3.48 at Max), same digit and clashing
+   * squares. D1 chose legibility on every highlight: typed digits are purple-700 `#7e22ce` and the
+   * row/column ground is one step quieter, so every pair now clears 4.5:1 at every setting.
    *
    * Carved out by NAME rather than by lowering the threshold, so every other digit/ground pair is
-   * still held to 4.5:1. Delete entries here as they are fixed; the test below fails if the set
-   * changes in either direction.
+   * still held to 4.5:1. The test below fails if the set changes in either direction, so a new
+   * gap has to be added here deliberately, with its reason.
    */
-  const KNOWN_GAPS = ['light/typed/peerCell', 'light/typed/sameDigitCell', 'light/typed/conflictPeerCell'];
+  const KNOWN_GAPS: string[] = [];
 
   /** Every background a digit can be painted over, at every Highlight setting. */
   function groundsFor(themeName: (typeof THEME_NAMES)[number]): Array<{ name: string; colour: string }> {

@@ -1,13 +1,13 @@
 import React from 'react';
 import { AppState, Modal, Platform, View } from 'react-native';
 
-import { theme } from '@cynnix-studios/ui';
-
 import { getRunTimerElapsedMs, nowUtcDateKey } from '@cynnix-studios/sudoku-core';
 import { MakeButton } from '../components/make/MakeButton';
 import { MakeCard } from '../components/make/MakeCard';
 import { MakeScreen } from '../components/make/MakeScreen';
 import { MakeText } from '../components/make/MakeText';
+import { useMakeTheme } from '../components/make/MakeThemeProvider';
+import { radius, space, type as typeScale } from '../theme/tokens';
 import { initialUltimateNavState, ultimateNavReducer, type UltimateNavState } from './navigation/UltimateNavState';
 import { countMoves, usePlayerStore } from '../state/usePlayerStore';
 import { UltimateAuthModal } from './components/UltimateAuthModal';
@@ -90,6 +90,28 @@ export function UltimateRoot() {
     setSelectedDay(dateKey);
     dispatch({ type: 'NAVIGATE', screen });
   };
+  // Daily and Rankings link to each other. Back returns to whichever opened the screen (rule X1);
+  // going to a screen already on the trail cuts the trail there, so Back never loops.
+  type DayScreen = 'leaderboard' | 'dailyChallenges';
+  const [dayTrail, setDayTrail] = React.useState<DayScreen[]>([]);
+  const openLinkedDay = (from: DayScreen, to: DayScreen, dateKey: string) => {
+    setDayTrail((trail) => {
+      const at = trail.indexOf(to);
+      return at >= 0 ? trail.slice(0, at) : [...trail, from];
+    });
+    showDay(to, dateKey);
+  };
+  const dayBackTarget = dayTrail[dayTrail.length - 1];
+  const dayBackLabel = dayBackTarget === 'leaderboard' ? 'Back to Rankings'
+    : dayBackTarget === 'dailyChallenges' ? 'Back to Daily Challenge' : 'Back to Home';
+  // Profile opens from Home and from Settings; Back returns to the one that opened it.
+  const [profileFromSettings, setProfileFromSettings] = React.useState(false);
+  const dayBack = () => {
+    setDayTrail((trail) => trail.slice(0, -1));
+    dispatch({ type: 'NAVIGATE', screen: dayBackTarget ?? 'menu' });
+  };
+  // Sign in opens over whatever screen asked for it; Close returns there (rule X1).
+  const openSignIn = () => dispatch({ type: 'SET_AUTH_MODAL_OPEN', open: true });
 
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -102,11 +124,13 @@ export function UltimateRoot() {
     const env = readOnboardingEnv();
     return env.forceIntro && shouldShowIntro({ env, hasSeenIntro: readOnboardingFlagsWebSync().hasSeenIntro });
   });
+  // Closing the guide returns to the screen that opened it (rule X1): Settings, Home, or Home on a
+  // first visit. The guide draws over that screen, so the screen underneath is still current.
   const dismissGuide = () => {
     setGuide(false);
     void writeOnboardingFlags({ hasSeenIntro: true });
-    dispatch({ type: 'NAVIGATE', screen: 'menu' });
   };
+  const { theme: makeTheme } = useMakeTheme();
   const boardOwner = React.useRef<string | null>(activeAccountId());
   const ownsBoard = () => boardOwner.current === activeAccountId();
   const launchPending = React.useRef(false);
@@ -254,7 +278,10 @@ export function UltimateRoot() {
       releaseBoard();
       cancelDialog();
       if (typeof next === 'string') dispatch({ type: 'NAVIGATE', screen: next });
-      else showDay('leaderboard', next.rankingDay);
+      else {
+        setDayTrail([]);
+        showDay('leaderboard', next.rankingDay);
+      }
       syncLatest();
     }, () => {
       if (owner === activeAccountId()) setExitFailed(next);
@@ -378,23 +405,26 @@ export function UltimateRoot() {
           setupError={dailyLoadError}
           profile={profile}
           nowMs={nowMs}
-          onShowAuth={() => dispatch({ type: 'SET_AUTH_MODAL_OPEN', open: true })}
+          onShowAuth={openSignIn}
+          onGuide={() => setGuide(true)}
           onNavigate={(screen) => {
             setSelectedDay(null);
+            setDayTrail([]);
+            setProfileFromSettings(false);
             dispatch({ type: 'NAVIGATE', screen });
           }}
           onResumeFreePlay={(id) => void launch(() => resumeFree(id))}
           onQuickStartFreePlay={(setup) => void launch(() => requestFree(setup))}
           onStartDailyToday={() => launch(() => openDaily())}
         />
-        <UltimateAuthModal open={state.authModalOpen} onClose={() => dispatch({ type: 'SET_AUTH_MODAL_OPEN', open: false })} />
       </>
     );
   } else if (state.screen === 'difficulty') {
     content = (
       <UltimateFreePlaySetupScreen
         selectedVariant={state.selectedVariant}
-        onBack={() => dispatch({ type: 'NAVIGATE', screen: 'variantSelect' })}
+        // Close dismisses the whole New Game task and returns Home (rule X1).
+        onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
         error={dailyLoadError}
         onStart={(setup) => void launch(() => requestFree(setup))}
       />
@@ -406,6 +436,7 @@ export function UltimateRoot() {
         gameType={state.gameType}
         blocked={!!replacement || !!exitFailed || practice !== null}
         onPractice={() => setPractice(normalizePlayVariant(usePlayerStore.getState().variantId))}
+        onSignIn={signedInId ? undefined : openSignIn}
         onViewRankings={(dateKey) => saveAndExit({ rankingDay: dateKey })}
         onExitToMenu={() => saveAndExit()}
         onNewGame={() => saveAndExit('variantSelect')}
@@ -417,43 +448,57 @@ export function UltimateRoot() {
       <UltimateDailyChallengesScreen
         key={signedInId ?? 'guest'}
         username={state.username}
-        onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
+        onBack={dayBack}
+        backLabel={dayBackLabel}
         initialDateKey={selectedDay}
-        onOpenRankings={(dateKey) => showDay('leaderboard', dateKey)}
+        onOpenRankings={(dateKey) => openLinkedDay('dailyChallenges', 'leaderboard', dateKey)}
         onPlayDaily={(dateKey) => launch(() => openDaily(dateKey))}
+        onSignIn={signedInId ? undefined : (dateKey) => {
+          // Signing in remounts this screen (it is keyed by account); keep the same date selected.
+          setSelectedDay(dateKey);
+          openSignIn();
+        }}
       />
     );
   } else if (state.screen === 'settings') {
     content = <UltimateSettingsScreen
       onGuide={() => setGuide(true)}
       onAccount={isSupabaseConfigured() ? () => {
-        dispatch({ type: 'NAVIGATE', screen: signedInId ? 'profile' : 'menu' });
-        if (!signedInId) dispatch({ type: 'SET_AUTH_MODAL_OPEN', open: true });
+        // Guests sign in over Settings and stay there; signed-in players open their profile.
+        if (signedInId) {
+          setProfileFromSettings(true);
+          dispatch({ type: 'NAVIGATE', screen: 'profile' });
+        }
+        else openSignIn();
       } : undefined}
       onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
+      signedIn={!!signedInId}
     />;
   } else if (state.screen === 'leaderboard') {
     content = (
       <UltimateLeaderboardScreen
         initialDateKey={selectedDay}
-        onOpenArchive={(dateKey) => showDay('dailyChallenges', dateKey)}
-        onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })}
+        onOpenArchive={(dateKey) => openLinkedDay('leaderboard', 'dailyChallenges', dateKey)}
+        onBack={dayBack}
+        backLabel={dayBackLabel}
       />
     );
   } else if (state.screen === 'stats') {
     content = <UltimateStatsScreen profile={profile} onPractice={() => setPractice('classic')} onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })} />;
   } else if (state.screen === 'profile') {
-    content = <UltimateProfileScreen profile={profile} onBack={() => dispatch({ type: 'NAVIGATE', screen: 'menu' })} />;
+    content = <UltimateProfileScreen profile={profile}
+      backLabel={profileFromSettings ? 'Back to Settings' : 'Back to Home'}
+      onBack={() => dispatch({ type: 'NAVIGATE', screen: profileFromSettings ? 'settings' : 'menu' })} />;
   } else {
     // Remaining screens will be ported next.
     content = (
       <MakeScreen scroll={false} style={{ padding: 0 }}>
-        <View style={{ flex: 1, padding: theme.spacing.lg, justifyContent: 'center' }}>
-          <MakeText weight="bold" style={{ fontSize: theme.fontSize.xl, marginBottom: theme.spacing.sm }}>
+        <View style={{ flex: 1, padding: space[6], justifyContent: 'center' }}>
+          <MakeText style={[typeScale.title2, { marginBottom: space[2] }]}>
             Ultimate Sudoku
           </MakeText>
           <MakeText tone="muted">Screen not yet ported: {state.screen}</MakeText>
-          <View style={{ height: theme.spacing.md }} />
+          <View style={{ height: space[4] }} />
           <MakeText tone="muted">Returning to menu soon…</MakeText>
         </View>
       </MakeScreen>
@@ -465,34 +510,37 @@ export function UltimateRoot() {
       {state.screen !== 'game' && !guide ? <RecordSaveWarning /> : null}
       {guide ? (
         <OnboardingIntroScreen onSkip={dismissGuide}
+          backLabel={state.screen === 'settings' ? 'Back to Settings' : 'Back to Home'}
           onStartFreePlay={(difficulty) => { dismissGuide(); void launch(() => requestFree({ variantId: 'classic', difficulty })); }}
           onStartDaily={() => { dismissGuide(); return launch(() => openDaily()); }} />
       ) : content}
       <SaveConflictModal />
+      <UltimateAuthModal open={state.authModalOpen} onClose={() => dispatch({ type: 'SET_AUTH_MODAL_OPEN', open: false })} />
       {practice ? (
         <Modal visible onRequestClose={() => setPractice(null)} animationType="none">
-          <PracticeScreen variant={practice} onClose={() => setPractice(null)} />
+          <PracticeScreen variant={practice} onClose={() => setPractice(null)}
+            backLabel={state.screen === 'game' ? 'Back to game' : 'Back to Progress'} />
         </Modal>
       ) : null}
       {replacement || exitFailed ? (
         <Modal transparent visible animationType="none" onRequestClose={cancelDialog}>
-          <View style={{ flex: 1, padding: 16, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center' }}>
-            <View style={{ width: '100%', maxWidth: 400 }}>
-              <MakeCard style={{ padding: 18, gap: 14 }}>
+          <View style={{ flex: 1, padding: space[4], backgroundColor: makeTheme.scrim, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: '100%', maxWidth: 420 }}>
+              <MakeCard style={{ padding: space[6], gap: space[3], borderRadius: radius.xl }}>
                 {replacement ? (
                   <>
-                    <MakeText weight="bold" style={{ fontSize: 19 }}>Replace your {variantShortLabel(replacement.setup.variantId)} game?</MakeText>
+                    <MakeText style={typeScale.title3}>Replace your {variantShortLabel(replacement.setup.variantId)} game?</MakeText>
                     <MakeText tone="secondary">Starting a new puzzle will replace this unfinished game. Your other puzzles will stay saved.</MakeText>
                     <MakeButton title="Keep saved game" onPress={cancelDialog} />
                     <MakeButton title="Replace and start" variant="secondary" onPress={replaceFree} />
                   </>
                 ) : (
                   <>
-                    <MakeText weight="bold" style={{ fontSize: 19 }}>Unable to save this game</MakeText>
+                    <MakeText style={typeScale.title3}>Unable to save this game</MakeText>
                     <MakeText tone="secondary">Your device may be out of space. Leaving now will lose any moves since the last save.</MakeText>
                     <MakeButton title="Retry save" onPress={() => saveAndExit(exitFailed ?? 'menu')} />
                     <MakeButton title="Stay in game" variant="secondary" onPress={cancelDialog} />
-                    <MakeButton title="Exit without saving" variant="ghost" onPress={leaveGame} />
+                    <MakeButton title="Exit without saving" variant="text" onPress={leaveGame} />
                   </>
                 )}
               </MakeCard>
@@ -506,25 +554,25 @@ export function UltimateRoot() {
           pointerEvents="none"
           style={{
             position: 'absolute',
-            left: theme.spacing.md,
-            right: theme.spacing.md,
-            bottom: theme.spacing.lg,
+            left: space[4],
+            right: space[4],
+            bottom: space[6],
             alignItems: 'center',
             zIndex: 200,
           }}
         >
           <View
             style={{
-              backgroundColor: 'rgba(15,23,42,0.92)',
+              backgroundColor: makeTheme.inverse.surface,
               borderWidth: 1,
-              borderColor: 'rgba(255,255,255,0.15)',
-              borderRadius: 12,
-              paddingHorizontal: 16,
-              paddingVertical: 10,
+              borderColor: makeTheme.inverse.border,
+              borderRadius: radius.md,
+              paddingHorizontal: space[4],
+              paddingVertical: space[3],
               maxWidth: 480,
             }}
           >
-            <MakeText style={{ color: '#ffffff' }}>{dailyLoadError}</MakeText>
+            <MakeText style={[typeScale.callout, { color: makeTheme.inverse.text }]}>{dailyLoadError}</MakeText>
           </View>
         </View>
       ) : null}

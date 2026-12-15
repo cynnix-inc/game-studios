@@ -4,9 +4,12 @@ import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { DIFFICULTIES, givensForKillerDifficulty } from '@cynnix-studios/sudoku-core';
 
 import { MakeButton } from '../../components/make/MakeButton';
+import { MakeCoachPrompt } from '../../components/make/MakeCoachPrompt';
+import { MakeListGroup } from '../../components/make/MakeList';
 import { MakeSwitch } from '../../components/make/MakeSwitch';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
+import { space, size, type as typeScale } from '../../theme/tokens';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import { usePlayerStore } from '../../state/usePlayerStore';
 import { updateLocalSettings } from '../../services/settings';
@@ -15,8 +18,10 @@ import type { UltimateDifficulty } from '../navigation/UltimateNavState';
 import type { UltimateVariant } from '../variants';
 
 import { Sheet } from '../components/Sheet';
-import { Check, ChevronRight } from 'lucide-react-native';
-import { FreePlayRow, playable, puzzleName, rules } from './VariantSelectScreen';
+import { LevelTile } from '../components/setup/LevelTile';
+import { PuzzleTypeRow } from '../components/setup/PuzzleTypeRow';
+import { ChevronRight, Play } from 'lucide-react-native';
+import { playable, puzzleTitle, rules } from './VariantSelectScreen';
 import { exactCluesForVariantDifficulty, normalizePlayVariant, type PlayVariant } from './game/variantRules';
 
 type Mode = 'classic' | 'zen';
@@ -86,6 +91,7 @@ export function UltimateFreePlaySetupScreen({
   selectedVariant: UltimateVariant;
   selectedDifficulty?: UltimateDifficulty;
   error?: string | null;
+  /** Close: dismisses New Game, from either step. */
   onBack: () => void;
   onStart: (args: { variantId: PlayVariant; difficulty: UltimateDifficulty; mode: Mode; gridSize: '9x9' }) => void;
 }) {
@@ -93,6 +99,8 @@ export function UltimateFreePlaySetupScreen({
   const { height } = useWindowDimensions();
   const compact = height < 740;
   const [variant, setVariant] = React.useState(() => normalizePlayVariant(selectedVariant));
+  // The puzzle-type list is a second step inside this task: Back returns to difficulty with the
+  // current choices kept, Close dismisses New Game.
   const [choosing, setChoosing] = React.useState(false);
   const [difficulty, setDifficulty] = React.useState<UltimateDifficulty>(selectedDifficulty ?? 'novice');
   const settings = useSettingsStore((s) => s.settings);
@@ -106,105 +114,165 @@ export function UltimateFreePlaySetupScreen({
     );
   }
 
+  const levelNumber = DIFFICULTIES.indexOf(difficulty) + 1;
+  const levelName = capitalize(difficulty);
+  const sectionGap = compact ? space[3] : space[5];
+
   return (
     <Sheet
-      title={choosing ? 'Choose Your Puzzle' : 'New Game'}
-      onClose={choosing ? () => setChoosing(false) : onBack}
+      title={choosing ? 'Puzzle type' : 'New Game'}
+      onClose={onBack}
+      onBack={choosing ? () => setChoosing(false) : undefined}
+      backLabel="Back to New Game"
       footer={choosing ? undefined : (
         <>
-        {error ? <MakeText accessibilityRole="alert" style={{ color: theme.feedback.errorText, marginBottom: 10 }}>{error}</MakeText> : null}
-        <MakeButton title="Start puzzle" elevation="flat" radius={26}
-          titleStyle={{ fontSize: 17 }} contentStyle={{ minHeight: 52 }}
-          onPress={() => onStart({ variantId: variant, difficulty, mode: zenEnabled ? 'zen' : 'classic', gridSize: '9x9' })}
-        />
+          {error ? (
+            <MakeText accessibilityRole="alert" style={[typeScale.callout, { color: theme.danger.text, marginBottom: space[2] }]}>
+              {error}
+            </MakeText>
+          ) : null}
+          <MakeButton
+            title="Start puzzle"
+            size="lg"
+            leftIcon={<Play size={size.icon} color={theme.button.textOnPrimary} />}
+            onPress={() => onStart({ variantId: variant, difficulty, mode: zenEnabled ? 'zen' : 'classic', gridSize: '9x9' })}
+          />
         </>
       )}
     >
-      {choosing ? playable.map(({ id, name }) => (
-        <FreePlayRow key={id} minHeight={compact ? 66 : 78} accessibilityLabel={'Play ' + name}
-          {...(Platform.OS === 'web' ? { 'aria-describedby': 'rule-' + id } : null)}
-          accessibilityHint={rules[id]} accessibilityState={{ selected: id === variant }}
-          onPress={() => { setVariant(normalizePlayVariant(id)); setChoosing(false); }}>
-          <View style={{ flex: 1, gap: 5 }}>
-            <MakeText weight="semibold" style={{ fontSize: 17 }}>{puzzleName(id)}</MakeText>
-            <MakeText nativeID={'rule-' + id} tone="secondary" style={{ fontSize: 14, lineHeight: 19 }}>{rules[id]}</MakeText>
-          </View>
-          {id === variant ? <Check color={theme.accent} size={21} /> : null}
-        </FreePlayRow>
-      )) : <>
-      <Pressable accessibilityRole="button" accessibilityLabel="Change puzzle type" accessibilityHint={rules[variant]}
-        onPress={() => setChoosing(true)} style={{ gap: 4, minHeight: 52 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <MakeText weight="semibold" style={{ flex: 1, fontSize: 19 }}>{puzzleName(variant)}</MakeText>
-          <MakeText weight="medium" style={{ color: theme.accent, fontSize: 15 }}>Change</MakeText>
-          <ChevronRight size={17} color={theme.accent} />
-        </View>
-        <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 19 }}>{rules[variant]}</MakeText>
-      </Pressable>
-      <MakeText weight="semibold" style={{ marginTop: compact ? 10 : 22, marginBottom: 10, fontSize: 16 }}>Select Difficulty</MakeText>
-      {variant === 'classic' ? (
-        <MakeText tone="secondary" style={{ fontSize: 13, marginBottom: 9 }}>Classic levels reflect the techniques needed.</MakeText>
-      ) : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 }}>
-        {DIFFICULTIES.map((level) => {
-          const selected = level === difficulty;
-          const label = level.charAt(0).toUpperCase() + level.slice(1);
-          const count = startingCount(variant, level);
-          return (
-            <Pressable key={level} accessibilityRole="button" accessibilityLabel={label}
-              accessibilityHint={count ?? undefined} accessibilityState={{ selected }}
-              {...(Platform.OS === 'web' ? { 'aria-pressed': selected, 'aria-describedby': count ? 'count-' + level : undefined } : null)}
-              onPress={() => setDifficulty(level)}
-              style={({ pressed }) => ({ width: '48.5%', minHeight: compact ? 45 : 53, borderRadius: 13,
-                borderColor: selected ? theme.accent : theme.card.border, borderWidth: 1.5, paddingHorizontal: 10,
-                paddingVertical: 6, backgroundColor: pressed || selected ? theme.card.hoverBackground : theme.card.background,
-                flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' })}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <MakeText weight="semibold" style={{ fontSize: 15 }}>{label}</MakeText>
-                {count ? <MakeText nativeID={'count-' + level} tone="secondary" style={{ fontSize: 12 }}>{count}</MakeText> : null}
-              </View>
-              {selected ? <Check size={16} color={theme.accent} /> : null}
-            </Pressable>
-          );
-        })}
-      </View>
-      <MakeText
-        aria-live="polite"
-        tone="secondary"
-        style={{ fontSize: 14, lineHeight: 19, minHeight: 38, marginVertical: compact ? 7 : 12 }}
-      >
-        {tips[variant][difficulty]}
-      </MakeText>
-      <FreePlayRow
-        minHeight={compact ? 64 : 76}
-        accessibilityRole="switch"
-        accessibilityLabel="Zen mode"
-        accessibilityHint={zenDescription}
-        accessibilityState={{ checked: zenEnabled, disabled: !settings }}
-        {...(Platform.OS === 'web'
-          ? {
-              'aria-checked': zenEnabled,
-              'aria-describedby': 'zen-description',
-              // RN Web maps Enter for a switch but only handles Space on a button.
-              onKeyDown: (event: React.KeyboardEvent) => {
-                if (event.key !== ' ') return;
-                event.preventDefault();
-                if (!event.repeat) toggleZen();
-              },
-            }
-          : null)}
-        disabled={!settings}
-        onPress={toggleZen}
-      >
-        <View style={{ flex: 1, gap: 4 }}>
-          <MakeText weight="semibold" style={{ fontSize: 16 }}>Zen mode</MakeText>
-          <MakeText nativeID="zen-description" tone="secondary" style={{ fontSize: 14, lineHeight: 20 }}>
-            {zenDescription}
+      {choosing ? (
+        <View style={{ gap: space[4] }}>
+          <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
+            Choose a type to return to difficulty.
           </MakeText>
+          <MakeListGroup>
+            {playable.map(({ id, name }) => (
+              <PuzzleTypeRow
+                key={id}
+                variant={id as PlayVariant}
+                title={puzzleTitle(id)}
+                spokenName={name}
+                rule={rules[id] ?? ''}
+                chosen={id === variant}
+                onPress={() => { setVariant(normalizePlayVariant(id)); setChoosing(false); }}
+              />
+            ))}
+          </MakeListGroup>
         </View>
-        <MakeSwitch decorative value={zenEnabled} />
-      </FreePlayRow>
-      </>}
+      ) : (
+        <View style={{ gap: sectionGap }}>
+          <Pressable
+            testID="change-puzzle-type"
+            accessibilityRole="button"
+            accessibilityLabel="Change puzzle type"
+            accessibilityHint={`${puzzleTitle(variant)}. ${rules[variant] ?? ''}`}
+            onPress={() => setChoosing(true)}
+            style={(state) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: space[3],
+              minHeight: size.row,
+              paddingVertical: space[3],
+              borderTopWidth: 1,
+              borderBottomWidth: 1,
+              borderColor: theme.card.border,
+              backgroundColor: state.pressed || ('hovered' in state && state.hovered) ? theme.card.hoverBackground : 'transparent',
+            })}
+          >
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <MakeText style={[typeScale.title3, { color: theme.text.primary }]}>{puzzleTitle(variant)}</MakeText>
+              <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>{rules[variant]}</MakeText>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[1] }}>
+              <MakeText style={[typeScale.callout, { color: theme.accent, fontWeight: '700' }]}>Change</MakeText>
+              <ChevronRight size={size.iconSm} color={theme.accent} />
+            </View>
+          </Pressable>
+
+          <View style={{ gap: space[3] }}>
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space[3] }}>
+              <MakeText accessibilityRole="header" style={[typeScale.title3, { color: theme.text.primary }]}>
+                Select difficulty
+              </MakeText>
+              <MakeText aria-live="polite" style={[typeScale.callout, { color: theme.text.secondary }]}>
+                {`Level ${levelNumber} of 6`}
+              </MakeText>
+            </View>
+            <View style={{ gap: space[2] }}>
+              {[0, 1, 2].map((row) => (
+                <View key={row} style={{ flexDirection: 'row', gap: space[2] }}>
+                  {DIFFICULTIES.slice(row * 2, row * 2 + 2).map((level) => {
+                    const count = startingCount(variant, level);
+                    return (
+                      <LevelTile
+                        key={level}
+                        testID={`difficulty-${level}`}
+                        name={capitalize(level)}
+                        level={DIFFICULTIES.indexOf(level) + 1}
+                        selected={level === difficulty}
+                        compact={compact}
+                        detail={count}
+                        detailId={`count-${level}`}
+                        onPress={() => setDifficulty(level)}
+                      />
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+          </View>
+
+          {/* A line or two of room is kept so the tiles above never move when the tip changes length. */}
+          <View aria-live="polite" style={{ minHeight: 64 }}>
+            <MakeCoachPrompt testID="level-tip">
+              <MakeText style={[typeScale.callout, { color: theme.warmText }]}>
+                <MakeText style={[typeScale.callout, { color: theme.warmText, fontWeight: '700' }]}>{levelName}</MakeText>
+                {` · ${tips[variant][difficulty]}`}
+              </MakeText>
+            </MakeCoachPrompt>
+          </View>
+
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="Zen mode"
+            accessibilityHint={zenDescription}
+            accessibilityState={{ checked: zenEnabled, disabled: !settings }}
+            {...(Platform.OS === 'web'
+              ? {
+                  'aria-checked': zenEnabled,
+                  'aria-describedby': 'zen-description',
+                  // RN Web maps Enter for a switch but only handles Space on a button.
+                  onKeyDown: (event: React.KeyboardEvent) => {
+                    if (event.key !== ' ') return;
+                    event.preventDefault();
+                    if (!event.repeat) toggleZen();
+                  },
+                }
+              : null)}
+            disabled={!settings}
+            onPress={toggleZen}
+            style={(state) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: space[3],
+              minHeight: size.row,
+              opacity: state.pressed ? 0.8 : 1,
+            })}
+          >
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <MakeText style={[typeScale.headline, { color: theme.text.primary }]}>Zen mode</MakeText>
+              <MakeText nativeID="zen-description" style={[typeScale.callout, { color: theme.text.secondary }]}>
+                {zenDescription}
+              </MakeText>
+            </View>
+            <MakeSwitch decorative value={zenEnabled} />
+          </Pressable>
+        </View>
+      )}
     </Sheet>
   );
+}
+
+function capitalize(level: string) {
+  return level.charAt(0).toUpperCase() + level.slice(1);
 }
