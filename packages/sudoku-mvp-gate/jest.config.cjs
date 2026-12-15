@@ -2,6 +2,8 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
+  // The uniqueness solver calls Math.floor in its inner loop. Avoid repeated VM global lookups.
+  sandboxInjectedGlobals: ['Math'],
   testMatch: ['<rootDir>/tests/**/*.test.ts'],
   moduleNameMapper: {
     '^@cynnix-studios/sudoku-core$': '<rootDir>/../sudoku-core/src/index.ts',
