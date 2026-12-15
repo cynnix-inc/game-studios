@@ -40,16 +40,18 @@ Players’ browsers handle ongoing replenishment independently. Below 15 unseen 
 
 ## Email sign-in
 
-The hosted Supabase project serves both sites. The **Confirm sign up** and
-**Magic link or OTP** bodies in `supabase/templates/` select the confirmation
-page for staging only. Keep `/confirm` and `/confirm.js` available when rolling
-back, or restore the fallback email bodies first. A preview must never redeem
-the one-time link. Only **Continue to Sudoku** does that.
+Both sites share Supabase. Signup and magic links go to the requesting site's
+`/confirm` page. Its script waits for **Continue to Sudoku** before redeeming
+the link. Preserve `/confirm`, `/confirm.js` and `/first-light-mail.jpg` on a
+rollback or restore compatible templates first. Verify a new and a returning
+player with a real inbox. Keep Resend tracking off and its sending-only key
+in Supabase SMTP.
 
-Before enabling this for production, verify both paths on the production host.
-Then extend both templates to that exact origin and use the corresponding fixed
-host in the link. Test a signup and a returning sign-in from a real inbox.
-Keep Resend link tracking disabled. The sending-only key belongs in Supabase SMTP.
+Edit `supabase/templates/render.mjs`, then run `node supabase/templates/render.mjs`.
+Run it with `--check` to check for drift in the generated bodies and subjects.
+In Supabase Authentication → Email → Templates, apply each HTML body with its
+subject from `subjects.json`. Publishing the web build alone does not update
+the hosted templates. Leave the notification switches at their existing values.
 
 ## Deploying
 

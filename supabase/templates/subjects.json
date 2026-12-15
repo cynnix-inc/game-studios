@@ -1,0 +1,15 @@
+{
+  "signup": "Ultimate Sudoku · Confirm your email",
+  "magiclink": "Your Ultimate Sudoku sign-in link",
+  "invite": "You’re invited to Ultimate Sudoku",
+  "change": "Confirm your new Ultimate Sudoku email",
+  "recovery": "Reset your Ultimate Sudoku password",
+  "reauth": "Your Ultimate Sudoku verification code",
+  "password-changed": "Ultimate Sudoku · Password changed",
+  "email-changed": "Ultimate Sudoku · Email address changed",
+  "phone-changed": "Ultimate Sudoku · Phone number changed",
+  "identity-linked": "Ultimate Sudoku · Sign-in method added",
+  "identity-removed": "Ultimate Sudoku · Sign-in method removed",
+  "mfa-added": "Ultimate Sudoku · Verification method added",
+  "mfa-removed": "Ultimate Sudoku · Verification method removed"
+}
