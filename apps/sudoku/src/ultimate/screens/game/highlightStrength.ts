@@ -141,7 +141,8 @@ export function scaledHighlightColors(
 ): { peerCell: string; sameDigitCell: string } {
   const factor = highlightFactor(highlightContrast);
   // Each ground is held to the digits actually drawn on it: givens and typed digits on the peer
-  // ground, `digitSame` on the same-digit ground (and on a matching note's chip).
+  // ground (a pencil note matching the digit in focus is drawn in the typed colour too, D10),
+  // `digitSame` on the same-digit ground.
   return {
     peerCell: scaleWithinLegibility(board.cell, board.peerCell, factor, [board.digitGiven, board.digitUser]),
     sameDigitCell: scaleWithinLegibility(board.cell, board.sameDigitCell, factor, [board.digitSame]),

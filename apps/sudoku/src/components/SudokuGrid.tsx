@@ -130,7 +130,7 @@ function Cell({
   value: number;
   notes?: ReadonlySet<number>;
   notesAreHint?: boolean;
-  /** The digit in focus, or null: its pencil note gets the same-digit chip. */
+  /** The digit in focus, or null: its pencil note turns extra-bold, in the entered-digit colour (D10). */
   noteFocus: number | null;
   tabStop: boolean;
   logicCue?: 'focus' | 'evidence' | 'target';
@@ -494,8 +494,10 @@ function Cell({
         notes && notes.size > 0 ? (
           <View style={{ position: 'absolute', inset: 1, top: cageNotchH || 1, flexDirection: 'row', flexWrap: 'wrap' }}>
             {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => {
-              // The digit in focus stands out among the notes too: a small chip of the same-digit
-              // ground, with its digit colour. A hint's crossed-off note keeps the hint's look.
+              // The digit in focus stands out among the notes too: extra-bold, in the colour of the
+              // player's own digits, with nothing behind it (decision D10, tester feedback 16 Dec 2026:
+              // a solid chip made a "maybe" shout as loudly as an "is"). A hint's crossed-off note keeps
+              // the hint's look.
               const focused = assist && noteFocus === n && notes.has(n) && !eliminated?.includes(n);
               return (
                 <View
@@ -508,21 +510,16 @@ function Cell({
                     opacity: notes.has(n) ? 1 : 0,
                   }}
                 >
-                  {focused ? (
-                    <View pointerEvents="none" style={{
-                      position: 'absolute', inset: 1, borderRadius: Math.max(2, Math.round(noteSize * 0.3)),
-                      backgroundColor: highlightColors.sameDigitCell,
-                    }} />
-                  ) : null}
                   <MakeText
                     tone="muted"
                     weight="semibold"
                     style={{
                       fontSize: noteSize,
                       lineHeight: noteSize,
-                      color: eliminated?.includes(n) ? hintColor : focused ? board.digitSame : notesAreHint ? board.digitHint : board.note,
+                      color: eliminated?.includes(n) ? hintColor : focused ? board.digitUser : notesAreHint ? board.digitHint : board.note,
                       textDecorationLine: eliminated?.includes(n) ? 'line-through' : 'none',
                       fontVariant: ['tabular-nums'],
+                      ...(focused ? { fontWeight: '800' as const } : null),
                     }}
                   >
                     {String(n)}
