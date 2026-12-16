@@ -204,7 +204,8 @@ describe('digits stay readable on every ground they can land on', () => {
     for (const setting of [NORMAL, HIGH, MAX]) {
       const scaled = scaledHighlightColors(board, setting);
       grounds.push({ name: 'peerCell', colour: scaled.peerCell });
-      grounds.push({ name: 'sameDigitCell', colour: scaled.sameDigitCell });
+      // Not the same-digit ground: a lit square draws its digit in `digitSame`, never in the given
+      // or typed colour, so that pair is checked on its own below.
     }
     return grounds;
   }
@@ -251,11 +252,10 @@ describe('digits stay readable on every ground they can land on', () => {
       const board = makeThemes[name].board;
       for (const setting of [NORMAL, HIGH, MAX]) {
         const scaled = scaledHighlightColors(board, setting);
-        for (const ground of [scaled.peerCell, scaled.sameDigitCell]) {
-          for (const digit of [board.digitGiven, board.digitUser]) {
-            expect(ratio(digit, ground)).toBeGreaterThanOrEqual(DIGIT_FLOOR_ON_HIGHLIGHT);
-          }
+        for (const digit of [board.digitGiven, board.digitUser]) {
+          expect(ratio(digit, scaled.peerCell)).toBeGreaterThanOrEqual(DIGIT_FLOOR_ON_HIGHLIGHT);
         }
+        expect(ratio(board.digitSame, scaled.sameDigitCell)).toBeGreaterThanOrEqual(DIGIT_FLOOR_ON_HIGHLIGHT);
       }
     }
   });
@@ -282,5 +282,39 @@ describe('digits stay readable on every ground they can land on', () => {
     expect(relativeLuminance(parseHexColor(board.digitUser)!)).toBeGreaterThanOrEqual(
       relativeLuminance(parseHexColor(board.digitGiven)!),
     );
+  });
+});
+
+/**
+ * The check that was missing. Tester feedback, 15 Dec 2026: in Lock mode, picking 3 lit every 3 on
+ * the board and nobody could tell. The same-number grounds were 1.2 to 1.5:1 from a plain square.
+ *
+ * A square the player is meant to spot at a glance is a state indicator, so it gets the WCAG
+ * non-text floor, 3:1, against the plain square beside it. Lit squares never touch each other (two
+ * neighbours share a row or a column, so they cannot hold the same digit), so it is always a plain
+ * or row-and-column square that frames one. Its digit, and a matching note on its chip, keep 4.5:1.
+ */
+describe('the same-number highlight is unmistakable', () => {
+  const STATE_FLOOR = 3.0;
+  const TEXT_FLOOR = 4.5;
+  const ratio = (a: string, b: string) => contrastRatio(parseHexColor(a)!, parseHexColor(b)!);
+
+  it.each(THEME_NAMES)('%s lights same-number squares at least 3:1 from a plain square, Normal and up', (name) => {
+    const board = makeThemes[name].board;
+    for (const setting of [NORMAL, HIGH, MAX]) {
+      expect(ratio(scaledHighlightColors(board, setting).sameDigitCell, board.cell)).toBeGreaterThanOrEqual(STATE_FLOOR);
+    }
+  });
+
+  it.each(THEME_NAMES)('%s keeps the digit on a lit square, and a lit note, at 4.5:1 at every setting', (name) => {
+    const board = makeThemes[name].board;
+    for (const setting of [NORMAL, HIGH, MAX]) {
+      expect(ratio(board.digitSame, scaledHighlightColors(board, setting).sameDigitCell)).toBeGreaterThanOrEqual(TEXT_FLOOR);
+    }
+  });
+
+  it.each(THEME_NAMES)('%s turns the highlight off completely at Off', (name) => {
+    const board = makeThemes[name].board;
+    expect(scaledHighlightColors(board, OFF).sameDigitCell).toBe(board.cell);
   });
 });

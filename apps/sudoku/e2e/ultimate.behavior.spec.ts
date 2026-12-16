@@ -213,6 +213,48 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(page.getByRole('button', { name: new RegExp('^' + position + ', contains 5, entered') })).toBeVisible();
   });
 
+  test('lock mode: picking a digit lights every square that holds it, with no square selected', async ({ page }) => {
+    await gotoMenu(page);
+
+    await page.getByRole('button', { name: 'New Game' }).click();
+    await page.getByRole('button', { name: 'Change puzzle type' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
+    await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
+    await page.getByRole('button', { name: 'Start puzzle' }).click();
+    await expect(page.getByLabel('Sudoku grid')).toBeVisible();
+
+    await page.getByTestId('play-tools').getByRole('button', { name: 'Lock mode off' }).click();
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: pick a digit');
+    await expect(page.getByRole('button', { name: /^Cell row .+, selected$/ })).toHaveCount(0);
+
+    // A digit the board already shows. Every square rests on one plain ground until it is picked.
+    const given = (await page.getByRole('button', { name: /^Cell row .+, contains \d, given/ }).first().getAttribute('aria-label'))!;
+    const digit = given.match(/contains (\d)/)![1]!;
+    const grounds = async (name: RegExp) => new Set(await page.getByRole('button', { name })
+      .evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).backgroundColor)));
+    const holders = new RegExp(`^Cell row .+, contains ${digit},`);
+    const others = /^Cell row .+, (empty|contains (?!DIGIT)\d)/;
+    const plain = [...(await grounds(/^Cell row .+, empty/))];
+    expect(plain).toHaveLength(1);
+    expect([...(await grounds(holders))]).toEqual(plain);
+
+    // Pick it on the keypad: every square holding it shares one lit ground, and nothing else lights.
+    const key = page.getByRole('button', { name: new RegExp('^Digit ' + digit + '(,|$)') });
+    await key.click();
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: placing ' + digit);
+    await expect.poll(async () => {
+      const lit = await grounds(holders);
+      return lit.size === 1 && !lit.has(plain[0]!);
+    }).toBe(true);
+    expect([...(await grounds(new RegExp(others.source.replace('DIGIT', digit))))]).toEqual(plain);
+
+    // Picking it again lets go, and the board is plain again.
+    await key.click();
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: pick a digit');
+    await expect.poll(async () => [...(await grounds(holders))]).toEqual(plain);
+  });
+
   test('lock mode: tapping a filled cell selects that digit as the locked digit (does not erase)', async ({ page }) => {
     await gotoMenu(page);
 

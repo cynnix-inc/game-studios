@@ -93,6 +93,7 @@ function Cell({
   value,
   notes,
   notesAreHint,
+  noteFocus,
   tabStop,
   logicCue,
   eliminated,
@@ -129,6 +130,8 @@ function Cell({
   value: number;
   notes?: ReadonlySet<number>;
   notesAreHint?: boolean;
+  /** The digit in focus, or null: its pencil note gets the same-digit chip. */
+  noteFocus: number | null;
   tabStop: boolean;
   logicCue?: 'focus' | 'evidence' | 'target';
   eliminated?: readonly number[];
@@ -206,7 +209,9 @@ function Cell({
             ? highlightColors.peerCell
             : baseBg;
 
-  const digitColor = isWrongEntry ? board.errorDigit : given ? board.digitGiven : board.digitUser;
+  // A lit same-digit square draws its digit in `digitSame`, the colour made for that ground.
+  const litSame = !isWrongEntry && !isConflictPeer && !selected && assist && highlightSameValue;
+  const digitColor = isWrongEntry ? board.errorDigit : litSame ? board.digitSame : given ? board.digitGiven : board.digitUser;
   // The hint's amber ring and crossed-off notes use warm text, the hint card's own colour.
   const hintColor = makeTheme.warmText;
   const description = [
@@ -488,32 +493,43 @@ function Cell({
       {value === 0 ? (
         notes && notes.size > 0 ? (
           <View style={{ position: 'absolute', inset: 1, top: cageNotchH || 1, flexDirection: 'row', flexWrap: 'wrap' }}>
-            {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => (
-              <View
-                key={n}
-                style={{
-                  width: '33.33%',
-                  height: '33.33%',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  opacity: notes.has(n) ? 1 : 0,
-                }}
-              >
-                <MakeText
-                  tone="muted"
-                  weight="semibold"
+            {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => {
+              // The digit in focus stands out among the notes too: a small chip of the same-digit
+              // ground, with its digit colour. A hint's crossed-off note keeps the hint's look.
+              const focused = assist && noteFocus === n && notes.has(n) && !eliminated?.includes(n);
+              return (
+                <View
+                  key={n}
                   style={{
-                    fontSize: noteSize,
-                    lineHeight: noteSize,
-                    color: eliminated?.includes(n) ? hintColor : notesAreHint ? board.digitHint : board.note,
-                    textDecorationLine: eliminated?.includes(n) ? 'line-through' : 'none',
-                    fontVariant: ['tabular-nums'],
+                    width: '33.33%',
+                    height: '33.33%',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: notes.has(n) ? 1 : 0,
                   }}
                 >
-                  {String(n)}
-                </MakeText>
-              </View>
-            ))}
+                  {focused ? (
+                    <View pointerEvents="none" style={{
+                      position: 'absolute', inset: 1, borderRadius: Math.max(2, Math.round(noteSize * 0.3)),
+                      backgroundColor: highlightColors.sameDigitCell,
+                    }} />
+                  ) : null}
+                  <MakeText
+                    tone="muted"
+                    weight="semibold"
+                    style={{
+                      fontSize: noteSize,
+                      lineHeight: noteSize,
+                      color: eliminated?.includes(n) ? hintColor : focused ? board.digitSame : notesAreHint ? board.digitHint : board.note,
+                      textDecorationLine: eliminated?.includes(n) ? 'line-through' : 'none',
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {String(n)}
+                  </MakeText>
+                </View>
+              );
+            })}
           </View>
         ) : (
           <MakeText>{''}</MakeText>
@@ -549,6 +565,7 @@ export function SudokuGrid({
   notes,
   notesMode,
   selectedIndex,
+  focusDigit = null,
   uiSizing,
   cellSizePx,
   autoCandidatesEnabled,
@@ -590,6 +607,11 @@ export function SudokuGrid({
   notes?: Array<Set<number>>;
   notesMode?: boolean;
   selectedIndex: number | null;
+  /**
+   * Lock mode's chosen digit, or null. When set, every square holding it gets the same-digit
+   * ground even with no square selected (see computeGridHighlights).
+   */
+  focusDigit?: number | null;
   uiSizing?: UiSizingSettings;
   /**
    * Optional override used by responsive containers to ensure the grid never exceeds the viewport.
@@ -652,7 +674,10 @@ export function SudokuGrid({
   // Cells render in box order, but selection and keyboard navigation use row order.
   const cellRefs = useMemo(() => Array.from({ length: 81 }, () => React.createRef<View>()), []);
   const { theme: makeTheme } = useMakeTheme();
-  const highlights = React.useMemo(() => computeGridHighlights({ puzzle, selectedIndex }), [puzzle, selectedIndex]);
+  const highlights = React.useMemo(
+    () => computeGridHighlights({ puzzle, selectedIndex, focusDigit }),
+    [puzzle, selectedIndex, focusDigit],
+  );
 
   // Board frame (design system board.md):
   // - the outer wrapper paints the board frame (theme.board.frame, the box-line colour since D1)
@@ -891,6 +916,7 @@ export function SudokuGrid({
                             notes={notesToShow}
                             tabStop={i === (selectedIndex ?? 0)}
                             notesAreHint={inlineHintCandidates != null && notesToShow === inlineHintCandidates}
+                            noteFocus={!logicHint && effectiveHighlightAssistance ? highlights.digit : null}
                             logicCue={logicHint?.focusCell === i ? 'focus' : logicHint?.cells.includes(i) ? 'evidence' :
                               logicHint?.eliminations?.[i]?.length ? 'target' : undefined}
                             eliminated={logicHint?.eliminations?.[i]}
@@ -905,7 +931,8 @@ export function SudokuGrid({
                                 : !!logicHint.support?.includes(i))
                               : effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
                             highlightBox={!logicHint && effectiveHighlightAssistance && selectedIndex != null && highlights.box.has(i)}
-                            highlightSameValue={!logicHint && effectiveHighlightAssistance && selectedIndex != null && highlights.sameValue.has(i)}
+                            // Empty unless a square is selected or Lock mode has a digit.
+                            highlightSameValue={!logicHint && effectiveHighlightAssistance && highlights.sameValue.has(i)}
                             hasConflict={!!conflicts?.has(i) || flashCell === i || !!errorCells?.has(i)}
                             isRightEdge={isRightEdge}
                             isBottomEdge={isBottomEdge}
