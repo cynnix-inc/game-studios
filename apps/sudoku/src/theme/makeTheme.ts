@@ -109,7 +109,10 @@ export type MakeTheme = {
     cell: string;
     /** `board-digit-given` */
     digitGiven: string;
-    /** `board-digit-entered` */
+    /**
+     * `board-digit-entered`: the player's own digits, and (extra-bold) a pencil note matching the digit
+     * in focus (decision D10, 16 Dec 2026). Held to 4.5:1 on every ground at every Highlight setting.
+     */
     digitUser: string;
     /** `board-digit-hint` */
     digitHint: string;
@@ -121,8 +124,14 @@ export type MakeTheme = {
     selectionRing: string;
     /** `board-cell-peer` */
     peerCell: string;
-    /** `board-cell-same` */
+    /**
+     * `board-cell-same`: squares holding the digit in focus (Lock mode's, or the selected square's).
+     * At least 3:1 against `cell` (tester feedback 15 Dec 2026: the old grounds, 1.2 to 1.5:1, went
+     * unnoticed).
+     */
     sameDigitCell: string;
+    /** `board-digit-same`: the digit on a same-digit square. 4.5:1 on it. */
+    digitSame: string;
     /** `board-cell-error` */
     errorCell: string;
     /** `board-digit-error` */
@@ -185,7 +194,8 @@ const makeThemeDefault: MakeTheme = {
     selectedCell: '#0e3a42',
     selectionRing: '#2fc4d6',
     peerCell: '#1d2b32',
-    sameDigitCell: '#143036',
+    sameDigitCell: '#247884',
+    digitSame: '#ffffff',
     errorCell: '#3a1e1d',
     errorDigit: '#ff8b80',
     conflictPeerCell: '#33262a',
@@ -244,10 +254,11 @@ const makeThemeLight: MakeTheme = {
      */
     peerCell: '#e8edf3',
     /**
-     * Warm and pale, so the three board states read as a set: cool slate for "shares a house", warm
-     * for "same digit", purple for "you are here". (A paler purple would collide with selectedCell.)
+     * Warm, so the three board states read as a set: cool slate for "shares a house", warm for "same
+     * digit", purple for "you are here". (A purple would collide with selectedCell.)
      */
-    sameDigitCell: '#fdeada',
+    sameDigitCell: '#ec6722',
+    digitSame: '#0f172a',
     errorCell: '#fecaca',
     errorDigit: '#991b1b',
     conflictPeerCell: '#fee2e2',
@@ -296,7 +307,8 @@ const makeThemeDark: MakeTheme = {
     selectedCell: '#334155',
     selectionRing: '#cbd5e1',
     peerCell: '#1e1e21',
-    sameDigitCell: '#2a2a2e',
+    sameDigitCell: '#69696b',
+    digitSame: '#ffffff',
     errorCell: '#3f1d1d',
     errorDigit: '#f87171',
     conflictPeerCell: '#2c2022',
@@ -345,7 +357,8 @@ const makeThemeGrayscale: MakeTheme = {
     selectedCell: '#4b5563',
     selectionRing: '#d1d5db',
     peerCell: '#2a3442',
-    sameDigitCell: '#394456',
+    sameDigitCell: '#70767f',
+    digitSame: '#ffffff',
     errorCell: '#3b2626',
     errorDigit: '#fca5a5',
     conflictPeerCell: '#2e2626',

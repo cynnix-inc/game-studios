@@ -213,6 +213,80 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(page.getByRole('button', { name: new RegExp('^' + position + ', contains 5, entered') })).toBeVisible();
   });
 
+  test('lock mode: picking a digit lights every square that holds it, with no square selected', async ({ page }) => {
+    await gotoMenu(page);
+
+    await page.getByRole('button', { name: 'New Game' }).click();
+    await page.getByRole('button', { name: 'Change puzzle type' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
+    await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
+    await page.getByRole('button', { name: 'Start puzzle' }).click();
+    await expect(page.getByLabel('Sudoku grid')).toBeVisible();
+
+    await page.getByTestId('play-tools').getByRole('button', { name: 'Lock mode off' }).click();
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: pick a digit');
+    await expect(page.getByRole('button', { name: /^Cell row .+, selected$/ })).toHaveCount(0);
+
+    // A digit the board already shows. Every square rests on one plain ground until it is picked.
+    const given = (await page.getByRole('button', { name: /^Cell row .+, contains \d, given/ }).first().getAttribute('aria-label'))!;
+    const digit = given.match(/contains (\d)/)![1]!;
+    const grounds = async (name: RegExp) => new Set(await page.getByRole('button', { name })
+      .evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).backgroundColor)));
+    const holders = new RegExp(`^Cell row .+, contains ${digit},`);
+    const others = /^Cell row .+, (empty|contains (?!DIGIT)\d)/;
+    const plain = [...(await grounds(/^Cell row .+, empty/))];
+    expect(plain).toHaveLength(1);
+    expect([...(await grounds(holders))]).toEqual(plain);
+
+    // Pick it on the keypad: every square holding it shares one lit ground, and nothing else lights.
+    const key = page.getByRole('button', { name: new RegExp('^Digit ' + digit + '(,|$)') });
+    await key.click();
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: placing ' + digit);
+    await expect.poll(async () => {
+      const lit = await grounds(holders);
+      return lit.size === 1 && !lit.has(plain[0]!);
+    }).toBe(true);
+    expect([...(await grounds(new RegExp(others.source.replace('DIGIT', digit))))]).toEqual(plain);
+
+    // Picking it again lets go, and the board is plain again.
+    await key.click();
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: pick a digit');
+    await expect.poll(async () => [...(await grounds(holders))]).toEqual(plain);
+
+    // A pencil note of the picked digit stands out too: extra-bold, in the player's digit colour, with
+    // nothing behind it (decision D10, 16 Dec 2026). In Lock mode with Notes on, tapping a square
+    // where the digit can still go pencils it in.
+    const squares = (await page.getByRole('button', { name: /^Cell row / })
+      .evaluateAll((cells) => cells.map((cell) => cell.getAttribute('aria-label') ?? '')))
+      .map((label) => {
+        const [, r, c, v] = /^Cell row (\d), column (\d), (?:contains (\d))?/.exec(label) ?? [];
+        return { r: Number(r), c: Number(c), v: v ? Number(v) : 0 };
+      });
+    const sees = (a: { r: number; c: number }, b: { r: number; c: number }) => a.r === b.r || a.c === b.c
+      || (Math.ceil(a.r / 3) === Math.ceil(b.r / 3) && Math.ceil(a.c / 3) === Math.ceil(b.c / 3));
+    const spot = squares.find((s) => s.v === 0 && !squares.some((o) => o.v === Number(digit) && sees(o, s)))!;
+    const square = page.getByRole('button', { name: new RegExp(`^Cell row ${spot.r}, column ${spot.c},`) });
+    await key.click();
+    await page.getByTestId('play-tools').getByRole('button', { name: 'Notes off' }).click();
+    await square.click();
+    await expect(square).toHaveAttribute('aria-label', new RegExp(`, notes ${digit}(,|$)`));
+    const note = square.getByText(digit, { exact: true });
+    const look = () => note.evaluate((el) => ({
+      colour: getComputedStyle(el).color,
+      weight: getComputedStyle(el).fontWeight,
+      alone: el.parentElement?.childElementCount === 1,
+    }));
+    await expect.poll(async () => (await look()).weight).toBe('800');
+    const focused = await look();
+    expect(focused.alone).toBe(true);
+
+    // Letting go of the digit makes it an ordinary note again.
+    await key.click();
+    await expect.poll(async () => (await look()).weight).toBe('600');
+    expect((await look()).colour).not.toBe(focused.colour);
+  });
+
   test('lock mode: tapping a filled cell selects that digit as the locked digit (does not erase)', async ({ page }) => {
     await gotoMenu(page);
 

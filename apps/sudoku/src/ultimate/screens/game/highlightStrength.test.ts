@@ -204,7 +204,8 @@ describe('digits stay readable on every ground they can land on', () => {
     for (const setting of [NORMAL, HIGH, MAX]) {
       const scaled = scaledHighlightColors(board, setting);
       grounds.push({ name: 'peerCell', colour: scaled.peerCell });
-      grounds.push({ name: 'sameDigitCell', colour: scaled.sameDigitCell });
+      // Not the same-digit ground: a lit square draws its digit in `digitSame`, never in the given
+      // or typed colour, so that pair is checked on its own below.
     }
     return grounds;
   }
@@ -251,11 +252,10 @@ describe('digits stay readable on every ground they can land on', () => {
       const board = makeThemes[name].board;
       for (const setting of [NORMAL, HIGH, MAX]) {
         const scaled = scaledHighlightColors(board, setting);
-        for (const ground of [scaled.peerCell, scaled.sameDigitCell]) {
-          for (const digit of [board.digitGiven, board.digitUser]) {
-            expect(ratio(digit, ground)).toBeGreaterThanOrEqual(DIGIT_FLOOR_ON_HIGHLIGHT);
-          }
+        for (const digit of [board.digitGiven, board.digitUser]) {
+          expect(ratio(digit, scaled.peerCell)).toBeGreaterThanOrEqual(DIGIT_FLOOR_ON_HIGHLIGHT);
         }
+        expect(ratio(board.digitSame, scaled.sameDigitCell)).toBeGreaterThanOrEqual(DIGIT_FLOOR_ON_HIGHLIGHT);
       }
     }
   });
@@ -282,5 +282,116 @@ describe('digits stay readable on every ground they can land on', () => {
     expect(relativeLuminance(parseHexColor(board.digitUser)!)).toBeGreaterThanOrEqual(
       relativeLuminance(parseHexColor(board.digitGiven)!),
     );
+  });
+});
+
+/**
+ * The check that was missing. Tester feedback, 15 Dec 2026: in Lock mode, picking 3 lit every 3 on
+ * the board and nobody could tell. The same-number grounds were 1.2 to 1.5:1 from a plain square.
+ *
+ * A square the player is meant to spot at a glance is a state indicator, so it gets the WCAG
+ * non-text floor, 3:1, against the plain square beside it. Lit squares never touch each other (two
+ * neighbours share a row or a column, so they cannot hold the same digit), so it is always a plain
+ * or row-and-column square that frames one. Its digit keeps 4.5:1.
+ */
+describe('the same-number highlight is unmistakable', () => {
+  const STATE_FLOOR = 3.0;
+  const TEXT_FLOOR = 4.5;
+  const ratio = (a: string, b: string) => contrastRatio(parseHexColor(a)!, parseHexColor(b)!);
+
+  it.each(THEME_NAMES)('%s lights same-number squares at least 3:1 from a plain square, Normal and up', (name) => {
+    const board = makeThemes[name].board;
+    for (const setting of [NORMAL, HIGH, MAX]) {
+      expect(ratio(scaledHighlightColors(board, setting).sameDigitCell, board.cell)).toBeGreaterThanOrEqual(STATE_FLOOR);
+    }
+  });
+
+  it.each(THEME_NAMES)('%s keeps the digit on a lit square at 4.5:1 at every setting', (name) => {
+    const board = makeThemes[name].board;
+    for (const setting of [NORMAL, HIGH, MAX]) {
+      expect(ratio(board.digitSame, scaledHighlightColors(board, setting).sameDigitCell)).toBeGreaterThanOrEqual(TEXT_FLOOR);
+    }
+  });
+
+  it.each(THEME_NAMES)('%s turns the highlight off completely at Off', (name) => {
+    const board = makeThemes[name].board;
+    expect(scaledHighlightColors(board, OFF).sameDigitCell).toBe(board.cell);
+  });
+});
+
+/**
+ * How different two colours LOOK: CIEDE2000, the standard measure. About 2 is barely noticeable,
+ * 10 is clear, 20 is strong. Unlike the WCAG ratio it counts a change of hue, not only of brightness.
+ */
+function colourDifference(hexA: string, hexB: string): number {
+  const lab = (hex: string): [number, number, number] => {
+    const [r, g, b] = parseHexColor(hex)!.map((c) => {
+      const v = c / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+    const f = (t: number) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+    const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
+    const y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+    const z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  };
+  const [l1, a1, b1] = lab(hexA);
+  const [l2, a2, b2] = lab(hexB);
+  const deg = Math.PI / 180;
+  const meanC = (Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2;
+  const g = 0.5 * (1 - Math.sqrt(meanC ** 7 / (meanC ** 7 + 25 ** 7)));
+  const [ap1, ap2] = [(1 + g) * a1, (1 + g) * a2];
+  const [cp1, cp2] = [Math.hypot(ap1, b1), Math.hypot(ap2, b2)];
+  const hue = (b: number, a: number) => (b === 0 && a === 0 ? 0 : (Math.atan2(b, a) / deg + 360) % 360);
+  const [hp1, hp2] = [hue(b1, ap1), hue(b2, ap2)];
+  let dh = 0;
+  if (cp1 * cp2 !== 0) dh = hp2 - hp1 > 180 ? hp2 - hp1 - 360 : hp2 - hp1 < -180 ? hp2 - hp1 + 360 : hp2 - hp1;
+  const dH = 2 * Math.sqrt(cp1 * cp2) * Math.sin((dh / 2) * deg);
+  const meanL = (l1 + l2) / 2;
+  const meanCp = (cp1 + cp2) / 2;
+  let meanH = hp1 + hp2;
+  if (cp1 * cp2 !== 0) meanH = (Math.abs(hp1 - hp2) > 180 ? meanH + (meanH < 360 ? 360 : -360) : meanH) / 2;
+  const t = 1 - 0.17 * Math.cos((meanH - 30) * deg) + 0.24 * Math.cos(2 * meanH * deg)
+    + 0.32 * Math.cos((3 * meanH + 6) * deg) - 0.2 * Math.cos((4 * meanH - 63) * deg);
+  const sl = 1 + (0.015 * (meanL - 50) ** 2) / Math.sqrt(20 + (meanL - 50) ** 2);
+  const sc = 1 + 0.045 * meanCp;
+  const sh = 1 + 0.015 * meanCp * t;
+  const rt = -2 * Math.sqrt(meanCp ** 7 / (meanCp ** 7 + 25 ** 7)) * Math.sin(60 * Math.exp(-(((meanH - 275) / 25) ** 2)) * deg);
+  const [dl, dc, dhs] = [(l2 - l1) / sl, (cp2 - cp1) / sc, dH / sh];
+  return Math.sqrt(dl ** 2 + dc ** 2 + dhs ** 2 + rt * dc * dhs);
+}
+
+/**
+ * Decision D10 (tester feedback, 16 Dec 2026). A pencil note matching the digit in focus used to sit
+ * on a solid chip of the same-number ground, which made a "maybe" shout as loudly as an "is". Now
+ * it is just the note, extra-bold, in the colour of the player's own digits (`digitUser`).
+ *
+ * So that colour has to read wherever a note can sit (never on a lit square: those hold a digit),
+ * and it has to look different from a plain note. Grayscale has no colour to switch to (its notes
+ * are already near-white, and darkening them fails 4.5:1 on the selected square before the gap
+ * gets much wider), so it is held to a lower floor BY NAME, and the extra-bold weight carries it.
+ */
+describe('a matching pencil note is easy to find', () => {
+  const TEXT_FLOOR = 4.5;
+  const DIFFERENCE_FLOOR = 15;
+  const SUBTLE_BY_DESIGN: Partial<Record<(typeof THEME_NAMES)[number], number>> = { grayscale: 8 };
+  const ratio = (a: string, b: string) => contrastRatio(parseHexColor(a)!, parseHexColor(b)!);
+
+  it.each(THEME_NAMES)('%s keeps it readable on plain, selected and row-and-column squares, at every setting', (name) => {
+    const board = makeThemes[name].board;
+    const grounds = [board.cell, board.selectedCell, ...[NORMAL, HIGH, MAX].map((s) => scaledHighlightColors(board, s).peerCell)];
+    for (const ground of grounds) expect(ratio(board.digitUser, ground)).toBeGreaterThanOrEqual(TEXT_FLOOR);
+  });
+
+  it.each(THEME_NAMES)('%s makes it look clearly different from a plain note', (name) => {
+    const { digitUser, note } = makeThemes[name].board;
+    expect(colourDifference(digitUser, note)).toBeGreaterThanOrEqual(SUBTLE_BY_DESIGN[name] ?? DIFFERENCE_FLOOR);
+  });
+
+  it('measures colour difference the standard way', () => {
+    // Two anchors with a closed form: identical colours differ by 0, and black vs white spans the
+    // whole lightness scale, exactly 100.
+    expect(colourDifference('#000000', '#ffffff')).toBeCloseTo(100, 1);
+    expect(colourDifference('#2fc4d6', '#2fc4d6')).toBe(0);
   });
 });

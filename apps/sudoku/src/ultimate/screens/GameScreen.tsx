@@ -1153,6 +1153,8 @@ export function UltimateGameScreen({
                 notes={notes}
                 notesMode={notesMode}
                 selectedIndex={selectedIndex}
+                // Lock mode: picking a digit lights every square that holds it, selection or not.
+                focusDigit={lockMode ? lockedDigit : null}
                 uiSizing={sizing ?? undefined}
                 cellSizePx={variant === 'killer' ? (layout.board - 10) / 9 : layout.cell}
                 autoCandidatesEnabled={toggles?.autoCandidates ?? false}
