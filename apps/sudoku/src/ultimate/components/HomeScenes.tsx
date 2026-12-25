@@ -2,6 +2,7 @@ import React from 'react';
 import { Image, Pressable, View } from 'react-native';
 import { Check, LockKeyhole } from 'lucide-react-native';
 import { MakeButton } from '../../components/make/MakeButton';
+import { LIST_GROUP_GAP } from '../../components/make/MakeList';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { radius, space, type as typeScale } from '../../theme/tokens';
@@ -15,6 +16,10 @@ const milestones: Partial<Record<SceneId, string>> = {
   'sunset-cliffs': 'Win 26 Weekly Challenges.',
   starfall: 'Win 52 Weekly Challenges.',
 };
+const ALL = Object.keys(SCENES) as SceneId[];
+const EXCLUSIVE = Object.keys(milestones) as SceneId[];
+/** A locked thumbnail sits under the page ground at this opacity: dimmed on dark themes, faded on Light (D11). */
+const LOCKED_DIM = 0.45;
 
 export function HomeScenes() {
   const { theme } = useMakeTheme();
@@ -36,6 +41,47 @@ export function HomeScenes() {
   const saved = preview && owned.includes(preview);
   const choice = preview && CHOICE_SCENES.includes(preview);
   const message = <MakeText accessibilityRole="alert" style={{ color: theme.danger.text }}>Couldn’t save. Please try again.</MakeText>;
+  // Locked scenes stay in view, because a choice is spent on one the player can see, but they are
+  // grouped after the player's own and dimmed, and an exclusive one says how it is earned
+  // (decision D11, 25 Dec 2026). Picking scenes for the daily rotation lists only owned ones.
+  const sections: { label?: string; ids: SceneId[] }[] = picks ? [{ ids: owned }]
+    : [
+        { label: 'Your scenes', ids: ALL.filter((id) => owned.includes(id)) },
+        { label: 'Unlock with a choice', ids: CHOICE_SCENES.filter((id) => !owned.includes(id)) },
+        { label: 'Exclusive rewards', ids: EXCLUSIVE.filter((id) => !owned.includes(id)) },
+      ].filter((section) => section.ids.length > 0);
+  const card = (id: SceneId) => {
+    const locked = !owned.includes(id);
+    const selected = picks ? picks.includes(id) : id === active;
+    const how = locked ? milestones[id]?.replace(/\.$/, '') : undefined;
+    return (
+      <Pressable key={id} accessibilityRole="button" accessibilityLabel={SCENES[id]}
+        accessibilityState={{ selected, disabled: !loaded || saving }} disabled={!loaded || saving}
+        accessibilityHint={locked ? milestones[id] ?? 'Unlock with a scene choice' : 'Owned'}
+        onPress={() => {
+          setError(false);
+          if (!picks) setPreview(id);
+          else setPicks(selected ? picks.filter(pick => pick !== id) : [...picks, id]);
+        }} style={{ width: '48%', gap: space[2] }}>
+        <View style={{ aspectRatio: 1.42, width: '100%', borderRadius: radius.md, overflow: 'hidden', borderWidth: 2, borderColor: selected ? theme.accent : 'transparent' }}>
+          <Image accessible={false} source={sceneArt[id]} style={{ width: '100%', height: '100%' }} />
+          {locked ? (
+            <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: theme.bg, opacity: LOCKED_DIM }} />
+          ) : null}
+          {selected || locked ? (
+            <View style={{ position: 'absolute', right: space[2], bottom: space[2], width: 24, height: 24, borderRadius: radius.full,
+              alignItems: 'center', justifyContent: 'center', backgroundColor: theme.scene.chip }}>
+              {locked ? <LockKeyhole size={14} color={theme.scene.ink} /> : <Check size={14} color={theme.scene.done} />}
+            </View>
+          ) : null}
+        </View>
+        <View>
+          <MakeText style={[typeScale.callout, { color: theme.text.primary }]}>{SCENES[id]}</MakeText>
+          {how ? <MakeText style={[typeScale.footnote, { color: theme.text.muted }]}>{how}</MakeText> : null}
+        </View>
+      </Pressable>
+    );
+  };
   return (
     <View style={{ gap: space[3] }}>
       <MakeText style={[typeScale.headline, { color: theme.text.primary }]}>{SCENES[active]} · {rotation.length ? 'Daily rotation' : 'Pinned'}</MakeText>
@@ -59,32 +105,20 @@ export function HomeScenes() {
         </View>
       ) : null}
       {error && !preview ? message : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: space[4] }}>
-        {(picks ? owned : Object.keys(SCENES) as SceneId[]).map((id) => {
-          const locked = !owned.includes(id);
-          const selected = picks ? picks.includes(id) : id === active;
-          return (
-            <Pressable key={id} accessibilityRole="button" accessibilityLabel={SCENES[id]}
-              accessibilityState={{ selected, disabled: !loaded || saving }} disabled={!loaded || saving}
-              accessibilityHint={locked ? milestones[id] ?? 'Unlock with a scene choice' : 'Owned'}
-              onPress={() => {
-                setError(false);
-                if (!picks) setPreview(id);
-                else setPicks(selected ? picks.filter(pick => pick !== id) : [...picks, id]);
-              }} style={{ width: '48%', gap: space[2] }}>
-              <View style={{ aspectRatio: 1.42, width: '100%', borderRadius: radius.md, overflow: 'hidden', borderWidth: 2, borderColor: selected ? theme.accent : 'transparent' }}>
-                <Image accessible={false} source={sceneArt[id]} style={{ width: '100%', height: '100%' }} />
-                {selected || locked ? (
-                  <View style={{ position: 'absolute', right: space[2], bottom: space[2], width: 24, height: 24, borderRadius: radius.full,
-                    alignItems: 'center', justifyContent: 'center', backgroundColor: theme.scene.chip }}>
-                    {locked ? <LockKeyhole size={14} color={theme.scene.ink} /> : <Check size={14} color={theme.scene.done} />}
-                  </View>
-                ) : null}
-              </View>
-              <MakeText style={[typeScale.callout, { color: theme.text.primary }]}>{SCENES[id]}</MakeText>
-            </Pressable>
-          );
-        })}
+      <View style={{ gap: LIST_GROUP_GAP }}>
+        {sections.map((section) => (
+          <View key={section.label ?? 'all'}>
+            {section.label ? (
+              <MakeText accessibilityRole="header"
+                style={[typeScale.callout, { color: theme.text.secondary, fontWeight: '600', marginBottom: space[2] }]}>
+                {section.label}
+              </MakeText>
+            ) : null}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: space[4] }}>
+              {section.ids.map(card)}
+            </View>
+          </View>
+        ))}
       </View>
       {preview ? (
         <Sheet title={SCENES[preview]} onClose={() => setPreview(null)} footer={saved ?
