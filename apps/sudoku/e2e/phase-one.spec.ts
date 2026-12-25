@@ -638,6 +638,18 @@ test('a scene choice survives reload, never displaces the pinned scene and suppo
   await button(page, 'Settings').click();
   await button(page, 'Home scenes').click();
   await expect(page.getByText(/1 choice left/)).toBeVisible();
+  // Locked scenes stay in view to choose from, but after the player's own and dimmed, and an
+  // exclusive one says how it is earned (decision D11).
+  const heading = (name: string) => page.getByRole('heading', { name, exact: true });
+  const top = async (name: string, role: 'heading' | 'button') =>
+    (await (role === 'heading' ? heading(name) : button(page, name)).boundingBox())!.y;
+  const dimmed = (name: string) => button(page, name).evaluate((card) =>
+    [...card.querySelectorAll('*')].some((node) => getComputedStyle(node).opacity === '0.45'));
+  for (const name of ['Your scenes', 'Unlock with a choice', 'Exclusive rewards']) await expect(heading(name)).toBeVisible();
+  await expect(page.getByText('Win 12 Weekly Challenges', { exact: true })).toBeVisible();
+  expect(await dimmed('Cedar Mist')).toBe(true);
+  expect(await dimmed('First Light')).toBe(false);
+  expect(await top('Cedar Mist', 'button')).toBeGreaterThan(await top('Unlock with a choice', 'heading'));
   await button(page, 'Northern Lights').click();
   await expect(page.getByText('Win 12 Weekly Challenges.')).toBeVisible();
   await expect(button(page, 'Use one choice')).toHaveCount(0);
@@ -646,6 +658,10 @@ test('a scene choice survives reload, never displaces the pinned scene and suppo
   await button(page, 'Use one choice').click();
   await expect(page.getByText('First Light · Pinned')).toBeVisible();
   await expect(button(page, 'Set up daily rotation')).toBeVisible();
+  // The chosen scene joins the player's own, at full brightness.
+  expect(await dimmed('Cedar Mist')).toBe(false);
+  expect(await top('Cedar Mist', 'button')).toBeGreaterThan(await top('Your scenes', 'heading'));
+  expect(await top('Cedar Mist', 'button')).toBeLessThan(await top('Unlock with a choice', 'heading'));
   await button(page, 'Cedar Mist').click();
   await button(page, 'Pin to Home').click();
   await expect(page.getByText('Cedar Mist · Pinned')).toBeVisible();

@@ -21,6 +21,26 @@ test('make theme: home hub renders a flat ground, landscape and primary button',
   const play = page.getByRole('button', { name: 'New Game' });
   await expect(play).toBeVisible();
   expect(await play.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(47, 196, 214)');
+
+  // Scroll bars with a mouse: slim, rounded, no arrows, in border-control. Without these rules
+  // Windows draws a light grey bar with arrows on every dark sheet (Neil, 25 Dec 2026).
+  const bar = await page.evaluate(() => {
+    const rules: CSSStyleRule[] = [];
+    const walk = (list: CSSRuleList) => {
+      for (const rule of Array.from(list)) {
+        if (rule instanceof CSSStyleRule) rules.push(rule);
+        if ('cssRules' in rule) walk((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) walk(sheet.cssRules);
+    const rule = (selector: string) => rules.find((r) => r.selectorText === selector)?.style;
+    return {
+      colour: getComputedStyle(document.documentElement).getPropertyValue('--us-scrollbar').trim(),
+      thumb: rule('::-webkit-scrollbar-thumb')?.getPropertyValue('background') ?? '',
+      arrows: rule('::-webkit-scrollbar-button')?.getPropertyValue('display') ?? '',
+    };
+  });
+  expect(bar).toEqual({ colour: '#7c8b90', thumb: expect.stringContaining('var(--us-scrollbar'), arrows: 'none' });
   const scene = page.getByTestId('home-art');
   await expect(scene).toBeInViewport();
   const frame = (await scene.boundingBox())!;
