@@ -23,6 +23,8 @@ Before testing signed-in saves, apply [migration 0007](../supabase/migrations/00
 
 Verify a guest save survives sign-in and sign-out, then use two test sessions on one account. Resume Killer with notes and redo intact, edit it offline in both sessions and check that both copies remain available. Opening Classic must leave Killer alone. Confirm a pending Daily score stays on its original device and account. Check an interrupted save and a fresh offline launch.
 
+Send feedback needs migration 0008 on the same database. See [Send feedback](send-feedback.md).
+
 ## Puzzle supply
 
 The web export includes one active pack for each of six difficulties in each mode. Classic downloads 80 boards per difficulty on startup and checks for updates on reconnect. Killer downloads 20 for the selected difficulty on first use. The app reuses verified downloads. Both start with 40 boards per level. Old URLs stay available for existing installs.
