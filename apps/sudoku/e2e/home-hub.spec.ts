@@ -49,19 +49,19 @@ test('home: renders Make menu and navigates within the new screen state machine'
 
   // Navigation: Daily Challenge -> daily challenges screen (calendar button)
   await page.getByRole('button', { name: 'Archive' }).click();
-  await expect(page.getByRole('button', { name: 'Back to Home', exact: true })).toBeVisible();
+  const back = page.getByRole('button', { name: 'Back to Home', exact: true });
+  await expect(back).toBeVisible();
   // The calendar is the hero now (This Week strip removed); today is pre-selected
   // so the single Play button reads 'Play today' on a fresh profile.
   await expect(page.getByRole('button', { name: 'Play today' })).toBeVisible();
 
-  // Navigation: Leaderboard and Settings
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Rankings' }).click();
-  await expect(page.getByText('Rankings', { exact: true })).toBeVisible();
-
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
-  await expect(page.getByText('Settings', { exact: true })).toBeVisible();
+  // Navigation: Back returns Home from each screen, and each link opens the screen it names.
+  for (const name of ['Rankings', 'Progress', 'Settings']) {
+    await back.click();
+    await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  }
 });
 
 test('home: a remembered setup starts immediately and still allows choosing another puzzle', async ({ page }) => {

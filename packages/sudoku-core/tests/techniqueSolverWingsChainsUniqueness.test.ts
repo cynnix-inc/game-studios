@@ -941,6 +941,7 @@ describe('step-by-step soundness audit (Fiendish and Ultimate techniques)', () =
     },
   );
 
+  // The one in-order audit across every tier, for all the techniques and not only this file's.
   test('no step ever removes a true candidate, across every tier and many seeds', () => {
     let steps = 0;
     const seen = new Set<RatingTechniqueId>();
@@ -954,7 +955,8 @@ describe('step-by-step soundness audit (Fiendish and Ultimate techniques)', () =
       }
     }
     expect(steps).toBeGreaterThan(200);
-    for (const id of ['XY_WING', 'AIC'] as const) expect(Array.from(seen)).toContain(id);
+    // The sweep proves nothing unless it actually reached the harder techniques.
+    for (const id of ['SIMPLE_COLORING', 'XY_WING', 'AIC'] as const) expect(Array.from(seen)).toContain(id);
   }, 900_000);
 
   test('the same audit holds when each technique is run out of ladder order', () => {

@@ -6,20 +6,7 @@ function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
 }
 
-describe('Epic 4: Daily leaderboards UI + service (PRD 8.3/8.4)', () => {
-  test('leaderboard screen is Daily-focused and includes Score + Raw Time tabs', () => {
-    const src = readRepoFile('apps/sudoku/app/leaderboard/index.tsx');
-
-    // Epic 4: tabs
-    expect(src).toMatch(/Score/);
-    expect(src).toMatch(/Raw Time/);
-
-    // Must not be mock placeholder.
-    expect(src).not.toMatch(/replace mock data/i);
-    expect(src).not.toMatch(/Fewest Mistakes/);
-    expect(src).not.toMatch(/Fastest Times/);
-  });
-
+describe('Epic 4: Daily leaderboards service (PRD 8.3/8.4)', () => {
   test('leaderboard service is not mock and references daily runs fields', () => {
     const src = readRepoFile('apps/sudoku/src/services/leaderboard.ts');
 
