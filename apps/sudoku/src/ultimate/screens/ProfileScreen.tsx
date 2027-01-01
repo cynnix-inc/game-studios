@@ -21,7 +21,9 @@ import { AccountSavePanel } from '../components/AccountSavePanel';
 import { useUnsavedRecords } from '../components/RecordSaveWarning';
 import { isSupabaseConfigured } from '../../services/backendConfig';
 
-import { DISPLAY_NAME_MAX_LENGTH, ensureDefaultLeaderboardName, setMyLeaderboardName } from '../../services/leaderboardName';
+import { DISPLAY_NAME_MAX_LENGTH, ensureDefaultLeaderboardName, isAutoAssignedName, setMyLeaderboardName } from '../../services/leaderboardName';
+import { playerInitials } from '../../services/playerInitials';
+import { rememberPublicName } from '../../bootstrap/publicName';
 import { loadLocalStats, observeStats, statsVersion } from '../../services/stats';
 import { summarizeStats, winRatePct, type StatsSummary } from '../../services/statsSummary';
 import { getSettingsToggles } from '../../services/settingsModel';
@@ -32,13 +34,6 @@ function displayName(profile: PlayerProfile | null): string {
   if (!profile) return 'Guest';
   if (profile.mode === 'guest') return profile.displayName;
   return profile.displayName ?? profile.email ?? 'Account';
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '??';
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
-  return `${parts[0]!.slice(0, 1)}${parts[parts.length - 1]!.slice(0, 1)}`.toUpperCase();
 }
 
 function formatDuration(ms: number): string {
@@ -95,7 +90,7 @@ export function UltimateProfileScreen({ profile, onBack, backLabel = 'Back to Ho
       // ("First L" from Google, else the email). A name the player typed is never touched.
       // Hard-bounded: this screen must never sit on "…" forever, whatever the network does.
       const res = await Promise.race([
-        ensureDefaultLeaderboardName(),
+        ensureDefaultLeaderboardName(owner ?? undefined),
         new Promise<{ applied: false; reason: 'error' }>((resolve) =>
           setTimeout(() => resolve({ applied: false, reason: 'error' }), 12_000),
         ),
@@ -103,6 +98,7 @@ export function UltimateProfileScreen({ profile, onBack, backLabel = 'Back to Ho
       if (!alive) return;
       if (res.applied) {
         setLbName({ status: 'ready', name: res.name });
+        if (owner) void rememberPublicName(owner, res.name);
         setNameNotice({ tone: 'ok', text: 'We picked this name from your account. You can change it any time.' });
         return;
       }
@@ -116,6 +112,7 @@ export function UltimateProfileScreen({ profile, onBack, backLabel = 'Back to Ho
       }
       // kept_custom / nothing_derivable: show whatever the server currently has.
       setLbName({ status: 'ready', name: res.name ?? null });
+      if (owner && res.name && !isAutoAssignedName(res.name)) void rememberPublicName(owner, res.name);
     })();
     return () => {
       alive = false;
@@ -126,19 +123,20 @@ export function UltimateProfileScreen({ profile, onBack, backLabel = 'Back to Ho
     if (nameSaving) return;
     setNameSaving(true);
     setNameNotice(null);
-    const res = await setMyLeaderboardName(nameDraft);
+    const res = await setMyLeaderboardName(nameDraft, owner ?? undefined);
     setNameSaving(false);
     if (!res.ok) {
       setNameNotice({ tone: 'error', text: res.error.message });
       return;
     }
     setLbName({ status: 'ready', name: res.name });
+    if (owner) void rememberPublicName(owner, res.name);
     setNameEditing(false);
     setNameNotice({
       tone: 'ok',
       text: res.retroApplied ? 'Saved. Rankings now show your new name.' : 'Saved. New scores will use this name.',
     });
-  }, [nameDraft, nameSaving]);
+  }, [nameDraft, nameSaving, owner]);
 
   // The account may change while its verified history is being downloaded.
   React.useEffect(() => {
@@ -200,7 +198,7 @@ export function UltimateProfileScreen({ profile, onBack, backLabel = 'Back to Ho
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
-        <MakeText style={[typeScale.title3, { color: makeTheme.text.primary }]}>{initials(name)}</MakeText>
+        <MakeText style={[typeScale.title3, { color: makeTheme.text.primary }]}>{playerInitials(name)}</MakeText>
       </View>
       {/* The account address shows once, labelled, and apart from the public name below. */}
       <View style={{ flex: 1, minWidth: 0 }} accessible accessibilityLabel={`Signed in as ${email ?? name}`}>

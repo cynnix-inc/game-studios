@@ -1,6 +1,7 @@
 import React from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
+import { centredDigit } from '../../components/make/centredDigit';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { useSettingsStore } from '../../state/useSettingsStore';
@@ -122,7 +123,17 @@ export function MakeDigitPad({
                           : 1,
                 })}
               >
-                <MakeText weight="semibold" style={{ fontSize: size, lineHeight: size + 2, color: ink, fontVariant: ['tabular-nums'] }}>
+                <MakeText
+                  weight="semibold"
+                  style={{
+                    fontSize: size,
+                    lineHeight: size + 2,
+                    color: ink,
+                    fontVariant: ['tabular-nums'],
+                    // A narrow key stacks the count under the digit and needs the line's spare room between them.
+                    ...(countInCorner || !showCounts ? centredDigit : null),
+                  }}
+                >
                   {d}
                 </MakeText>
                 {showCounts && remaining != null ? (

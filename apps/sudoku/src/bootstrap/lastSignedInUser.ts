@@ -17,9 +17,18 @@ const SLOT = 'last_signed_in_user_v1';
 
 const lastSignedInSaveService = createSaveService();
 
-export type LastSignedInUser = { userId: string; email: string | null };
+export type LastSignedInUser = {
+  userId: string;
+  email: string | null;
+  /** Both feed the name on Home, so it reads the same with no network. */
+  fullName: string | null;
+  publicName: string | null;
+};
 
-function isLastSignedInUser(v: unknown): v is LastSignedInUser {
+const textOrNull = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
+
+/** Records written before the names were added have only the first two fields. */
+function isLastSignedInUser(v: unknown): v is Pick<LastSignedInUser, 'userId' | 'email'> & Record<string, unknown> {
   if (typeof v !== 'object' || v === null) return false;
   const o = v as Record<string, unknown>;
   if (typeof o.userId !== 'string' || o.userId.length === 0) return false;
@@ -32,7 +41,10 @@ export async function readLastSignedInUser(): Promise<LastSignedInUser | null> {
     if (!saved) return null;
     const data = saved.data;
     if (!isLastSignedInUser(data)) return null;
-    return { userId: data.userId, email: data.email ?? null };
+    return {
+      userId: data.userId, email: data.email ?? null,
+      fullName: textOrNull(data.fullName), publicName: textOrNull(data.publicName),
+    };
   } catch {
     return null;
   }
@@ -43,7 +55,7 @@ export async function writeLastSignedInUser(user: LastSignedInUser): Promise<voi
     await lastSignedInSaveService.local.write({
       gameKey: GAME_KEY,
       slot: SLOT,
-      data: { userId: user.userId, email: user.email ?? null },
+      data: { userId: user.userId, email: user.email ?? null, fullName: user.fullName, publicName: user.publicName },
     });
   } catch {
     // Best-effort: this only improves the offline experience.

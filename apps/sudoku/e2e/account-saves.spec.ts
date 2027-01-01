@@ -6,6 +6,8 @@ import novice from '../src/freeplayPacks/bundled/novice.json';
 const first = '00000000-0000-4000-a000-000000000001';
 const second = '00000000-0000-4000-a000-000000000002';
 const email = (owner: string) => 'test-' + owner.slice(-1) + '@example.invalid';
+/** The name Home makes from that address. */
+const shownAs = (owner: string) => 'Test ' + owner.slice(-1);
 function session(owner: string) {
   return {
     access_token: 'synthetic.' + owner, refresh_token: 'synthetic-refresh',
@@ -72,7 +74,7 @@ async function device(browser: Browser, baseURL: string, accounts: Map<string, R
   }, session(first));
   const page = await context.newPage();
   await page.goto('/');
-  await expect(button(page, 'Profile, ' + email(first))).toBeVisible();
+  await expect(button(page, 'Profile, ' + shownAs(first))).toBeVisible();
   return {
     context, page,
     refusedLogouts: () => refusedLogouts,
@@ -147,7 +149,7 @@ async function checkSharedResult(page: Page) {
 async function checkAccountResult(browser: Browser, baseURL: string, accounts: Map<string, Record<string, Slot>>) {
   const fresh = await device(browser, baseURL, accounts, false);
   try {
-    await button(fresh.page, 'Profile, ' + email(first)).click();
+    await button(fresh.page, 'Profile, ' + shownAs(first)).click();
     await expect(fresh.page.getByText('Saved to account')).toBeVisible();
     await button(fresh.page, 'Back to Home').click();
     await checkSharedResult(fresh.page);
@@ -169,7 +171,7 @@ test('two offline completions of the same run count once after both devices sync
       await finishSharedRun(copy.page);
       await expect(copy.page.getByText('First recorded time')).toBeVisible();
       await button(copy.page, 'Home').click();
-      await button(copy.page, 'Profile, ' + email(first)).click();
+      await button(copy.page, 'Profile, ' + shownAs(first)).click();
       await expect(copy.page.getByText('Account save unavailable')).toBeVisible();
     }
     for (const copy of copies) {
@@ -205,7 +207,7 @@ for (const slot of ['stats', 'personal_bests_v1']) {
       const retry = page.getByTestId('retry-record-save');
       await expect(warning).toBeVisible();
       await button(page, 'Home').click();
-      await button(page, 'Profile, ' + email(first)).click();
+      await button(page, 'Profile, ' + shownAs(first)).click();
       await expect(warning).toBeVisible();
       await button(page, 'Sign out').click();
       await expect(button(page, 'Sign out anyway')).toBeVisible();
@@ -218,7 +220,7 @@ for (const slot of ['stats', 'personal_bests_v1']) {
       await expect(warning).toHaveCount(0);
       await expect(page.getByText('Saved to account')).toBeVisible();
       await page.reload();
-      await expect(button(page, 'Profile, ' + email(first))).toBeVisible();
+      await expect(button(page, 'Profile, ' + shownAs(first))).toBeVisible();
       await checkSharedResult(page);
       await checkAccountResult(browser, baseURL!, accounts);
     } finally {
@@ -312,7 +314,7 @@ test('failed account saves warn before sign-out and stay separate on the same de
     await button(page, 'Start puzzle').click();
     await expect(cells(page)).toHaveCount(81);
     await leave(page);
-    await button(page, 'Profile, ' + email(first)).click();
+    await button(page, 'Profile, ' + shownAs(first)).click();
     await expect(page.getByText('Account save unavailable')).toBeVisible();
     await button(page, 'Sign out').click();
     await expect(button(page, 'Sign out anyway')).toBeVisible();
@@ -326,12 +328,12 @@ test('failed account saves warn before sign-out and stay separate on the same de
     await expect(button(page, 'Sign in')).toBeVisible();
     await page.evaluate((value) => localStorage.setItem('sb-127-auth-token', JSON.stringify(value)), session(second));
     await page.reload();
-    await expect(button(page, 'Profile, ' + email(second))).toBeVisible();
+    await expect(button(page, 'Profile, ' + shownAs(second))).toBeVisible();
     await expect(button(page, 'Continue')).toHaveCount(0);
     expect(Object.keys(accounts.get(second)!).filter((slot) => slot.startsWith('free:'))).toEqual([]);
     await page.evaluate((value) => localStorage.setItem('sb-127-auth-token', JSON.stringify(value)), session(first));
     await page.reload();
-    await expect(button(page, 'Profile, ' + email(first))).toBeVisible();
+    await expect(button(page, 'Profile, ' + shownAs(first))).toBeVisible();
     await expect(button(page, 'Continue')).toBeVisible();
   } finally {
     await phone.context.close();
@@ -350,7 +352,7 @@ test('explicit offline sign-out clears this session across reload and preserves 
     await expect(cells(page)).toHaveCount(81);
     await enterNote(page, '4');
     await leave(page);
-    await button(page, 'Profile, ' + email(first)).click();
+    await button(page, 'Profile, ' + shownAs(first)).click();
     await expect(page.getByText('Account save unavailable')).toBeVisible();
     await button(page, 'Sign out').click();
     await button(page, 'Sign out anyway').click();
@@ -364,7 +366,7 @@ test('explicit offline sign-out clears this session across reload and preserves 
     await phone.reconnect();
     await page.evaluate((value) => localStorage.setItem('sb-127-auth-token', JSON.stringify(value)), session(first));
     await page.reload();
-    await expect(button(page, 'Profile, ' + email(first))).toBeVisible();
+    await expect(button(page, 'Profile, ' + shownAs(first))).toBeVisible();
     await button(page, 'Continue').click();
     await expect(page.getByRole('button', { name: /notes 4/ })).toHaveCount(1);
     await expect.poll(() => accounts.get(first)?.['free:classic']?.revision).toBeGreaterThan(0);

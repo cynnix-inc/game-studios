@@ -109,10 +109,7 @@ export type MakeTheme = {
     cell: string;
     /** `board-digit-given` */
     digitGiven: string;
-    /**
-     * `board-digit-entered`: the player's own digits, and (extra-bold) a pencil note matching the digit
-     * in focus (decision D10, 16 Dec 2026). Held to 4.5:1 on every ground at every Highlight setting.
-     */
+    /** `board-digit-entered`: the player's own digits. 4.5:1 on every ground at every Highlight setting. */
     digitUser: string;
     /** `board-digit-hint` */
     digitHint: string;
@@ -125,12 +122,12 @@ export type MakeTheme = {
     /** `board-cell-peer` */
     peerCell: string;
     /**
-     * `board-cell-same`: squares holding the digit in focus (Lock mode's, or the selected square's).
-     * At least 3:1 against `cell` (tester feedback 15 Dec 2026: the old grounds, 1.2 to 1.5:1, went
-     * unnoticed).
+     * `board-cell-same`: squares holding the digit in focus (Lock mode's, or the selected square's),
+     * and the ninth of a square where that digit is pencilled in (decision D12, 31 Dec 2026). At least
+     * 3:1 against `cell` (tester feedback 15 Dec 2026: the old grounds, 1.2 to 1.5:1, went unnoticed).
      */
     sameDigitCell: string;
-    /** `board-digit-same`: the digit on a same-digit square. 4.5:1 on it. */
+    /** `board-digit-same`: the digit, big or pencilled, on that ground. 4.5:1 on it. */
     digitSame: string;
     /** `board-cell-error` */
     errorCell: string;
@@ -254,10 +251,11 @@ const makeThemeLight: MakeTheme = {
      */
     peerCell: '#e8edf3',
     /**
-     * Warm, so the three board states read as a set: cool slate for "shares a house", warm for "same
-     * digit", purple for "you are here". (A purple would collide with selectedCell.)
+     * Blue (decision D13, Neil, 31 Dec 2026). It was orange, which read as a warning next to the red
+     * of a wrong entry. Three cool states, told apart by more than hue: pale slate for "shares a
+     * house", solid blue for "same digit", pale purple with a ring for "you are here".
      */
-    sameDigitCell: '#ec6722',
+    sameDigitCell: '#5f8df0',
     digitSame: '#0f172a',
     errorCell: '#fecaca',
     errorDigit: '#991b1b',

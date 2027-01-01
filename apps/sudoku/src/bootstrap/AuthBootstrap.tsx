@@ -11,14 +11,18 @@ import { getSessionUser, subscribeToAuthEvents } from '../services/auth';
 import { listenForAccountWrites, syncSignedInSaveSlotsOnce } from '../services/cloudSaveSync';
 import { setAccountOwner } from '../services/accountScope';
 import { flushPendingDailySubmissions } from '../services/leaderboard';
+import { getMyLeaderboardName, isAutoAssignedName } from '../services/leaderboardName';
 import { readStoredGuestProfile, writeStoredGuestProfile } from '../services/profileStorage';
 import { syncSettingsOnce } from '../services/settings';
 import { trackEvent } from '../services/telemetry';
 import { authRedirectErrorMessage, consumeAuthRedirectErrorFromUrl } from './authRedirectError';
 import { clearLastSignedInUser, readLastSignedInUser, writeLastSignedInUser } from './lastSignedInUser';
+import { recallPublicName, rememberPublicName } from './publicName';
+
+type SignedInUser = { id: string; email: string | null; fullName: string | null };
 
 type SessionRead =
-  | { status: 'signed_in'; user: { id: string; email: string | null } }
+  | { status: 'signed_in'; user: SignedInUser }
   | { status: 'signed_out' }
   /** The session could not be read at all (offline, refresh failed). NOT the same as signed out. */
   | { status: 'unknown' };
@@ -27,7 +31,7 @@ async function readSession(): Promise<SessionRead> {
   try {
     const user = await getSessionUser();
     if (!user) return { status: 'signed_out' };
-    return { status: 'signed_in', user: { id: user.id, email: user.email ?? null } };
+    return { status: 'signed_in', user: { id: user.id, email: user.email ?? null, fullName: user.fullName ?? null } };
   } catch {
     return { status: 'unknown' };
   }
@@ -50,6 +54,8 @@ export function AuthBootstrap() {
   React.useEffect(() => {
     let cancelled = false;
     let generation = 0;
+    /** The account whose Rankings name this session already has. */
+    let namedAccount: string | null = null;
 
     // Persist guest profile so “Continue as Guest” survives reload.
     let lastProfile = usePlayerStore.getState().profile;
@@ -88,14 +94,29 @@ export function AuthBootstrap() {
         return;
       }
       usePlayerStore.getState().setProfile(
-        computeNextProfileFromSession({ user: { id: last.userId, email: last.email } }),
+        computeNextProfileFromSession({ user: { ...last, id: last.userId } }),
       );
     };
 
-    const applySignedIn = async (user: { id: string; email: string | null }) => {
+    /** Read once per account: a name changed on another device shows here at the next start. */
+    const refreshPublicName = async (userId: string) => {
+      if (namedAccount === userId) return;
+      namedAccount = userId;
+      const current = await getMyLeaderboardName(userId);
+      if (cancelled) return;
+      if (!current.ok) {
+        // Offline or refused: the next reconnect or return to the app tries again.
+        if (namedAccount === userId) namedAccount = null;
+        return;
+      }
+      if (current.name && !isAutoAssignedName(current.name)) await rememberPublicName(userId, current.name);
+    };
+
+    const applySignedIn = async (user: SignedInUser & { publicName: string | null }) => {
       const prev = usePlayerStore.getState().profile;
       usePlayerStore.getState().setProfile(computeNextProfileFromSession({ user }));
-      void writeLastSignedInUser({ userId: user.id, email: user.email });
+      void writeLastSignedInUser({ userId: user.id, email: user.email, fullName: user.fullName, publicName: user.publicName });
+      void refreshPublicName(user.id);
 
       // Signed-in sync (best-effort).
       void syncSignedInSaveSlotsOnce(user.id);
@@ -112,9 +133,11 @@ export function AuthBootstrap() {
       if (cancelled || request !== generation) return;
 
       if (session.status === 'signed_in') {
+        const publicName = await recallPublicName(session.user.id);
+        if (cancelled || request !== generation) return;
         // A working session means the sign-in landed; drop any stale link-failure notice.
         setSignInNotice(null);
-        await applySignedIn(session.user);
+        await applySignedIn({ ...session.user, publicName });
         return;
       }
 
