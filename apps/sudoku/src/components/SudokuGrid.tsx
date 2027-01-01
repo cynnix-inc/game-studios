@@ -7,6 +7,7 @@ import type { UiSizingSettings } from '../services/settingsModel';
 import type { MakeTheme } from '../theme/makeTheme';
 
 import { computeGridHighlights } from './gridHighlight';
+import { centredDigit } from './make/centredDigit';
 import { MakeText } from './make/MakeText';
 import { useMakeTheme } from './make/MakeThemeProvider';
 import { buildCellAccessibilityLabel, resolveCellNotes } from '../ultimate/screens/game/gridCellDisplay';
@@ -130,7 +131,7 @@ function Cell({
   value: number;
   notes?: ReadonlySet<number>;
   notesAreHint?: boolean;
-  /** The digit in focus, or null: its pencil note turns extra-bold, in the entered-digit colour (D10). */
+  /** The digit in focus, or null: its pencil note lights up its own ninth of the square (D12). */
   noteFocus: number | null;
   tabStop: boolean;
   logicCue?: 'focus' | 'evidence' | 'target';
@@ -238,6 +239,13 @@ function Cell({
   const digitInset = cageEdges ? Math.round(cageSumFontSize * 0.75) : 0;
   const digitSize = Math.min(numberFontSize, Math.round((cellSize - digitInset) * 0.85));
   const noteSize = Math.min(noteFontSize, Math.floor((cellSize - cageNotchH - 2) / 3));
+  // The pencil note of the digit in focus, if this square has one. A hint's crossed-off note keeps
+  // the hint's look.
+  const litNote =
+    assist && value === 0 && noteFocus != null && notes?.has(noteFocus) && !eliminated?.includes(noteFocus) ? noteFocus : null;
+  // Notes fill the square edge to edge, so each one sits in the middle of an exact ninth of it
+  // (under the cage total, where there is one).
+  const noteArea = { position: 'absolute', top: cageNotchH, right: 0, bottom: 0, left: 0 } as const;
 
   return (
     <Pressable
@@ -309,6 +317,79 @@ function Cell({
             opacity: windowOpacity,
           }}
         />
+      ) : null}
+      {/* Even/Odd parity mark: a circle outline inset behind the digit, meaning "even digits only".
+          Drawn ALWAYS — not suppressed on selection, highlight or conflict the way the diagonal and
+          window markings are. Those two mark a REGION, so a cell that loses its marking can still
+          be read from its neighbours; parity is per-cell and unshareable, and hiding it on the cell
+          the player is working in would remove the one fact they need to pick a digit. A foreground
+          outline rather than a background tint for the same reason the other two stopped tinting:
+          the background channel carries game state. An unmarked cell is deliberately blank — with
+          exactly two states, one mark reads as "even here, odd everywhere else" and marking all 81
+          would be noise. */}
+      {isEven ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            // Inset so the circle never touches the grid lines or a neighbour's mark.
+            left: cellSize * 0.14,
+            top: cellSize * 0.14,
+            width: cellSize * 0.72,
+            height: cellSize * 0.72,
+            borderRadius: cellSize * 0.36,
+            borderWidth: PARITY_RING_WIDTH,
+            borderColor: board.boxSeparator,
+          }}
+        />
+      ) : null}
+      {/* Variant diagonals: thin corner-to-corner segments UNDER the digit and selection ring.
+          Adjacent cells share corner coordinates so segments join seamlessly; the 2px block gaps
+          are painted in the same token, so the line reads continuous through them. Suppressed on
+          a conflicting cell — drawing structure over the red that says "this is wrong" would trade
+          an alert for decoration. Screen readers still get the diagonal from the label. */}
+      {shouldTintDiagonal(diagonal, hasConflict) ? (
+        <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }}>
+          <Svg width={cellSize} height={cellSize}>
+            {diagonalSegments(diagonal).map((seg) => {
+              const p = segmentEndpoints(seg, cellSize);
+              return (
+                <Line
+                  key={seg}
+                  x1={p.x1}
+                  y1={p.y1}
+                  x2={p.x2}
+                  y2={p.y2}
+                  stroke={board.boxSeparator}
+                  strokeWidth={DIAGONAL_LINE_WIDTH}
+                />
+              );
+            })}
+          </Svg>
+        </View>
+      ) : null}
+      {/* A pencil note matching the digit in focus lights its own ninth of the square, in the very
+          colours of a lit same-digit square (decision D12, Neil, 31 Dec 2026): same colour for "this
+          number", and the size says whether it is placed or only possible. Flush and square-cornered
+          so it reads as part of the grid. Painted OVER the parity circle and the diagonals: those run
+          straight through the middle of a note and would muddy its digit, and both still read with a
+          ninth missing. Painted UNDER the cage and window outlines and the selection ring, which run
+          along the edges and have to stay whole. */}
+      {litNote != null ? (
+        <View pointerEvents="none" style={noteArea}>
+          <View
+            testID="lit-note"
+            style={{
+              position: 'absolute',
+              left: `${((litNote - 1) % 3) * 33.33}%`,
+              top: `${Math.floor((litNote - 1) / 3) * 33.33}%`,
+              // A hair over a third, so the last column and row reach the edge.
+              width: '33.34%',
+              height: '33.34%',
+              backgroundColor: highlightColors.sameDigitCell,
+            }}
+          />
+        </View>
       ) : null}
       {/* Killer cage outline: a dashed border inset from the cell edge, drawn only on the sides
           that are the cage's boundary. Inset so two adjacent cages read as two outlines with a
@@ -399,31 +480,6 @@ function Cell({
           </MakeText>
         </View>
       ) : null}
-      {/* Even/Odd parity mark: a circle outline inset behind the digit, meaning "even digits only".
-          Drawn ALWAYS — not suppressed on selection, highlight or conflict the way the diagonal and
-          window markings are. Those two mark a REGION, so a cell that loses its marking can still
-          be read from its neighbours; parity is per-cell and unshareable, and hiding it on the cell
-          the player is working in would remove the one fact they need to pick a digit. A foreground
-          outline rather than a background tint for the same reason the other two stopped tinting:
-          the background channel carries game state. An unmarked cell is deliberately blank — with
-          exactly two states, one mark reads as "even here, odd everywhere else" and marking all 81
-          would be noise. */}
-      {isEven ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            // Inset so the circle never touches the grid lines or a neighbour's mark.
-            left: cellSize * 0.14,
-            top: cellSize * 0.14,
-            width: cellSize * 0.72,
-            height: cellSize * 0.72,
-            borderRadius: cellSize * 0.36,
-            borderWidth: PARITY_RING_WIDTH,
-            borderColor: board.boxSeparator,
-          }}
-        />
-      ) : null}
       {/* Window perimeter outline in the structural token: carries the window's SHAPE through the
           highlight sweeps that replace its shading. Straddled box gaps are painted in the same
           token, so the outline reads continuous across them (the diagonals' trick). Suppressed on
@@ -441,31 +497,6 @@ function Cell({
             borderLeftWidth: windowEdges.left ? WINDOW_OUTLINE_WIDTH : 0,
           }}
         />
-      ) : null}
-      {/* Variant diagonals: thin corner-to-corner segments UNDER the digit and selection ring.
-          Adjacent cells share corner coordinates so segments join seamlessly; the 2px block gaps
-          are painted in the same token, so the line reads continuous through them. Suppressed on
-          a conflicting cell — drawing structure over the red that says "this is wrong" would trade
-          an alert for decoration. Screen readers still get the diagonal from the label. */}
-      {shouldTintDiagonal(diagonal, hasConflict) ? (
-        <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }}>
-          <Svg width={cellSize} height={cellSize}>
-            {diagonalSegments(diagonal).map((seg) => {
-              const p = segmentEndpoints(seg, cellSize);
-              return (
-                <Line
-                  key={seg}
-                  x1={p.x1}
-                  y1={p.y1}
-                  x2={p.x2}
-                  y2={p.y2}
-                  stroke={board.boxSeparator}
-                  strokeWidth={DIAGONAL_LINE_WIDTH}
-                />
-              );
-            })}
-          </Svg>
-        </View>
       ) : null}
       {/* A solid square marks selection. Rounded corners distinguish a hint
           even with colour removed. Only the solver's own cells get a cue. */}
@@ -492,13 +523,13 @@ function Cell({
       ) : null}
       {value === 0 ? (
         notes && notes.size > 0 ? (
-          <View style={{ position: 'absolute', inset: 1, top: cageNotchH || 1, flexDirection: 'row', flexWrap: 'wrap' }}>
+          // Clipped for Windows high-contrast mode only: it paints a patch behind every line of text,
+          // taller than the digit, and the top and bottom rows' patches would cut gaps in the grid lines.
+          <View style={{ ...noteArea, flexDirection: 'row', flexWrap: 'wrap', overflow: 'hidden' }}>
             {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => {
-              // The digit in focus stands out among the notes too: extra-bold, in the colour of the
-              // player's own digits, with nothing behind it (decision D10, tester feedback 16 Dec 2026:
-              // a solid chip made a "maybe" shout as loudly as an "is"). A hint's crossed-off note keeps
-              // the hint's look.
-              const focused = assist && noteFocus === n && notes.has(n) && !eliminated?.includes(n);
+              // On its lit ninth a note is extra-bold, in the colour made for that ground. The weight
+              // also carries it in Windows high-contrast mode, which drops background colours.
+              const lit = n === litNote;
               return (
                 <View
                   key={n}
@@ -516,10 +547,11 @@ function Cell({
                     style={{
                       fontSize: noteSize,
                       lineHeight: noteSize,
-                      color: eliminated?.includes(n) ? hintColor : focused ? board.digitUser : notesAreHint ? board.digitHint : board.note,
+                      color: eliminated?.includes(n) ? hintColor : lit ? board.digitSame : notesAreHint ? board.digitHint : board.note,
                       textDecorationLine: eliminated?.includes(n) ? 'line-through' : 'none',
                       fontVariant: ['tabular-nums'],
-                      ...(focused ? { fontWeight: '800' as const } : null),
+                      ...(lit ? { fontWeight: '800' as const } : null),
+                      ...centredDigit,
                     }}
                   >
                     {String(n)}
@@ -540,6 +572,7 @@ function Cell({
             marginTop: digitInset,
             color: digitColor,
             fontVariant: ['tabular-nums'],
+            ...centredDigit,
           }}
         >
           {String(value)}

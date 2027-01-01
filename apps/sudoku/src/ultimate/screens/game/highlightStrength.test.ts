@@ -362,30 +362,26 @@ function colourDifference(hexA: string, hexB: string): number {
 }
 
 /**
- * Decision D10 (tester feedback, 16 Dec 2026). A pencil note matching the digit in focus used to sit
- * on a solid chip of the same-number ground, which made a "maybe" shout as loudly as an "is". Now
- * it is just the note, extra-bold, in the colour of the player's own digits (`digitUser`).
+ * Decision D12 (Neil, 31 Dec 2026). A pencil note matching the digit in focus lights its own ninth of
+ * the square in the same-number colours, so the two checks above already hold it to 3:1 against a
+ * plain square and its digit to 4.5:1. (It replaced D10, an extra-bold coloured note with nothing
+ * behind it, which was easy to miss at phone size.)
  *
- * So that colour has to read wherever a note can sit (never on a lit square: those hold a digit),
- * and it has to look different from a plain note. Grayscale has no colour to switch to (its notes
- * are already near-white, and darkening them fails 4.5:1 on the selected square before the gap
- * gets much wider), so it is held to a lower floor BY NAME, and the extra-bold weight carries it.
+ * Unlike a lit square, though, a lit ninth can sit INSIDE the selected square or a row-and-column
+ * square, whose grounds are closer to it. The WCAG ratio only sees brightness, so what is held here is
+ * how different the two colours look.
  */
 describe('a matching pencil note is easy to find', () => {
-  const TEXT_FLOOR = 4.5;
-  const DIFFERENCE_FLOOR = 15;
-  const SUBTLE_BY_DESIGN: Partial<Record<(typeof THEME_NAMES)[number], number>> = { grayscale: 8 };
-  const ratio = (a: string, b: string) => contrastRatio(parseHexColor(a)!, parseHexColor(b)!);
+  const DIFFERENCE_FLOOR = 12;
 
-  it.each(THEME_NAMES)('%s keeps it readable on plain, selected and row-and-column squares, at every setting', (name) => {
+  it.each(THEME_NAMES)('%s keeps a lit note clearly different from every square it can sit in', (name) => {
     const board = makeThemes[name].board;
-    const grounds = [board.cell, board.selectedCell, ...[NORMAL, HIGH, MAX].map((s) => scaledHighlightColors(board, s).peerCell)];
-    for (const ground of grounds) expect(ratio(board.digitUser, ground)).toBeGreaterThanOrEqual(TEXT_FLOOR);
-  });
-
-  it.each(THEME_NAMES)('%s makes it look clearly different from a plain note', (name) => {
-    const { digitUser, note } = makeThemes[name].board;
-    expect(colourDifference(digitUser, note)).toBeGreaterThanOrEqual(SUBTLE_BY_DESIGN[name] ?? DIFFERENCE_FLOOR);
+    for (const setting of [NORMAL, HIGH, MAX]) {
+      const { sameDigitCell, peerCell } = scaledHighlightColors(board, setting);
+      for (const ground of [board.cell, board.selectedCell, peerCell]) {
+        expect(colourDifference(sameDigitCell, ground)).toBeGreaterThanOrEqual(DIFFERENCE_FLOOR);
+      }
+    }
   });
 
   it('measures colour difference the standard way', () => {
