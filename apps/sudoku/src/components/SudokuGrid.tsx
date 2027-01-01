@@ -76,17 +76,20 @@ const PARITY_RING_WIDTH = DIAGONAL_LINE_WIDTH;
  * cage line is 81 loud cells.
  */
 const CAGE_LINE_WIDTH = 1;
-const CAGE_INSET = 4;
 /**
- * How far a cage line overshoots into the next cell when the cage CONTINUES that way.
- *
- * Without it the outline breaks at every internal join and every corner: each cell drew its own
- * inset box, so two cells of one cage left a hole of `2 * CAGE_INSET` plus the 1px cell line
- * between their outlines (owner-reported: "some of the corners are missing"). Overshooting past
- * the cell edge makes neighbouring segments overlap, so a cage reads as one continuous dashed
- * shape however it bends.
+ * How far inside its square a cage line runs. The pencil notes all sit inside the line, so on a phone
+ * it keeps close to the edge to leave them room (owner-raised 2027-01-01: it used to run 4px in at every
+ * size, which on a phone is straight through two out of three notes). Never under 2px: that is where
+ * the selection ring ends.
  */
-const CAGE_BRIDGE = CAGE_INSET + 1;
+const cageInsetFor = (cellSize: number) => (cellSize < 48 ? 2 : 4);
+/**
+ * Killer: the least space between two rows of notes. The top row keeps half of it to the cage total and
+ * the bottom row half of it to the cage line. Computer screens draw digits and lines on whole pixels, so
+ * there that half has to be over a pixel, or the two can end up touching. A phone's dots are finer, and
+ * its squares have less to spare.
+ */
+const cageNoteGapFor = (cellSize: number) => (cellSize < 48 ? 1.2 : 2.1);
 /**
  * How far below the top of its square a cage total's digits start: tucked up into the corner, so they
  * end above the pencil notes and clear of a big digit in the middle of the square (decision D15, Neil,
@@ -244,6 +247,13 @@ function Cell({
   const cageSumFontSize = Math.max(10, Math.round(cellSize * 0.28));
   const cageNotchW = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.62 * String(cageSum).length) + 4;
   const cageNotchH = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.95);
+  const cageInset = cageInsetFor(cellSize);
+  // How far a cage line overshoots into the next cell when the cage CONTINUES that way. Without it
+  // the outline breaks at every internal join and every corner: each cell drew its own inset box, so
+  // two cells of one cage left a hole of twice the inset plus the 1px cell line between their outlines
+  // (owner-reported: "some of the corners are missing"). Overshooting past the cell edge makes
+  // neighbouring segments overlap, so a cage reads as one continuous dashed shape however it bends.
+  const cageBridge = cageInset + 1;
   // The largest Digit Size stops growing sooner in Killer, to leave the cage total its room.
   const digitRoom = cageEdges ? cellSize - Math.round(cageSumFontSize * 0.75) : cellSize;
   const digitSize = Math.min(numberFontSize, Math.round(digitRoom * 0.85));
@@ -253,14 +263,24 @@ function Cell({
   const digitDrop = cageEdges
     ? Math.max(0, Math.ceil(CAGE_SUM_TOP + cageSumFontSize * DIGIT_HEIGHT + 1 - (cellSize - digitSize * DIGIT_HEIGHT) / 2))
     : 0;
-  const noteSize = Math.min(noteFontSize, Math.floor((cellSize - cageNotchH - 2) / 3));
+  // Notes fill the square edge to edge, so each one sits in the middle of an exact ninth of it. In
+  // Killer they fill the part inside the cage lines and below the totals instead, in every square,
+  // with a total or without: all notes on the board are one size, and they line up from square to
+  // square (owner-raised 2027-01-01: squares with a total used to shrink theirs to fit).
+  const noteGap = cageNoteGapFor(cellSize);
+  const noteTop = cageEdges ? CAGE_SUM_TOP + cageSumFontSize * DIGIT_HEIGHT + noteGap / 2 : 0;
+  const notePad = cageEdges ? cageInset + CAGE_LINE_WIDTH : 0;
+  const noteArea = { position: 'absolute', top: noteTop, right: notePad, bottom: notePad, left: notePad } as const;
+  // Killer's rows are tight on a phone, so there the limit is measured on the digits themselves and in
+  // quarter pixels. The 1 is the cell line, which takes its pixel from the square.
+  const noteRoom = cageEdges
+    ? Math.floor((((cellSize - 1 - noteTop - notePad) / 3 - noteGap) / DIGIT_HEIGHT) * 4) / 4
+    : Math.floor((cellSize - 2) / 3);
+  const noteSize = Math.min(noteFontSize, noteRoom);
   // The pencil note of the digit in focus, if this square has one. A hint's crossed-off note keeps
   // the hint's look.
   const litNote =
     assist && value === 0 && noteFocus != null && notes?.has(noteFocus) && !eliminated?.includes(noteFocus) ? noteFocus : null;
-  // Notes fill the square edge to edge, so each one sits in the middle of an exact ninth of it
-  // (under the cage total, where there is one).
-  const noteArea = { position: 'absolute', top: cageNotchH, right: 0, bottom: 0, left: 0 } as const;
 
   return (
     <Pressable
@@ -388,8 +408,8 @@ function Cell({
           number", and the size says whether it is placed or only possible. Flush and square-cornered
           so it reads as part of the grid. Painted OVER the parity circle and the diagonals: those run
           straight through the middle of a note and would muddy its digit, and both still read with a
-          ninth missing. Painted UNDER the cage and window outlines and the selection ring, which run
-          along the edges and have to stay whole. */}
+          ninth missing. Painted UNDER the window outlines and the selection ring, which run along the
+          edges and have to stay whole. In Killer it sits just inside the cage lines, like every note. */}
       {litNote != null ? (
         <View pointerEvents="none" style={noteArea}>
           <View
@@ -416,14 +436,15 @@ function Cell({
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
           {cageEdges.top ? (
             <View
+              testID="cage-line"
               style={{
                 position: 'absolute',
-                top: CAGE_INSET,
+                top: cageInset,
                 // The cage total sits ON the corner and the dashes break around it, the way every
                 // reference implementation draws it — so the two lines that meet at this corner
                 // start past the label instead of running under it.
-                left: (cageEdges.left ? CAGE_INSET : -CAGE_BRIDGE) + cageNotchW,
-                right: cageEdges.right ? CAGE_INSET : -CAGE_BRIDGE,
+                left: (cageEdges.left ? cageInset : -cageBridge) + cageNotchW,
+                right: cageEdges.right ? cageInset : -cageBridge,
                 borderTopWidth: CAGE_LINE_WIDTH,
                 borderStyle: 'dashed',
                 borderColor: board.note,
@@ -432,11 +453,12 @@ function Cell({
           ) : null}
           {cageEdges.bottom ? (
             <View
+              testID="cage-line"
               style={{
                 position: 'absolute',
-                bottom: CAGE_INSET,
-                left: cageEdges.left ? CAGE_INSET : -CAGE_BRIDGE,
-                right: cageEdges.right ? CAGE_INSET : -CAGE_BRIDGE,
+                bottom: cageInset,
+                left: cageEdges.left ? cageInset : -cageBridge,
+                right: cageEdges.right ? cageInset : -cageBridge,
                 borderTopWidth: CAGE_LINE_WIDTH,
                 borderStyle: 'dashed',
                 borderColor: board.note,
@@ -445,11 +467,12 @@ function Cell({
           ) : null}
           {cageEdges.left ? (
             <View
+              testID="cage-line"
               style={{
                 position: 'absolute',
-                left: CAGE_INSET,
-                top: cageSum != null ? cageNotchH + 1 : cageEdges.top ? CAGE_INSET : -CAGE_BRIDGE,
-                bottom: cageEdges.bottom ? CAGE_INSET : -CAGE_BRIDGE,
+                left: cageInset,
+                top: cageSum != null ? cageNotchH + 1 : cageEdges.top ? cageInset : -cageBridge,
+                bottom: cageEdges.bottom ? cageInset : -cageBridge,
                 borderLeftWidth: CAGE_LINE_WIDTH,
                 borderStyle: 'dashed',
                 borderColor: board.note,
@@ -458,11 +481,12 @@ function Cell({
           ) : null}
           {cageEdges.right ? (
             <View
+              testID="cage-line"
               style={{
                 position: 'absolute',
-                right: CAGE_INSET,
-                top: cageEdges.top ? CAGE_INSET : -CAGE_BRIDGE,
-                bottom: cageEdges.bottom ? CAGE_INSET : -CAGE_BRIDGE,
+                right: cageInset,
+                top: cageEdges.top ? cageInset : -cageBridge,
+                bottom: cageEdges.bottom ? cageInset : -cageBridge,
                 borderLeftWidth: CAGE_LINE_WIDTH,
                 borderStyle: 'dashed',
                 borderColor: board.note,
@@ -514,9 +538,7 @@ function Cell({
       ) : null}
       {value === 0 ? (
         notes && notes.size > 0 ? (
-          // Clipped for Windows high-contrast mode only: it paints a patch behind every line of text,
-          // taller than the digit, and the top and bottom rows' patches would cut gaps in the grid lines.
-          <View style={{ ...noteArea, flexDirection: 'row', flexWrap: 'wrap', overflow: 'hidden' }}>
+          <View style={{ ...noteArea, flexDirection: 'row', flexWrap: 'wrap' }}>
             {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => {
               // On its lit ninth a note is extra-bold, in the colour made for that ground. The weight
               // also carries it in Windows high-contrast mode, which drops background colours.
@@ -530,6 +552,9 @@ function Cell({
                     alignItems: 'center',
                     justifyContent: 'center',
                     opacity: notes.has(n) ? 1 : 0,
+                    // For Windows high-contrast mode only: it paints a patch behind every digit, taller than
+                    // the digit, which would cover part of the note above and cut gaps in the grid lines.
+                    overflow: 'hidden',
                   }}
                 >
                   <MakeText
@@ -581,7 +606,7 @@ function Cell({
           // reads as part of the cage outline rather than as something floating inside the cell.
           // Clipped a pixel above and below its digits: in high-contrast mode its own patch would
           // otherwise cut gaps in the grid line above and the selection ring.
-          style={{ position: 'absolute', left: CAGE_INSET + 1, top: CAGE_SUM_TOP - 1, paddingVertical: 1, overflow: 'hidden' }}
+          style={{ position: 'absolute', left: cageInset + 1, top: CAGE_SUM_TOP - 1, paddingVertical: 1, overflow: 'hidden' }}
         >
           <MakeText
             testID="cage-total"
@@ -758,7 +783,8 @@ export function SudokuGrid({
   const notePercentage = 0.5 + (noteSizePct - 100) / 500; // 100→50%, 150→60%, ..., 300→90%
   // Design system (board.md, review change "Make small notes easy to read"): notes never go under
   // 11px. The cell itself still caps them (a 3x3 mini grid has to fit), so this floor only bites
-  // where there is room for it: about 39px cells and up, i.e. every phone in portrait.
+  // where there is room for it: about 39px cells and up, i.e. every phone in portrait. Killer needs
+  // some of that room for the cage totals and lines, so there the cell caps them lower (see Cell).
   const noteFontSize = Math.max(11, Math.round(subCellSize * notePercentage));
   const effectiveHighlightContrast = typeof highlightContrast === 'number' && Number.isFinite(highlightContrast) ? highlightContrast : 100;
   const effectiveHighlightAssistance = typeof highlightAssistance === 'boolean' ? highlightAssistance : effectiveHighlightContrast > 0;
