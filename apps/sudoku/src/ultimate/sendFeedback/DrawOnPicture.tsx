@@ -7,6 +7,8 @@ import { finishLine, type Line, type Point } from './model';
 import { drawLines, type Picture } from './picture';
 
 const FILL = { position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block' } as const;
+/** A finger that lifts while it still moves is a flick to Chrome, which then swallows the next tap: the one on Send. */
+const noFlick = (event: TouchEvent) => event.preventDefault();
 
 /** The picture of the screen, as large as fits, to draw on with a finger or the mouse. Web only. */
 export function DrawOnPicture({ picture, lines, locked, onLines, onTouch }: {
@@ -59,7 +61,11 @@ export function DrawOnPicture({ picture, lines, locked, onLines, onTouch }: {
             if (holder && picture.canvas.parentElement !== holder) holder.replaceChildren(picture.canvas);
           }} />
           <canvas
-            ref={ink}
+            ref={(canvas) => {
+              ink.current = canvas;
+              // React's own onTouchStart can't do this: it listens passively.
+              canvas?.addEventListener('touchstart', noFlick, { passive: false });
+            }}
             data-testid="feedback-ink"
             role="img"
             aria-label="The screen as it was. Draw on it to circle something."

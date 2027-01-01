@@ -86,16 +86,17 @@ async function startGame(page: Page) {
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 }
 
+/** With a finger that still moves when it lifts, as a real one does. */
 async function circle(page: Page) {
   const box = (await page.getByTestId('feedback-ink').boundingBox())!;
-  const at = (turn: number) => [box.x + box.width * (0.5 + 0.2 * Math.cos(turn)), box.y + box.height * (0.4 + 0.1 * Math.sin(turn))] as const;
-  await page.mouse.move(...at(0));
-  await page.mouse.down();
-  for (let step = 1; step <= 12; step++) await page.mouse.move(...at((step / 12) * 2 * Math.PI));
-  await page.mouse.up();
+  const at = (turn: number) => ({ x: box.x + box.width * (0.5 + 0.2 * Math.cos(turn)), y: box.y + box.height * (0.4 + 0.1 * Math.sin(turn)) });
+  const finger = await page.context().newCDPSession(page);
+  await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(0)] });
+  for (let step = 1; step <= 24; step++) await finger.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at((step / 24) * 2 * Math.PI)] });
+  await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
-test.use({ viewport: { width: 412, height: 892 } });
+test.use({ viewport: { width: 412, height: 892 }, hasTouch: true });
 
 test('nobody without a private link sees or loads anything of it', async ({ page }) => {
   const server = await serveFeedback(page);
@@ -148,12 +149,12 @@ test('circle it, say it, send it: the clock stands still and the board hears not
   await inFeedback(page, 'Send').click();
   await expect(page.getByText('Circle something, or say what should change.')).toBeVisible();
   await circle(page);
-  await inFeedback(page, 'Undo').click();
+  await inFeedback(page, 'Undo').tap();
   await expect(inFeedback(page, 'Undo')).toHaveCount(0);
   await page.keyboard.press('5');
-  await circle(page);
   await page.getByLabel('What should change?').fill('Make these 5 bigger');
-  await inFeedback(page, 'Send').click();
+  await circle(page);
+  await inFeedback(page, 'Send').tap();
   await expect(page.getByTestId('feedback-sent')).toBeVisible();
 
   const [sent] = server.sent;
