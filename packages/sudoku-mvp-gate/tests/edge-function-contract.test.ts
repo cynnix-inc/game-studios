@@ -16,17 +16,6 @@ describe('Supabase Edge Function contract (rules 08/11)', () => {
     expect(upsertSave).toMatch(/requestId/);
   });
 
-  test('functions handle CORS + OPTIONS preflight', () => {
-    const submitScore = readEdgeFunctionSource('submit-score');
-    const upsertSave = readEdgeFunctionSource('upsert-save');
-
-    // 08-supabase-edge-functions: must handle OPTIONS and return appropriate CORS headers
-    expect(submitScore).toMatch(/OPTIONS/);
-    expect(submitScore).toMatch(/Access-Control-Allow-Origin/i);
-    expect(upsertSave).toMatch(/OPTIONS/);
-    expect(upsertSave).toMatch(/Access-Control-Allow-Origin/i);
-  });
-
   test('functions use required error code vocabulary (minimum set)', () => {
     const submitScore = readEdgeFunctionSource('submit-score');
     const upsertSave = readEdgeFunctionSource('upsert-save');
@@ -37,14 +26,6 @@ describe('Supabase Edge Function contract (rules 08/11)', () => {
       expect(src).toMatch(/UNAUTHENTICATED/);
       expect(src).toMatch(/INTERNAL/);
     }
-  });
-
-  test('functions accept x-request-id when provided', () => {
-    const submitScore = readEdgeFunctionSource('submit-score');
-    const upsertSave = readEdgeFunctionSource('upsert-save');
-
-    expect(submitScore).toMatch(/x-request-id/i);
-    expect(upsertSave).toMatch(/x-request-id/i);
   });
 });
 

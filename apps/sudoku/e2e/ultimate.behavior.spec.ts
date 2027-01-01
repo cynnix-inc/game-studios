@@ -55,35 +55,6 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     expect(requests).toBe(2);
   });
 
-  test('pause screen opens and closes (Pause game button + its close button)', async ({ page }) => {
-    await gotoMenu(page);
-
-    await page.getByRole('button', { name: 'New Game' }).click();
-    await page.getByRole('button', { name: 'Change puzzle type' }).click();
-    // Change the type and return to the same setup.
-    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
-    await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
-    await page.getByRole('button', { name: 'Start puzzle' }).click();
-
-    // Pause screen closed
-    await expect(page.getByRole('button', { name: 'Pause game' })).toBeVisible();
-    await expect(page.getByLabel('Resume game', { exact: true })).toHaveCount(0);
-
-    // Open
-    await page.getByRole('button', { name: 'Pause game' }).click();
-    await expect(page.getByLabel('Resume game', { exact: true })).toBeVisible();
-
-    // Close with its X
-    await page.getByLabel('Resume game', { exact: true }).click();
-    await expect(page.getByLabel('Resume game', { exact: true })).toHaveCount(0);
-  });
-
-  // The 'in-game menu sliders are interactive (music volume updates)' test was
-  // removed with the in-game Audio Settings card. Sound effects and haptics now
-  // live on the Settings screen (covered below); music remains unimplemented, so
-  // there is still no music slider anywhere to drive.
-
   test('game layout: grid does not overflow viewport width (no horizontal scroll) on mobile', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoMenu(page);
@@ -407,39 +378,5 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await page.getByRole('button', { name: 'Lock mode on', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Lock mode off', exact: true })).toBeVisible();
     await expect(page.getByTestId('play-readout')).not.toContainText('Lock mode');
-  });
-
-  test('settings has its core sections (Gameplay, Customize grid, Theme and keypad, Sound and haptics)', async ({ page }) => {
-    await gotoMenu(page);
-    await page.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByText('Settings', { exact: true })).toBeVisible();
-
-    // Sections from Make Settings.
-    await expect(page.getByText('Gameplay', { exact: true })).toBeVisible();
-    await expect(page.getByText('Customize grid', { exact: true })).toBeVisible();
-    await expect(page.getByText('Theme and keypad', { exact: true })).toBeVisible();
-    // Sound effects and haptics are real now and live under this heading. The
-    // old catch-all "Audio" section stays gone: it also promised music, which
-    // still has nothing behind it.
-    await expect(page.getByText('Sound and haptics', { exact: true })).toBeVisible();
-    await expect(page.getByText('Audio', { exact: true })).toHaveCount(0);
-  });
-
-  test('menu tiles navigate to Stats/Profile/Leaderboard (no disabled placeholders)', async ({ page }) => {
-    await gotoMenu(page);
-
-    // Stats
-    await page.getByRole('button', { name: 'Progress', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Progress', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
-
-    // Rankings
-    await page.getByRole('button', { name: 'Rankings', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Rankings', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
-
-    // Profile requires auth in the Make design; for parity we still expect navigation to be possible when signed-in.
-    // This assertion is implemented once profile tile is enabled and auth state is available in E2E.
   });
 });

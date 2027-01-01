@@ -160,11 +160,9 @@ This doc tracks **bi-directional gaps** during the UI replacement work:
 ### [GAP-009] Daily leaderboard has two-tab UX in current app requirements, but redesign shows a single leaderboard surface
 - **type**: code_to_figma
 - **screen**: leaderboard
-- **status**: logged — **decision reversed by owner 2026-08-06: the Raw Time
-  tab WILL be built** (the brief's non-negotiable stands). Note for the build:
-  the MVP gate test (`leaderboard-epic4.test.ts`) is currently satisfied by an
-  unused `__repoGateTabs` marker in the route shell, not by real UI — building
-  the tab should make that gate real again.
+- **status**: implemented — decision reversed by owner 2026-08-06 and the Raw
+  time tab was built that day. `apps/sudoku/e2e/leaderboard-and-difficulty.spec.ts`
+  checks it in a real browser.
 - **source**:
   - **figma**: Leaderboard design is a single list surface (no score/raw-time tabs)
   - **code**: Existing leaderboard feature supports `score` and `raw_time` tabs

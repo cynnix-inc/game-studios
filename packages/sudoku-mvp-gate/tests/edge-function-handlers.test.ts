@@ -62,6 +62,41 @@ function filterValue(call: MockQueryCall, column: string): unknown {
   return call.filters.find((f) => f.column === column)?.value;
 }
 
+// The web game calls these from another address, so the browser asks permission first (OPTIONS)
+// and hides any reply that does not grant it.
+describe.each([
+  ['submit-score', submitScoreHandler],
+  ['upsert-save', upsertSaveHandler],
+])('%s: browser access and request ids', (name, handler) => {
+  const url = `http://localhost/${name}`;
+
+  test('grants the browser permission check without touching sign-in or the database', async () => {
+    const res = await handler(new Request(url, { method: 'OPTIONS', headers: { 'x-request-id': 'preflight-id' } }));
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(res.headers.get('access-control-allow-methods')).toContain('POST');
+    // Leave out a header the app sends and the browser blocks the call.
+    const allowed = (res.headers.get('access-control-allow-headers') ?? '').split(/\s*,\s*/);
+    expect(allowed).toEqual(expect.arrayContaining(['authorization', 'apikey', 'content-type', 'x-request-id']));
+    expect(res.headers.get('x-request-id')).toBe('preflight-id');
+    expect(__getGetUserCalls()).toHaveLength(0);
+    expect(__getQueryCalls()).toHaveLength(0);
+  });
+
+  test('a refusal is readable by the browser and carries the request id it was sent', async () => {
+    const res = await handler(postJson(url, {}));
+    expect(res.status).toBe(400);
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await res.json()).toMatchObject({ ok: false, requestId: 'test-request-id' });
+  });
+
+  test('makes up a request id when none was sent', async () => {
+    const res = await handler(new Request(url, { method: 'GET' }));
+    expect(res.status).toBe(405);
+    expect(((await res.json()) as { requestId: string }).requestId).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  });
+});
+
 describe('submit-score handler', () => {
   function validBody(overrides?: Record<string, unknown>): Record<string, unknown> {
     return {

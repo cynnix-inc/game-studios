@@ -62,7 +62,9 @@ Repo gate tests in `packages/sudoku-mvp-gate/tests/` enforce:
   - runs env verification first
   - exports web to `dist`
 
-## Local verification (must be green before PR)
+## Local verification
+
+When each check is needed is in the root `CLAUDE.md` under "When to run the tests".
 
 From repo root:
 
