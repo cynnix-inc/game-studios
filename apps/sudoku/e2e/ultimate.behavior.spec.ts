@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 test.describe('ultimate: behavior gates (Figma Make parity)', () => {
   // Expo web startup + first render can be close to the default 60s on slower machines.
@@ -254,9 +254,9 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(page.getByTestId('play-readout')).toContainText('Lock mode: pick a digit');
     await expect.poll(async () => [...(await grounds(holders))]).toEqual(plain);
 
-    // A pencil note of the picked digit stands out too: extra-bold, in the player's digit colour, with
-    // nothing behind it (decision D10, 16 Dec 2026). In Lock mode with Notes on, tapping a square
-    // where the digit can still go pencils it in.
+    // A pencil note of the picked digit lights its own ninth of the square, in the very colour of the
+    // big lit squares (decision D12, 31 Dec 2026). In Lock mode with Notes on, tapping a square where
+    // the digit can still go pencils it in.
     const squares = (await page.getByRole('button', { name: /^Cell row / })
       .evaluateAll((cells) => cells.map((cell) => cell.getAttribute('aria-label') ?? '')))
       .map((label) => {
@@ -272,19 +272,90 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await square.click();
     await expect(square).toHaveAttribute('aria-label', new RegExp(`, notes ${digit}(,|$)`));
     const note = square.getByText(digit, { exact: true });
-    const look = () => note.evaluate((el) => ({
-      colour: getComputedStyle(el).color,
-      weight: getComputedStyle(el).fontWeight,
-      alone: el.parentElement?.childElementCount === 1,
-    }));
-    await expect.poll(async () => (await look()).weight).toBe('800');
-    const focused = await look();
-    expect(focused.alone).toBe(true);
+    const lit = square.getByTestId('lit-note');
+    await expect(lit).toBeVisible();
+    await expect(page.getByTestId('lit-note')).toHaveCount(1);
+    await expect(note).toHaveCSS('font-weight', '800');
+    // The square just tapped is still fading to its selected colour; the lit squares have settled.
+    await expect.poll(async () => {
+      const big = [...(await grounds(holders))];
+      return big.length === 1 && big[0] === (await lit.evaluate((el) => getComputedStyle(el).backgroundColor));
+    }).toBe(true);
+
+    // It is an exact ninth of the square, and the digit sits in the middle of it. The digit's box is cut
+    // down to the digit itself (well under its font size), or "the middle" would be the middle of a line
+    // of text, which leaves digits sitting low. Big numbers and keypad digits are centred the same way.
+    const centred = async (ink: Locator, area: Locator) => {
+      const [i, a] = [(await ink.boundingBox())!, (await area.boundingBox())!];
+      const fontSize = await ink.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      expect(i.height).toBeLessThan(fontSize * 0.8);
+      // Within a pixel: a square's own box also counts the grid line on its right and bottom edge.
+      expect(Math.abs(i.x + i.width / 2 - (a.x + a.width / 2))).toBeLessThan(1);
+      expect(Math.abs(i.y + i.height / 2 - (a.y + a.height / 2))).toBeLessThan(1);
+    };
+    const [ninth, whole] = [(await lit.boundingBox())!, (await square.boundingBox())!];
+    expect(Math.abs(ninth.width - whole.width / 3)).toBeLessThan(1);
+    expect(Math.abs(ninth.height - whole.height / 3)).toBeLessThan(1);
+    await centred(note, lit);
+    const big = page.getByRole('button', { name: holders }).first();
+    await centred(big.getByText(digit, { exact: true }), big);
+    await centred(key.getByText(digit, { exact: true }).first(), key);
 
     // Letting go of the digit makes it an ordinary note again.
     await key.click();
-    await expect.poll(async () => (await look()).weight).toBe('600');
-    expect((await look()).colour).not.toBe(focused.colour);
+    await expect(page.getByTestId('lit-note')).toHaveCount(0);
+    await expect(note).toHaveCSS('font-weight', '600');
+  });
+
+  test('Killer: cage totals stay clear of every digit, and big digits sit in the middle, at each digit size', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoMenu(page);
+
+    // With every note showing, each square that has a total also has digits for it to run into.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Gameplay', exact: true }).click();
+    await page.getByRole('switch', { name: 'Auto candidates', exact: true }).click();
+    await gotoMenu(page);
+    await page.getByRole('button', { name: 'New Game' }).click();
+    await page.getByRole('button', { name: 'Change puzzle type' }).click();
+    await page.getByRole('button', { name: 'Choose Killer Sudoku' }).click();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
+    await page.getByRole('button', { name: 'Start puzzle' }).click();
+    await expect(page.getByTestId('cage-total').first()).toBeVisible();
+
+    for (const size of ['M', 'L', 'XL']) {
+      if (size !== 'M') {
+        await page.getByRole('button', { name: 'Pause game' }).click();
+        await page.getByRole('button', { name: 'Gameplay assists', exact: true }).click();
+        await page.getByRole('button', { name: 'Customize grid', exact: true }).click();
+        await page.getByRole('button', { name: 'Digit size ' + size, exact: true }).click();
+        await page.getByRole('button', { name: 'Apply settings', exact: true }).click();
+        await page.getByRole('button', { name: 'Resume', exact: true }).click();
+      }
+      const found = await page.getByTestId('puzzle-board').evaluate((board) => {
+        const count = { notes: 0, big: 0 }, touching: string[] = [], offCentre: number[] = [];
+        for (const square of board.querySelectorAll('[aria-label^="Cell row "]')) {
+          const totalEl = square.querySelector('[data-testid="cage-total"]');
+          const total = totalEl?.getBoundingClientRect();
+          const area = square.getBoundingClientRect();
+          for (const el of square.querySelectorAll('*')) {
+            if (el.childElementCount || el === totalEl || !/^\d$/.test(el.textContent ?? '')) continue;
+            const ink = el.getBoundingClientRect(), big = el.parentElement === square;
+            count[big ? 'big' : 'notes'] += 1;
+            if (big) offCentre.push(Math.abs(ink.y + ink.height / 2 - area.y - area.height / 2));
+            if (total && ink.top < total.bottom && ink.bottom > total.top && ink.left < total.right && ink.right > total.left)
+              touching.push(`${square.getAttribute('aria-label')}: ${el.textContent}`);
+          }
+        }
+        return { count, touching, offCentre: Math.max(...offCentre) };
+      });
+      expect(found.count.notes).toBeGreaterThan(0);
+      expect(found.count.big).toBeGreaterThan(0);
+      expect(found.touching).toEqual([]);
+      // A square's own box also counts the grid line on its bottom edge. L and XL digits move down a
+      // touch on a phone, by just what it takes to clear the total.
+      expect(found.offCentre).toBeLessThan(size === 'M' ? 1 : 2.5);
+    }
   });
 
   test('lock mode: tapping a filled cell selects that digit as the locked digit (does not erase)', async ({ page }) => {

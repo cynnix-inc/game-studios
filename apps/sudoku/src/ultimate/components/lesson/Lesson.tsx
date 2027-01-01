@@ -1,6 +1,7 @@
 import React from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
+import { centredDigit } from '../../../components/make/centredDigit';
 import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
 import { opacity, radius, space, type as typeScale } from '../../../theme/tokens';
@@ -79,6 +80,7 @@ export function LessonExampleBox({
                 fontWeight: '700',
                 color: isTarget ? theme.board.selectionRing : theme.board.digitGiven,
                 fontVariant: ['tabular-nums'],
+                ...centredDigit,
               }}
             >
               {label}
@@ -137,7 +139,7 @@ export function LessonAnswerKeys({
               };
             }}
           >
-            <MakeText style={[typeScale.numeralLg, { color: theme.text.primary, fontVariant: ['tabular-nums'] }]}>{d}</MakeText>
+            <MakeText style={[typeScale.numeralLg, { color: theme.text.primary, fontVariant: ['tabular-nums'] }, centredDigit]}>{d}</MakeText>
           </Pressable>
         );
       })}
