@@ -307,6 +307,57 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(note).toHaveCSS('font-weight', '600');
   });
 
+  test('Killer: cage totals stay clear of every digit, and big digits sit in the middle, at each digit size', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoMenu(page);
+
+    // With every note showing, each square that has a total also has digits for it to run into.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Gameplay', exact: true }).click();
+    await page.getByRole('switch', { name: 'Auto candidates', exact: true }).click();
+    await gotoMenu(page);
+    await page.getByRole('button', { name: 'New Game' }).click();
+    await page.getByRole('button', { name: 'Change puzzle type' }).click();
+    await page.getByRole('button', { name: 'Choose Killer Sudoku' }).click();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
+    await page.getByRole('button', { name: 'Start puzzle' }).click();
+    await expect(page.getByTestId('cage-total').first()).toBeVisible();
+
+    for (const size of ['M', 'L', 'XL']) {
+      if (size !== 'M') {
+        await page.getByRole('button', { name: 'Pause game' }).click();
+        await page.getByRole('button', { name: 'Gameplay assists', exact: true }).click();
+        await page.getByRole('button', { name: 'Customize grid', exact: true }).click();
+        await page.getByRole('button', { name: 'Digit size ' + size, exact: true }).click();
+        await page.getByRole('button', { name: 'Apply settings', exact: true }).click();
+        await page.getByRole('button', { name: 'Resume', exact: true }).click();
+      }
+      const found = await page.getByTestId('puzzle-board').evaluate((board) => {
+        const count = { notes: 0, big: 0 }, touching: string[] = [], offCentre: number[] = [];
+        for (const square of board.querySelectorAll('[aria-label^="Cell row "]')) {
+          const totalEl = square.querySelector('[data-testid="cage-total"]');
+          const total = totalEl?.getBoundingClientRect();
+          const area = square.getBoundingClientRect();
+          for (const el of square.querySelectorAll('*')) {
+            if (el.childElementCount || el === totalEl || !/^\d$/.test(el.textContent ?? '')) continue;
+            const ink = el.getBoundingClientRect(), big = el.parentElement === square;
+            count[big ? 'big' : 'notes'] += 1;
+            if (big) offCentre.push(Math.abs(ink.y + ink.height / 2 - area.y - area.height / 2));
+            if (total && ink.top < total.bottom && ink.bottom > total.top && ink.left < total.right && ink.right > total.left)
+              touching.push(`${square.getAttribute('aria-label')}: ${el.textContent}`);
+          }
+        }
+        return { count, touching, offCentre: Math.max(...offCentre) };
+      });
+      expect(found.count.notes).toBeGreaterThan(0);
+      expect(found.count.big).toBeGreaterThan(0);
+      expect(found.touching).toEqual([]);
+      // A square's own box also counts the grid line on its bottom edge. L and XL digits move down a
+      // touch on a phone, by just what it takes to clear the total.
+      expect(found.offCentre).toBeLessThan(size === 'M' ? 1 : 2.5);
+    }
+  });
+
   test('lock mode: tapping a filled cell selects that digit as the locked digit (does not erase)', async ({ page }) => {
     await gotoMenu(page);
 

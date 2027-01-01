@@ -87,6 +87,16 @@ const CAGE_INSET = 4;
  * shape however it bends.
  */
 const CAGE_BRIDGE = CAGE_INSET + 1;
+/**
+ * How far below the top of its square a cage total's digits start: tucked up into the corner, so they
+ * end above the pencil notes and clear of a big digit in the middle of the square (decision D15, Neil,
+ * 1 Jan 2027). They used to hang 4px lower, across the small 1 and 2. Any higher and they would sit on
+ * the 2px selection ring.
+ */
+const CAGE_SUM_TOP = 2;
+
+/** How tall a digit is, as a share of its font size: 0.70 to 0.72 in the system fonts the game uses. */
+const DIGIT_HEIGHT = 0.72;
 
 function Cell({
   i,
@@ -234,10 +244,15 @@ function Cell({
   const cageSumFontSize = Math.max(10, Math.round(cellSize * 0.28));
   const cageNotchW = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.62 * String(cageSum).length) + 4;
   const cageNotchH = cageSum == null ? 0 : Math.round(cageSumFontSize * 0.95);
-  // Align the main digits across a Killer row even when only some cells
-  // carry a total. The usable text area stays clear of the dashed edge.
-  const digitInset = cageEdges ? Math.round(cageSumFontSize * 0.75) : 0;
-  const digitSize = Math.min(numberFontSize, Math.round((cellSize - digitInset) * 0.85));
+  // The largest Digit Size stops growing sooner in Killer, to leave the cage total its room.
+  const digitRoom = cageEdges ? cellSize - Math.round(cageSumFontSize * 0.75) : cellSize;
+  const digitSize = Math.min(numberFontSize, Math.round(digitRoom * 0.85));
+  // Big digits sit in the middle of the square, in Killer too. From there a large Digit Size would
+  // touch the cage total, so it moves down by just what it takes to clear it, and it does so in every
+  // square: a row stays level even when only some of its squares carry a total.
+  const digitDrop = cageEdges
+    ? Math.max(0, Math.ceil(CAGE_SUM_TOP + cageSumFontSize * DIGIT_HEIGHT + 1 - (cellSize - digitSize * DIGIT_HEIGHT) / 2))
+    : 0;
   const noteSize = Math.min(noteFontSize, Math.floor((cellSize - cageNotchH - 2) / 3));
   // The pencil note of the digit in focus, if this square has one. A hint's crossed-off note keeps
   // the hint's look.
@@ -433,7 +448,7 @@ function Cell({
               style={{
                 position: 'absolute',
                 left: CAGE_INSET,
-                top: (cageEdges.top ? CAGE_INSET : -CAGE_BRIDGE) + cageNotchH,
+                top: cageSum != null ? cageNotchH + 1 : cageEdges.top ? CAGE_INSET : -CAGE_BRIDGE,
                 bottom: cageEdges.bottom ? CAGE_INSET : -CAGE_BRIDGE,
                 borderLeftWidth: CAGE_LINE_WIDTH,
                 borderStyle: 'dashed',
@@ -454,30 +469,6 @@ function Cell({
               }}
             />
           ) : null}
-        </View>
-      ) : null}
-      {/* The cage total, printed once per cage in its top-left cell. Small and tucked into the
-          corner so it never competes with the digit; `allowFontScaling` off because this has to
-          stay inside the inset outline at any accessibility text size. */}
-      {cageSum != null ? (
-        <View
-          pointerEvents="none"
-          // ON the corner: the dashes stop either side of it (see cageNotchW/H), so the number
-          // reads as part of the cage outline rather than as something floating inside the cell.
-          style={{ position: 'absolute', left: CAGE_INSET + 1, top: CAGE_INSET - 1 }}
-        >
-          <MakeText
-            allowFontScaling={false}
-            weight="semibold"
-            style={{
-              fontSize: cageSumFontSize,
-              lineHeight: Math.max(9, Math.round(cellSize * 0.3)),
-              color: makeTheme.text.secondary,
-              fontVariant: ['tabular-nums'],
-            }}
-          >
-            {cageSum}
-          </MakeText>
         </View>
       ) : null}
       {/* Window perimeter outline in the structural token: carries the window's SHAPE through the
@@ -569,7 +560,7 @@ function Cell({
           style={{
             fontSize: digitSize,
             lineHeight: Math.round(digitSize * 1.1),
-            marginTop: digitInset,
+            marginTop: digitDrop * 2,
             color: digitColor,
             fontVariant: ['tabular-nums'],
             ...centredDigit,
@@ -578,6 +569,38 @@ function Cell({
           {String(value)}
         </MakeText>
       )}
+      {/* The cage total, printed once per cage in its top-left cell. Small and tucked into the
+          corner so it never competes with the digit; `allowFontScaling` off because this has to
+          stay inside the inset outline at any accessibility text size. Painted last: in Windows
+          high-contrast mode the patch behind a big digit is taller than the digit and would cover
+          part of the total, which is a clue. */}
+      {cageSum != null ? (
+        <View
+          pointerEvents="none"
+          // ON the corner: the dashes stop either side of it (see cageNotchW/H), so the number
+          // reads as part of the cage outline rather than as something floating inside the cell.
+          // Clipped a pixel above and below its digits: in high-contrast mode its own patch would
+          // otherwise cut gaps in the grid line above and the selection ring.
+          style={{ position: 'absolute', left: CAGE_INSET + 1, top: CAGE_SUM_TOP - 1, paddingVertical: 1, overflow: 'hidden' }}
+        >
+          <MakeText
+            testID="cage-total"
+            allowFontScaling={false}
+            weight="semibold"
+            style={{
+              fontSize: cageSumFontSize,
+              // Hugs the digits, so they reach the corner even in a browser that cannot trim the line.
+              // Native text would be cut off at that height.
+              lineHeight: Math.round(cageSumFontSize * (Platform.OS === 'web' ? 0.75 : 1.1)),
+              color: makeTheme.text.secondary,
+              fontVariant: ['tabular-nums'],
+              ...centredDigit,
+            }}
+          >
+            {cageSum}
+          </MakeText>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
