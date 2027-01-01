@@ -100,18 +100,26 @@ export async function signOutAll(owner: string) {
   await forgetSessionOnDevice(client, owner);
 }
 
-export type SessionUserInfo = { id: string; email?: string | null };
+export type SessionUserInfo = { id: string; email?: string | null; fullName?: string | null };
+
+/** OAuth sign-ins carry a name (Google puts it in user_metadata); magic-link players have just the email. */
+function sessionFullName(user: { user_metadata?: unknown }): string | null {
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  for (const value of [meta.full_name, meta.name]) {
+    if (typeof value === 'string' && value.trim().length > 0) return value;
+  }
+  return null;
+}
 
 export async function getSessionUser(): Promise<SessionUserInfo | null> {
   if (!isSupabaseConfigured()) return null;
   const session = await getSession(getSupabase());
   if (!session?.user?.id) return null;
-  return { id: session.user.id, email: session.user.email ?? null };
+  return { id: session.user.id, email: session.user.email ?? null, fullName: sessionFullName(session.user) };
 }
 
 /**
- * Identity fields for deriving a friendly default leaderboard name. `fullName` is only present
- * for OAuth sign-ins (Google puts it in user_metadata); magic-link users have just the email.
+ * Identity fields for deriving a friendly default leaderboard name.
  * Never throws — a broken session read means "no identity", not a crashed caller.
  */
 export async function getSessionIdentity(): Promise<{ userId: string; email: string | null; fullName: string | null } | null> {
@@ -120,14 +128,7 @@ export async function getSessionIdentity(): Promise<{ userId: string; email: str
     const session = await withTimeout(getSession(getSupabase()), GET_SESSION_TIMEOUT_MS, 'Timed out reading the auth session');
     const user = session?.user;
     if (!user?.id) return null;
-    const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
-    const fullName =
-      typeof meta.full_name === 'string' && meta.full_name.trim().length > 0
-        ? meta.full_name
-        : typeof meta.name === 'string' && meta.name.trim().length > 0
-          ? meta.name
-          : null;
-    return { userId: user.id, email: user.email ?? null, fullName };
+    return { userId: user.id, email: user.email ?? null, fullName: sessionFullName(user) };
   } catch {
     return null;
   }

@@ -1,10 +1,11 @@
 import React from 'react';
-import { Platform, Pressable, View, type PressableStateCallbackType } from 'react-native';
-import { BarChart3, Calendar, CalendarDays, ChevronRight, Image as ImageIcon, Settings2, Trophy, User } from 'lucide-react-native';
+import { Platform, Pressable, View, type PressableStateCallbackType, type ViewProps } from 'react-native';
+import { BarChart3, Calendar, CalendarDays, ChevronRight, Image as ImageIcon, Settings, Trophy, User } from 'lucide-react-native';
 
 import { MakeButton } from '../../../components/make/MakeButton';
 import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
+import { playerInitials } from '../../../services/playerInitials';
 import { opacity, radius, size, space, type as typeScale } from '../../../theme/tokens';
 import type { UltimateScreen } from '../../navigation/UltimateNavState';
 
@@ -12,29 +13,46 @@ type WebState = PressableStateCallbackType & { hovered?: boolean };
 const isHovered = (state: PressableStateCallbackType) => Platform.OS === 'web' && Boolean((state as WebState).hovered);
 const pointer = Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as object) : null;
 
+/** The signed-in player's initials in a small disc, on the painting (phone) or on the page (wide). */
+function PlayerBadge({ name, overArt, ...rest }: ViewProps & { name: string; overArt: boolean }) {
+  const { theme } = useMakeTheme();
+  return (
+    <View {...rest} style={{
+      width: space[8], height: space[8], borderRadius: radius.full, borderWidth: 1, borderColor: theme.button.border,
+      backgroundColor: overArt ? theme.scene.chip : theme.button.secondaryBackground, alignItems: 'center', justifyContent: 'center',
+    }}>
+      <MakeText style={[typeScale.caption, { color: overArt ? theme.scene.ink : theme.text.primary }]}>{playerInitials(name)}</MakeText>
+    </View>
+  );
+}
+
 /**
- * Settings and Sign in (or Profile), top right of Home: plain buttons with their label always
- * visible, Settings first and the account last, at the far right. On a phone they sit over the
- * painting with the label under the icon; on wide screens the label sits beside the icon.
+ * The player's corner, top right of Home (decision D16). Signed in, it shows their initials and the
+ * name they have in Rankings, never the email: whoever is beside them sees this screen. Otherwise
+ * it is the person icon and `title`. On a phone it sits over the painting with the label underneath;
+ * on wide screens the label is beside it. It takes the room the game's name leaves, so a long
+ * player name is cut short and the game's name never has to wrap for it.
  */
-export function HomeShortcuts({ stacked, onSettings, account }: {
+export function AccountButton({ stacked, name, title, label, hint, onPress }: {
   stacked: boolean;
-  onSettings: () => void;
-  /** Null hides it (no backend configured): Settings then sits at the far right. */
-  account: { title: string; label: string; hint?: string; onPress: () => void } | null;
+  name?: string | null;
+  title: string;
+  label: string;
+  hint?: string;
+  onPress: () => void;
 }) {
   const { theme } = useMakeTheme();
   const ink = stacked ? theme.scene.ink : theme.text.primary;
-  const labelStyle = { ...typeScale.caption, color: ink };
+  // The scene chip's ground behind words on the painting: this low, the fade alone does not carry
+  // them on the brighter scenes, or on any scene on a short phone.
+  const plate = { backgroundColor: theme.scene.chip, borderRadius: radius.full, paddingHorizontal: space[2], paddingVertical: 2 };
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: stacked ? 0 : space[3] }}>
-      <MakeButton title="Settings" variant="plain" stack={stacked} accessibilityLabel="Settings" titleStyle={labelStyle}
-        leftIcon={<Settings2 size={size.icon} color={ink} />} onPress={onSettings} />
-      {account ? (
-        <MakeButton title={account.title} variant="plain" stack={stacked} accessibilityLabel={account.label}
-          accessibilityHint={account.hint} titleStyle={labelStyle}
-          leftIcon={<User size={size.icon} color={ink} />} onPress={account.onPress} />
-      ) : null}
+    <View style={{ flexGrow: 1, flexShrink: 0, flexBasis: space[12], maxWidth: stacked ? space[16] * 2 : undefined, marginLeft: 'auto', alignItems: 'flex-end' }}>
+      <MakeButton title={name ?? title} titleLines={1} variant="plain" stack={stacked} accessibilityLabel={label} accessibilityHint={hint}
+        titleStyle={{ ...typeScale.caption, color: ink, ...(stacked ? plate : null) }} contentGap={stacked ? 2 : undefined}
+        contentStyle={stacked ? { paddingHorizontal: 0, paddingVertical: name ? 0 : space[1] } : undefined}
+        style={{ minWidth: size.touch, maxWidth: '100%' }} onPress={onPress}
+        leftIcon={name ? <PlayerBadge name={name} overArt={stacked} /> : <User size={size.icon} color={ink} />} />
     </View>
   );
 }
@@ -92,9 +110,10 @@ const footer = [
   { title: 'Progress', screen: 'stats', icon: BarChart3 },
   { title: 'Archive', screen: 'dailyChallenges', icon: Calendar },
   { title: 'Rankings', screen: 'leaderboard', icon: Trophy },
+  { title: 'Settings', screen: 'settings', icon: Settings },
 ] as const;
 
-/** Progress, Archive and Rankings under a hairline: icon over a label, never icons alone. */
+/** Progress, Archive, Rankings and Settings under a hairline: icon over a label, never icons alone. */
 export function FooterNav({ onNavigate }: { onNavigate: (screen: UltimateScreen) => void }) {
   const { theme } = useMakeTheme();
   return (
@@ -102,7 +121,7 @@ export function FooterNav({ onNavigate }: { onNavigate: (screen: UltimateScreen)
       {footer.map(({ title, screen, icon: Icon }) => (
         <Pressable key={screen} accessibilityRole="button" accessibilityLabel={title} onPress={() => onNavigate(screen)}
           style={(state) => [{
-            flex: 1, minWidth: 72, minHeight: size.row, gap: space[2], paddingVertical: space[2], alignItems: 'center', justifyContent: 'center',
+            flex: 1, minWidth: size.touch, minHeight: size.row, gap: space[2], paddingVertical: space[2], alignItems: 'center', justifyContent: 'center',
             backgroundColor: isHovered(state) ? theme.card.hoverBackground : 'transparent',
             opacity: state.pressed ? opacity.pressed : 1,
           }, pointer]}>

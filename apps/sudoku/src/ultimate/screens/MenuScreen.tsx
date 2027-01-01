@@ -18,7 +18,7 @@ import { readFreePlayGames, readLocalInProgressSave } from '../../services/saves
 import { SCENES, useSceneCollection } from '../../services/useSceneCollection';
 import { size, space, type as typeScale } from '../../theme/tokens';
 import { HomeScenes } from '../components/HomeScenes';
-import { DailyButton, FooterNav, HomeShortcuts, SceneChip } from '../components/home/HomeParts';
+import { AccountButton, DailyButton, FooterNav, SceneChip } from '../components/home/HomeParts';
 import { sceneArt } from '../components/sceneArt';
 import { Sheet } from '../components/Sheet';
 import { RecoveryList } from '../components/SaveRecovery';
@@ -117,14 +117,13 @@ export function UltimateMenuScreen({
   };
   const hasSaves = (home?.games.length ?? 0) > 1 || signedIn;
   const account = signedIn
-    ? { title: 'Profile', label: 'Profile, ' + (profile.displayName ?? profile.email ?? 'Account'), hint: 'Open profile', onPress: () => onNavigate('profile') }
+    ? <AccountButton stacked={!wide} name={profile.displayName} title="Profile" hint="Open profile"
+        label={profile.displayName ? 'Profile, ' + profile.displayName : 'Profile'} onPress={() => onNavigate('profile')} />
     : shouldShowSignInButton(profile)
-      ? { title: 'Sign in', label: 'Sign in', hint: 'Sync progress across devices', onPress: onShowAuth }
+      ? <AccountButton stacked={!wide} title="Sign in" label="Sign in" hint="Sync progress across devices" onPress={onShowAuth} />
       : null;
-
-  const shortcuts = <HomeShortcuts stacked={!wide} onSettings={() => onNavigate('settings')} account={account} />;
   const gameName = (
-    <MakeText accessibilityRole="header" style={[typeScale.title2, { flex: 1, color: wide ? theme.text.primary : theme.scene.ink }]}>
+    <MakeText accessibilityRole="header" style={[typeScale.title2, { flexShrink: 1, color: wide ? theme.text.primary : theme.scene.ink }]}>
       Ultimate Sudoku
     </MakeText>
   );
@@ -146,7 +145,7 @@ export function UltimateMenuScreen({
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', paddingLeft: gutter, paddingRight: gutter - space[2],
           paddingTop: compact ? space[2] : gutter, width: '100%', maxWidth: size.sheet + 2 * gutter, alignSelf: 'center' }}>
           {gameName}
-          {shortcuts}
+          {account}
         </View>
       )}
       <View style={{ position: 'absolute', left: wide ? space[10] : gutter, bottom: wide ? space[10] : compact ? space[2] : space[5] }}>
@@ -165,9 +164,9 @@ export function UltimateMenuScreen({
       {wide ? art : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center' }}>
         {wide ? (
-          <View style={[column, { flexDirection: 'row', alignItems: 'center', gap: space[3], paddingVertical: space[8] }]}>
+          <View style={[column, { flexDirection: 'row', alignItems: 'center', gap: space[3], paddingVertical: space[8], paddingRight: gutter - space[2] }]}>
             {gameName}
-            {shortcuts}
+            {account}
           </View>
         ) : art}
         <View style={[column, { flexGrow: wide ? 1 : 0, justifyContent: 'center', gap: heroGap, paddingTop: space[3], paddingBottom: wide ? space[6] : compact ? space[2] : space[6] }]}>

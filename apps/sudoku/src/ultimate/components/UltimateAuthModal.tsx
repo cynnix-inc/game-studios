@@ -140,11 +140,11 @@ export function UltimateAuthModal({
       try {
         const user = await getSessionUser();
         if (user) {
-          usePlayerStore.getState().setProfile(
-            computeNextProfileFromSession({
-              user: { id: user.id, email: user.email ?? null },
-            }),
-          );
+          const { profile, setProfile } = usePlayerStore.getState();
+          // AuthBootstrap may have signed this player in already, with their name from Rankings.
+          if (profile?.mode !== 'supabase' || profile.userId !== user.id) {
+            setProfile(computeNextProfileFromSession({ user }));
+          }
           // Sign-in succeeded; close immediately (even while the modal is in a loading state).
           onClose();
           return;
