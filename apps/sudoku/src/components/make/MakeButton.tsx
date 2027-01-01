@@ -12,7 +12,7 @@ import { useMakeTheme } from './MakeThemeProvider';
  * - secondary: real alternatives beside it (`secondary` fill, `border-control` outline).
  * - text: small, low-stakes actions and links (`accent` label, no fill).
  * - danger: only for actions that throw progress away.
- * - plain: labelled shortcuts (Home's Settings and Sign in): no fill, no outline, `text` label.
+ * - plain: labelled shortcuts (Home's account button): no fill, no outline, `text` label.
  */
 export type MakeButtonVariant = 'primary' | 'secondary' | 'text' | 'danger' | 'plain';
 
@@ -34,6 +34,8 @@ export type MakeButtonProps = Omit<PressableProps, 'children'> & {
   contentGap?: number;
   contentStyle?: { [key: string]: unknown };
   titleStyle?: { [key: string]: unknown };
+  /** Cut a long label with an ellipsis after this many lines (player names). Labels wrap by default. */
+  titleLines?: number;
 };
 
 const compactLabel = { ...typeScale.callout, fontWeight: '600' as const };
@@ -51,6 +53,7 @@ export function MakeButton({
   contentGap,
   contentStyle,
   titleStyle,
+  titleLines,
   style,
   ...rest
 }: MakeButtonProps) {
@@ -131,7 +134,7 @@ export function MakeButton({
           >
             {decorative(leftIcon)}
             {title ? (
-              <MakeText style={[link ? compactLabel : typeScale.headline, { color: c.ink }, titleStyle]}>{title}</MakeText>
+              <MakeText numberOfLines={titleLines} style={[link ? compactLabel : typeScale.headline, { color: c.ink }, titleStyle]}>{title}</MakeText>
             ) : null}
           </View>
         );

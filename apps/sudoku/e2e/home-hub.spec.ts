@@ -22,7 +22,7 @@ test('home: renders Make menu and navigates within the new screen state machine'
 
   // Named navigation links
   await expect(page.getByRole('button', { name: 'Rankings' })).toHaveText('Rankings');
-  await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Settings' })).toHaveText('Settings');
   await expect(page.getByRole('button', { name: 'Progress' })).toHaveText('Progress');
   await expect(page.getByRole('button', { name: 'Archive' })).toHaveText('Archive');
 

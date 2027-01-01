@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, View } from 'react-native';
-import { BookOpen, Gamepad2, GraduationCap, House, Maximize2, Play, RotateCcw, Settings2, X } from 'lucide-react-native';
+import { BookOpen, Gamepad2, GraduationCap, House, Maximize2, Play, RotateCcw, Settings, X } from 'lucide-react-native';
 
 import { MakeButton } from '../../../components/make/MakeButton';
 import { MakeIconButton } from '../../../components/make/MakeIconButton';
@@ -187,7 +187,7 @@ export function PauseMenu({
 
         <MakeListGroup>
           <MakeListRow icon={Maximize2} title="Customize grid" onPress={onCustomizeGrid} />
-          <MakeListRow icon={Settings2} title="Settings" onPress={onSettings} />
+          <MakeListRow icon={Settings} title="Settings" onPress={onSettings} />
         </MakeListGroup>
 
         <MakeListGroup tone="danger">
