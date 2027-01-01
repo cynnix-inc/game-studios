@@ -18,12 +18,23 @@ describe('play layout', () => {
     },
   );
   it('uses large digits on a regular phone and adapts to short displays', () => {
-    expect(playLayout(390, 844)).toMatchObject({ single: false, sideBySide: false, board: 366 });
+    // Phones use the design system's 16px gutter (12 under 360 wide), so a 390 phone's board is 358.
+    expect(playLayout(390, 844)).toMatchObject({ single: false, sideBySide: false, board: 358, prompt: 104, keyHeight: 54 });
     expect(playLayout(320, 568)).toMatchObject({ single: false, columns: 5, board: 296 });
     expect(playLayout(375, 667)).toMatchObject({ single: false, columns: 3 });
-    expect(playLayout(390, 740).board).toBe(366);
-    expect(playLayout(568, 320)).toMatchObject({ single: false, sideBySide: true, columns: 3 });
+    expect(playLayout(390, 740).board).toBe(358);
+    expect(playLayout(568, 320)).toMatchObject({ single: false, sideBySide: true, columns: 3, headerInPanel: false });
     expect(playLayout(1366, 768)).toMatchObject({ single: false, sideBySide: true });
+  });
+  it('puts the header beside the board on desktop, with 72px keys when there is room', () => {
+    expect(playLayout(1440, 900)).toMatchObject({ headerInPanel: true, board: 624, panel: 396, gap: 48, keyHeight: 72, prompt: 104 });
+    // A shorter desktop keeps every control in the column by giving the keys a little less height.
+    const laptop = playLayout(1024, 768);
+    expect(laptop.headerInPanel).toBe(true);
+    expect(laptop.height).toBeLessThanOrEqual(laptop.board);
+    expect(laptop.keyHeight).toBeGreaterThanOrEqual(54);
+    // A short wide window keeps the header on top.
+    expect(playLayout(1280, 650).headerInPanel).toBe(false);
   });
 });
 

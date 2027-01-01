@@ -11,6 +11,7 @@ import {
 import { finished, type BoardData, type BoardDocument } from '../../services/boardVersions';
 import { saveService } from '../../services/saves';
 import { usePlayerStore } from '../../state/usePlayerStore';
+import { type as typeScale } from '../../theme/tokens';
 import { freePlayPreview, variantShortLabel } from '../screens/menuModel';
 import { Sheet } from './Sheet';
 
@@ -106,7 +107,7 @@ function CopyPreview({ data, label, onSelect, disabled }: {
       <View style={{ flex: 1, gap: 4 }}>
         <MakeText weight="semibold">{device}</MakeText>
         <MakeText tone="secondary">{count}</MakeText>
-        <MakeText tone="secondary" style={{ fontSize: 12 }}>{time}</MakeText>
+        <MakeText tone="secondary" style={typeScale.footnote}>{time}</MakeText>
         <MakeText weight="semibold" style={{ color: theme.accent, paddingTop: 6 }}>{label}</MakeText>
       </View>
     </Pressable>
@@ -159,6 +160,7 @@ export function SaveConflictModal() {
 }
 
 export function RecoveryList() {
+  const { theme } = useMakeTheme();
   const revision = React.useSyncExternalStore(subscribeToBoards, boardVersion, boardVersion);
   const owner = activeAccountId();
   const [data, setData] = React.useState<{ owner: string; boards: AccountBoards } | null>(null);
@@ -179,11 +181,11 @@ export function RecoveryList() {
   const copies = Object.entries(data.boards).filter(([, item]) => item.document.backup && !finished(item.document.backup));
   if (!copies.length) return null;
   return (
-    <View style={{ gap: 8, marginTop: 16 }}>
-      <MakeText weight="semibold" style={{ fontSize: 17 }}>Other saved copies</MakeText>
+    <View style={{ gap: 8 }}>
+      <MakeText accessibilityRole="header" style={[typeScale.title3, { color: theme.text.secondary }]}>Other saved copies</MakeText>
       {copies.map(([key, item]) => (
         <View key={key}>
-          <MakeButton title={titleFor(key)} variant="secondary" elevation="flat"
+          <MakeButton title={titleFor(key)} variant="secondary"
             accessibilityState={{ expanded: key === expanded }}
             onPress={() => setExpanded(expanded === key ? '' : key)} />
           {key === expanded ? (

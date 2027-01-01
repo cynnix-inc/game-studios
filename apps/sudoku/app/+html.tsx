@@ -31,8 +31,8 @@ export default function Root({ children }: { children: React.ReactNode }) {
           content="Free daily Sudoku puzzles and unlimited free play — no ads, works offline."
         />
         {/*
-          Matches the Midnight Focus ground (makeThemeDefault.backgroundGradient[0]
-          in src/theme/makeTheme.ts) and the manifest's theme_color/background_color.
+          Matches the Midnight Focus ground (makeThemeDefault.bg in src/theme/makeTheme.ts)
+          and the manifest's theme_color/background_color.
         */}
         <meta name="theme-color" content="#10161A" />
         {/* Installed/standalone behaviour. `apple-` prefixed tags are the iOS legacy spelling. */}
@@ -50,6 +50,35 @@ export default function Root({ children }: { children: React.ReactNode }) {
         */}
         <ScrollViewStyleReset />
         <style>{`
+          /* Keyboard focus on every control: a solid 2px ring, 2px outside (design system
+             focus-ring). The colour is the theme's accent, set by MakeThemeProvider. */
+          :focus-visible {
+            outline: 2px solid var(--us-focus-ring, #2fc4d6);
+            outline-offset: 2px;
+          }
+          /* Scroll bars with a mouse: slim and rounded on a clear track, no arrow buttons (the
+             Figma ScrollArea), in the theme's border-control colour, set by MakeThemeProvider.
+             Without this, Windows draws its own light grey bar with arrows on every dark sheet.
+             Touch screens keep their own thin bars that fade away. Chrome, Edge and Safari take
+             the ::-webkit-scrollbar rules (the standard scrollbar-color would switch them off and
+             bring Chrome's arrows back); Firefox, which has no such rules, takes the standard
+             ones. A list that hides its bar on purpose keeps it hidden: that rule is more specific. */
+          @media (pointer: fine) {
+            ::-webkit-scrollbar { width: 10px; height: 10px; }
+            ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+            ::-webkit-scrollbar-button { display: none; }
+            ::-webkit-scrollbar-thumb {
+              background: var(--us-scrollbar, #7c8b90) content-box;
+              border: 2px solid transparent;
+              border-radius: 999px;
+            }
+            @supports not selector(::-webkit-scrollbar) {
+              * {
+                scrollbar-width: thin;
+                scrollbar-color: var(--us-scrollbar, #7c8b90) transparent;
+              }
+            }
+          }
           @media (forced-colors: active) {
             /* The grid uses the gaps between opaque blocks as its heavy lines.
                Preserve only the ink layers. Cells still use the player's palette. */

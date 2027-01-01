@@ -5,6 +5,7 @@ import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { activeAccountId, onAccountChanged } from '../../services/accountScope';
 import { observeRecordSaves, retryRecordSaves, unsavedRecords } from '../../services/recordRecovery';
+import { type as typeScale } from '../../theme/tokens';
 
 export function useUnsavedRecords() {
   const owner = React.useSyncExternalStore(onAccountChanged, activeAccountId, activeAccountId);
@@ -32,7 +33,7 @@ export function RecordSaveWarning() {
       <View style={{ width: '100%', maxWidth: 600, alignSelf: 'center', flexDirection: 'row',
         alignItems: 'center', gap: 6, paddingLeft: 12, paddingRight: 4, paddingVertical: 4 }}>
         <MakeText accessibilityRole="alert" accessibilityLiveRegion="polite"
-          style={{ flex: 1, color: theme.text.primary, fontSize: 14, lineHeight: 18 }}>
+          style={[typeScale.callout, { flex: 1, color: theme.text.primary }]}>
           {pending} {failed ? 'still unsaved. Check device storage before closing.' : 'unsaved. Keep this game open and retry.'}
         </MakeText>
         <Pressable testID="retry-record-save" accessibilityRole="button" accessibilityLabel="Retry saving records"

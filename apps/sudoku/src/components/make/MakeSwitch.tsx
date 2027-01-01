@@ -1,6 +1,8 @@
 import React from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
+import { opacity, radius, type as typeScale } from '../../theme/tokens';
+import { MakeText } from './MakeText';
 import { useMakeTheme } from './MakeThemeProvider';
 
 /**
@@ -13,12 +15,18 @@ function webChecked(value: boolean, disabled?: boolean): object | null {
   return { 'aria-checked': value, ...(disabled ? { 'aria-disabled': true } : null) } as unknown as object;
 }
 
+/**
+ * An on/off toggle (design system Switch). The word Off or On sits right beside it, so the state
+ * never relies on knob position or colour alone (rule X3). Off is a `control-track` fill inside a
+ * `border-control` outline; on is `accent`.
+ */
 export function MakeSwitch({
   value,
   onChange,
   disabled,
   accessibilityLabel,
   decorative,
+  showWord = true,
 }: {
   value: boolean;
   onChange?: (next: boolean) => void;
@@ -31,20 +39,22 @@ export function MakeSwitch({
    * announced (and tabbed to) twice.
    */
   decorative?: boolean;
+  /** The Off / On word beside the switch. Leave on: every switch in the design shows it. */
+  showWord?: boolean;
 }) {
-  const { theme: makeTheme } = useMakeTheme();
+  const { theme } = useMakeTheme();
 
-  const trackStyle = (pressed: boolean) =>
+  const track = (pressed: boolean) =>
     ({
       width: 44,
       height: 24,
-      borderRadius: 999,
-      padding: 2,
+      borderRadius: radius.full,
+      padding: 1,
       justifyContent: 'center',
-      backgroundColor: value ? makeTheme.accent : makeTheme.card.border,
+      backgroundColor: value ? theme.accent : theme.control.track,
       borderWidth: 1,
-      borderColor: value ? makeTheme.accent : makeTheme.card.border,
-      opacity: disabled ? 0.5 : pressed ? 0.92 : 1,
+      borderColor: value ? theme.accent : theme.control.border,
+      opacity: pressed ? opacity.pressed : 1,
     }) as const;
 
   const knob = (
@@ -53,32 +63,47 @@ export function MakeSwitch({
         width: 20,
         height: 20,
         borderRadius: 10,
-        backgroundColor: '#ffffff',
+        backgroundColor: theme.control.knob,
         transform: [{ translateX: value ? 20 : 0 }],
-        ...(Platform.OS === 'web'
-          ? ({
-              transition: 'transform 150ms ease',
-            } as unknown as object)
-          : null),
+        ...(Platform.OS === 'web' ? ({ transition: 'transform 150ms ease' } as unknown as object) : null),
       }}
     />
   );
 
+  // The word is part of the picture; the switch itself already announces its state.
+  const word = showWord ? (
+    <MakeText
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+      {...(Platform.OS === 'web' ? ({ 'aria-hidden': true } as unknown as object) : null)}
+      style={[typeScale.callout, { color: theme.text.secondary, minWidth: 24, textAlign: 'right' }]}
+    >
+      {value ? 'On' : 'Off'}
+    </MakeText>
+  ) : null;
+
+  const wrap = (sw: React.ReactNode) => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, opacity: disabled ? opacity.disabled : 1 }}>
+      {word}
+      {sw}
+    </View>
+  );
+
   if (decorative) {
-    return (
+    return wrap(
       <View
         pointerEvents="none"
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         {...(Platform.OS === 'web' ? ({ 'aria-hidden': true } as unknown as object) : null)}
-        style={trackStyle(false)}
+        style={track(false)}
       >
         {knob}
-      </View>
+      </View>,
     );
   }
 
-  return (
+  return wrap(
     <Pressable
       accessibilityRole="switch"
       accessibilityLabel={accessibilityLabel}
@@ -86,9 +111,9 @@ export function MakeSwitch({
       {...webChecked(value, disabled)}
       disabled={disabled}
       onPress={() => onChange?.(!value)}
-      style={({ pressed }) => trackStyle(pressed)}
+      style={({ pressed }) => track(pressed)}
     >
       {knob}
-    </Pressable>
+    </Pressable>,
   );
 }

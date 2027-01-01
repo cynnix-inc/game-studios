@@ -6,15 +6,19 @@ test.describe('visual: dailyChallenges (Ultimate Sudoku)', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
     await page.getByRole('button', { name: 'Archive' }).click();
-    await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Back to Home', exact: true })).toBeVisible();
     // The calendar is the hero now (This Week strip removed); today is pre-selected
   // so the single Play button reads 'Play today' on a fresh profile.
   await expect(page.getByRole('button', { name: 'Play today' })).toBeVisible();
   }
 
   async function snap(page: Page, name: string) {
-    const levels = page.getByRole('button').getByTestId('daily-level-bars');
-    await expect(levels).toHaveCount(name.includes('prevMonth') ? 26 : 1);
+    // Wait for the published days to load: today alone in August, 26 days in July. The chosen
+    // day's level is shown once, under the calendar (D4).
+    const month = name.includes('prevMonth') ? 'July' : 'August';
+    const playable = page.getByRole('button', { name: new RegExp('^' + month + ' \\d+(, today)?$'), disabled: false });
+    await expect(playable).toHaveCount(name.includes('prevMonth') ? 26 : 1);
+    await expect(page.getByTestId('daily-selected-level')).toHaveCount(1);
     const vp = page.viewportSize();
     if (vp) await page.mouse.move(vp.width - 1, vp.height - 1);
     await expect(page.getByTestId('make-screen')).toHaveScreenshot(name);

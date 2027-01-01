@@ -46,19 +46,16 @@ test('Daily shows levels alongside completed and paused dates without fetching t
   });
   await page.goto('/?daily=2026-07-13');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await expect(button('Day 5, locked')).toBeDisabled();
-  await expect(button('Day 5, locked').getByTestId('daily-level-bars')).toHaveCount(0);
+  await expect(button('July 5, not available')).toBeDisabled();
   for (const [index, level] of week.entries()) {
     const day = 13 + index;
-    const cell = button('Day ' + day + (day === 16 ? ', completed' : ''));
-    await expect(cell).toHaveAccessibleDescription(level + ' difficulty' + (day === 14 ? ', In progress' : ''));
-    const bars = cell.getByTestId('daily-level-bars');
-    await expect(bars).toBeVisible();
-    expect(await bars.evaluate(node => Array.from(node.children).filter(bar => getComputedStyle(bar).opacity === '1').length))
-      .toBe(index + 1);
+    const cell = button('July ' + day + (day === 16 ? ', solved' : day === 14 ? ', in progress' : ''));
     await cell.click();
     await expect(cell).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText(level, { exact: true })).toBeVisible();
+    // The chosen day's level is shown once, under the calendar (decision D4), not on every date.
+    const shown = page.getByTestId('daily-selected-level');
+    await expect(shown).toHaveText(level);
+    await expect(shown).toHaveAttribute('aria-label', level + ', level ' + (index + 1) + ' of 6');
     if (day === 14) await expect(button('Resume July 14')).toBeVisible();
     if (day === 16) await expect(button('Play July 16 again')).toBeVisible();
   }

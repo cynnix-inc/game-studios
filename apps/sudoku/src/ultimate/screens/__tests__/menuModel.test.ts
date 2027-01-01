@@ -5,7 +5,9 @@ jest.mock('../../../services/backendConfig', () => ({
 }));
 
 import { isSupabaseConfigured } from '../../../services/backendConfig';
-import { boardProgress, freePlayPreview, shouldShowSignInButton } from '../menuModel';
+import {
+  boardProgress, dailyButtonContent, dailyDateLabel, freePlayPreview, shouldShowSignInButton, spokenCountdown, variantHomeTitle,
+} from '../menuModel';
 
 it('shows the actual box around a player entry and counts progress over the whole board', () => {
   const puzzle = Array<string>(81).fill('.');
@@ -58,5 +60,51 @@ describe('shouldShowSignInButton (menu sign-in CTA)', () => {
   test('hidden for signed-in players regardless of configuration', () => {
     mockIsConfigured.mockReturnValue(true);
     expect(shouldShowSignInButton(supabaseProfile)).toBe(false);
+  });
+});
+
+describe('Home wording', () => {
+  it('names a saved game the way the setup screen does', () => {
+    expect(variantHomeTitle('classic')).toBe('Classic Sudoku');
+    expect(variantHomeTitle('killer')).toBe('Killer Sudoku');
+    expect(variantHomeTitle('even-odd')).toBe('Even/Odd Sudoku');
+    expect(variantHomeTitle('sudoku-x')).toBe('Sudoku X');
+    expect(variantHomeTitle('windoku')).toBe('Windoku');
+    expect(variantHomeTitle(undefined)).toBe('Classic Sudoku');
+  });
+
+  it('writes the Daily date short for the eye and long for the ear', () => {
+    expect(dailyDateLabel('2026-12-14')).toBe('Dec 14');
+    expect(dailyDateLabel('2026-01-05', true)).toBe('January 5');
+    expect(dailyDateLabel('nonsense')).toBe('');
+  });
+
+  it('speaks the countdown in words', () => {
+    expect(spokenCountdown('9h 12m')).toBe('9 hours 12 minutes');
+    expect(spokenCountdown('1h 0m')).toBe('1 hour 0 minutes');
+    expect(spokenCountdown('45m')).toBe('45 minutes');
+  });
+
+  it('keeps the date, level and countdown together on the Daily button', () => {
+    expect(dailyButtonContent({ status: 'play', pending: false, dateKey: '2026-12-14', difficulty: 'novice', countdown: '9h 12m' }))
+      .toEqual({
+        title: 'Daily Challenge',
+        detail: 'Novice · Next puzzle in 9h 12m',
+        date: 'Dec 14',
+        spoken: 'Daily Challenge, Novice, next puzzle in 9 hours 12 minutes, December 14',
+      });
+    expect(dailyButtonContent({ status: 'completed', pending: false, dateKey: '2026-12-14', difficulty: 'expert', streak: 2, countdown: '1m' }))
+      .toMatchObject({ title: 'Daily solved', detail: 'Expert · 2-day streak · Next puzzle in 1m' });
+    expect(dailyButtonContent({ status: 'resume', pending: false, dateKey: '2026-12-14', countdown: '5m' }).title).toBe('Resume Daily');
+    expect(dailyButtonContent({ status: 'play', pending: true, dateKey: '2026-12-14', countdown: '5m' }).title).toBe('Opening…');
+  });
+
+  it('counts "12 of 50" over the squares that were empty at the start', () => {
+    // 31 clues, 12 entries by the player: 50 squares were empty at the start.
+    const puzzle = Array<string>(81).fill('.');
+    const mask = Array<boolean>(81).fill(false);
+    for (let i = 0; i < 31; i++) { puzzle[i] = '1'; mask[i] = true; }
+    for (let i = 31; i < 43; i++) puzzle[i] = '2';
+    expect(freePlayPreview(puzzle.join(''), mask)).toMatchObject({ filled: 12, blankCount: 50 });
   });
 });

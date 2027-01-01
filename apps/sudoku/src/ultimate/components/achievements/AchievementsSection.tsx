@@ -1,14 +1,13 @@
 import React from 'react';
-import { Platform, Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   Award,
   Brain,
   CalendarCheck,
-  ChevronDown,
-  ChevronRight,
   Crown,
   Flame,
   LightbulbOff,
+  Lock,
   ShieldCheck,
   Star,
   Sunrise,
@@ -18,9 +17,11 @@ import {
   Zap,
 } from 'lucide-react-native';
 
-import { MakeCard } from '../../../components/make/MakeCard';
+import { MakeListGroup, MakeListRow } from '../../../components/make/MakeList';
+import { MakeSegmentedControl } from '../../../components/make/MakeSegmentedControl';
 import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
+import { size, space, type as typeScale } from '../../../theme/tokens';
 import {
   ACHIEVEMENT_DEFS,
   ALL_AWARDS,
@@ -32,7 +33,7 @@ import {
   type AchievementsStateV1,
 } from '../../../services/achievementsModel';
 
-type IconComponent = React.ComponentType<{ width?: number; height?: number; color?: string }>;
+type IconComponent = React.ComponentType<{ width?: number; height?: number; size?: number; color?: string }>;
 
 /**
  * Text + existing lucide icons only (owner ruling: no artwork needed). Difficulty badges
@@ -54,12 +55,22 @@ const BADGE_ICONS: Partial<Record<AchievementId, IconComponent>> = {
   sudoku_x_win: X,
 };
 const categories = [...new Set(ALL_AWARDS.map(def => achievementCategory(def.id)))];
-const filters = ['All', 'Earned', 'Locked'] as const;
+
+const filters = [
+  { value: 'All', label: 'All' },
+  { value: 'Earned', label: 'Earned' },
+  { value: 'Locked', label: 'Locked' },
+] as const;
+type Filter = (typeof filters)[number]['value'];
 
 /**
  * Shared by Profile and Progress. Earned badges with how + when, locked badges
  * with an honest how-to. Purely static (no animation, so reduced-motion is trivially
  * respected); single-column rows so it reads cleanly down to 320px.
+ *
+ * Look (approved Profile design): the overall total above underlined All / Earned / Locked tabs,
+ * then one boxed list of groups. Group counts are written in words ("0 of 5"); the open group has
+ * its own ground; a locked goal shows a lock beside its readable requirement.
  */
 export function AchievementsSection({
   state,
@@ -75,90 +86,91 @@ export function AchievementsSection({
 }) {
   const { theme } = useMakeTheme();
   const earnedCount = state ? ACHIEVEMENT_DEFS.filter((def) => state.unlocked[def.id]).length : 0;
-  const [filter, setFilter] = React.useState<typeof filters[number]>('All');
+  const [filter, setFilter] = React.useState<Filter>('All');
   const [expanded, setExpanded] = React.useState<string | null>('Solving skills');
   const honours = HONOUR_DEFS.filter(h => state?.unlocked[h.id]).length;
   const visible = ALL_AWARDS.filter(def => filter === 'All' || !!state?.unlocked[def.id] === (filter === 'Earned'));
 
   return (
     <View style={style}>
-      {showHeading ? (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'baseline',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 6,
-            marginBottom: 10,
-          }}
-        >
-          <MakeText weight="bold" style={{ fontSize: 20 }}>
-            Achievements
-          </MakeText>
-          <MakeText tone="muted" style={{ fontSize: 13 }} accessibilityLabel={state ? `${earnedCount} of ${ACHIEVEMENT_DEFS.length} achievements earned` : undefined}>
-            {state ? `${earnedCount} of ${ACHIEVEMENT_DEFS.length} earned` : ''}
-          </MakeText>
-        </View>
-      ) : null}
-
-      {state ? <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 20 }}>
-        {Math.floor(100 * earnedCount / ACHIEVEMENT_DEFS.length)}% of badges · {honours} of 2 Lifetime Honours
-      </MakeText> : null}
-      <View style={{ flexDirection: 'row', marginTop: 10, marginBottom: 14 }}>
-        {filters.map(f => (
-          <Pressable key={f} accessibilityRole="button" accessibilityState={{ selected: filter === f }}
-            {...(Platform.OS === 'web' ? { 'aria-pressed': f === filter } : null)}
-            onPress={() => {
-              setFilter(f);
-              const first = ALL_AWARDS.find(def => f === 'All' || !!state?.unlocked[def.id] === (f === 'Earned'));
-              setExpanded(first ? achievementCategory(first.id) : null);
-            }}
-            style={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center',
-              borderBottomWidth: f === filter ? 2 : 1, borderColor: f === filter ? theme.accent : theme.card.border }}>
-            <MakeText weight={f === filter ? 'semibold' : 'regular'} tone={f === filter ? 'primary' : 'secondary'}>{f}</MakeText>
-          </Pressable>
-        ))}
-      </View>
-      <MakeCard style={{ borderRadius: 18 }}>
-        {state == null ? (
-          <View style={{ padding: 16 }} accessible accessibilityLabel="Achievements loading">
-            <MakeText tone="muted" style={{ fontSize: 13 }}>
-              Loading…
+      {/* Overall total first, so the player sees what the filter below covers. */}
+      <View style={{ gap: space[1], marginBottom: space[4] }}>
+        {showHeading ? (
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: space[2] }}>
+            <MakeText accessibilityRole="header" style={[typeScale.title2, { color: theme.text.primary }]}>
+              Achievements
+            </MakeText>
+            <MakeText
+              style={[typeScale.callout, { color: theme.text.secondary }]}
+              accessibilityLabel={state ? `${earnedCount} of ${ACHIEVEMENT_DEFS.length} achievements earned` : undefined}
+            >
+              {state ? `${earnedCount} of ${ACHIEVEMENT_DEFS.length} earned` : ''}
             </MakeText>
           </View>
-        ) : (
-          <View>
-            {!visible.length ? <MakeText tone="secondary" style={{ padding: 14 }}>
-              {filter === 'Earned' ? 'Finish any puzzle to earn First Victory.' : 'Every award is yours.'}
-            </MakeText> : null}
-            {categories.map(category => {
-              const defs = visible.filter(def => achievementCategory(def.id) === category);
-              if (!defs.length) return null;
-              const open = expanded === category;
-              const Arrow = open ? ChevronDown : ChevronRight;
-              const all = ALL_AWARDS.filter(def => achievementCategory(def.id) === category);
-              const earned = all.filter(d => !!state.unlocked[d.id]).length;
-              return (
-                <View key={category}>
-                  <Pressable accessibilityRole="button" accessibilityLabel={category} accessibilityState={{ expanded: open }}
-                    accessibilityHint={earned + ' of ' + all.length + ' earned'}
-                    {...(Platform.OS === 'web' ? { 'aria-expanded': open } : null)}
+        ) : null}
+        {state ? (
+          <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
+            {Math.floor(100 * earnedCount / ACHIEVEMENT_DEFS.length)}% of badges · {honours} of 2 Lifetime Honours
+          </MakeText>
+        ) : null}
+      </View>
+
+      <View style={{ marginBottom: space[4] }}>
+        <MakeSegmentedControl
+          accessibilityLabel="Show achievements"
+          options={filters}
+          value={filter}
+          onChange={(f) => {
+            setFilter(f);
+            const first = ALL_AWARDS.find(def => f === 'All' || !!state?.unlocked[def.id] === (f === 'Earned'));
+            setExpanded(first ? achievementCategory(first.id) : null);
+          }}
+        />
+      </View>
+
+      {state == null ? (
+        <View accessible accessibilityLabel="Achievements loading" style={{ paddingVertical: space[4] }}>
+          <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>Loading…</MakeText>
+        </View>
+      ) : !visible.length ? (
+        <MakeText style={[typeScale.body, { color: theme.text.secondary, paddingVertical: space[4] }]}>
+          {filter === 'Earned' ? 'Finish any puzzle to earn First Victory.' : 'Every award is yours.'}
+        </MakeText>
+      ) : (
+        <MakeListGroup>
+          {categories.map(category => {
+            const defs = visible.filter(def => achievementCategory(def.id) === category);
+            if (!defs.length) return null;
+            const open = expanded === category;
+            const all = ALL_AWARDS.filter(def => achievementCategory(def.id) === category);
+            const earned = all.filter(d => !!state.unlocked[d.id]).length;
+            return (
+              <View key={category}>
+                {/* The open group gets its own ground so it reads as one unit. */}
+                <View style={{ backgroundColor: open ? theme.card.hoverBackground : 'transparent' }}>
+                  <MakeListRow
+                    title={category}
+                    value={`${earned} of ${all.length}`}
+                    chevron={open ? 'down' : 'right'}
+                    accessibilityLabel={category}
+                    accessibilityHint={`${earned} of ${all.length} earned`}
+                    accessibilityState={{ expanded: open }}
+                    {...(Platform.OS === 'web' ? ({ 'aria-expanded': open } as unknown as object) : null)}
                     onPress={() => setExpanded(open ? null : category)}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 14, minHeight: 50 }}>
-                    <MakeText weight="semibold" style={{ flex: 1, fontSize: 15 }}>{category}</MakeText>
-                    <MakeText tone="secondary" style={{ fontSize: 14 }}>{earned}/{all.length}</MakeText>
-                    <Arrow size={18} color={theme.text.secondary} />
-                  </Pressable>
-                  {open && defs.map((def, index) => (
-                    <BadgeRow key={def.id} def={def} index={index} state={state} counter={counters?.[def.id]} />
-                  ))}
+                  />
                 </View>
-              );
-            })}
-          </View>
-        )}
-      </MakeCard>
+                {open ? (
+                  <View style={{ backgroundColor: theme.input.background, paddingHorizontal: space[4] }}>
+                    {defs.map((def, index) => (
+                      <BadgeRow key={def.id} def={def} index={index} state={state} counter={counters?.[def.id]} />
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+        </MakeListGroup>
+      )}
     </View>
   );
 }
@@ -173,53 +185,39 @@ function BadgeRow({ def, index, state, counter }: {
   const earnedDate = unlock ? formatUnlockDate(unlock.unlockedAtMs) : null;
   const a11yLabel = unlock
     ? `${def.name}. Earned${earnedDate ? ` ${earnedDate}` : ''}. ${def.earnedText}`
-    : `${def.name}. Locked. ${def.lockedText} ${counter ?? ''}`;
+    : `${def.name}. Locked. ${def.lockedText} ${counter ?? ''}`.trim();
   return (
     <View
       accessible
       accessibilityLabel={a11yLabel}
       style={{
         flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingHorizontal: 14,
-        paddingVertical: 11,
+        alignItems: 'flex-start',
+        gap: space[3],
+        paddingVertical: space[3],
         borderTopWidth: index === 0 ? 0 : 1,
         borderTopColor: theme.card.border,
       }}
     >
-      <View
-        style={{
-          width: 36,
-          height: 36,
-          borderRadius: 18,
-          borderWidth: 1,
-          borderColor: theme.card.border,
-          backgroundColor: theme.input.background,
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: unlock ? 1 : 0.6,
-        }}
-      >
-        <Icon width={18} height={18} color={unlock ? theme.accentWarm : theme.text.muted} />
+      {/* Locked: a lock (not just a fainter colour). Earned: the badge's own icon in the warm colour. */}
+      <View style={{ width: size.icon, height: size.icon, alignItems: 'center', justifyContent: 'center', marginTop: 1 }}>
+        {unlock ? (
+          <Icon width={size.icon} height={size.icon} size={size.icon} color={theme.warmText} />
+        ) : (
+          <Lock size={size.iconSm} color={theme.text.secondary} />
+        )}
       </View>
 
       <View style={{ flex: 1, minWidth: 0 }}>
-        <MakeText
-          weight="semibold"
-          tone={unlock ? 'primary' : 'secondary'}
-          style={{ fontSize: 14 }}
-        >
-          {def.name}
-        </MakeText>
-        <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 19 }}>
+        <MakeText style={[typeScale.headline, { color: theme.text.primary }]}>{def.name}</MakeText>
+        <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
           {unlock ? def.earnedText : def.lockedText}
         </MakeText>
         {!unlock && counter ? (
-          <MakeText tone="secondary" style={{ fontSize: 13, marginTop: 3 }}>{counter}</MakeText>
+          <MakeText style={[typeScale.callout, { color: theme.text.secondary, marginTop: space[1] }]}>{counter}</MakeText>
         ) : null}
         {unlock && earnedDate ? (
-          <MakeText tone="muted" style={{ fontSize: 11, marginTop: 2 }}>
+          <MakeText style={[typeScale.footnote, { color: theme.text.muted, marginTop: space[1] }]}>
             Earned {earnedDate}
           </MakeText>
         ) : null}

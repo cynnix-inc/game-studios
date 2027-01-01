@@ -1,12 +1,15 @@
 import React from 'react';
-import { Animated, Platform, ScrollView, View } from 'react-native';
-import { Check } from 'lucide-react-native';
+import { Animated, Platform, ScrollView, View, useWindowDimensions } from 'react-native';
+import { ArrowRight, CalendarDays, CloudOff, Download, ShieldCheck } from 'lucide-react-native';
 
 import { MakeButton } from '../../../components/make/MakeButton';
-import { MakeCard } from '../../../components/make/MakeCard';
-import { MakeScreen } from '../../../components/make/MakeScreen';
+import { MakeStepBars } from '../../../components/make/MakeIndicators';
+import { MakeScreen, screenGutter } from '../../../components/make/MakeScreen';
+import { MakeScreenHeader } from '../../../components/make/MakeScreenHeader';
 import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
+import { breakpoint, size, space, type as typeScale } from '../../../theme/tokens';
+import { LessonExampleBox } from '../../components/lesson/Lesson';
 import { shouldAnimateParticles } from '../../motion/reducedMotion';
 import { announceForScreenReaders, trapFocusWithin } from '../game/overlayAccessibility';
 import {
@@ -29,51 +32,36 @@ export type OnboardingIntroScreenProps = {
    * can pick another start; the root's existing error toast explains why.
    */
   onStartDaily: () => void | Promise<void>;
+  /**
+   * Spoken name of the back arrow on step 1, which closes the guide and returns to whatever
+   * opened it: "Back to Settings" when opened from Settings, "Back to Home" otherwise.
+   */
+  backLabel?: string;
 };
 
-/** Panel-1 checklist row. Every claim here must be TRUE of the shipped app. */
-function PromiseRow({ text }: { text: string }) {
+/** One benefit under the worked example. Every claim here must be TRUE of the shipped app. */
+function Benefit({ icon: Icon, text }: { icon: React.ComponentType<{ size?: number; color?: string }>; text: string }) {
   const { theme } = useMakeTheme();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <Check width={18} height={18} color={theme.accent} />
-      <MakeText tone="secondary" style={{ fontSize: 15, lineHeight: 21, flex: 1 }}>
-        {text}
-      </MakeText>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
+      <Icon size={size.iconSm} color={theme.text.secondary} />
+      <MakeText style={[typeScale.callout, { color: theme.text.primary, flex: 1 }]}>{text}</MakeText>
     </View>
   );
 }
 
-function StepDots({ panel }: { panel: IntroPanel }) {
-  const { theme } = useMakeTheme();
-  return (
-    <View
-      accessible
-      accessibilityLabel={`Step ${panel} of 3`}
-      style={{ flexDirection: 'row', gap: 8, justifyContent: 'center' }}
-    >
-      {([1, 2, 3] as const).map((p) => (
-        <View
-          key={p}
-          style={{
-            width: 8,
-            height: 8,
-            borderRadius: 4,
-            backgroundColor: p === panel ? theme.accent : theme.card.border,
-          }}
-        />
-      ))}
-    </View>
-  );
-}
+/** The 1-9 rule shown as one finished box (decision D7): the final 1 is outlined. */
+const EXAMPLE_DIGITS = [4, 7, 2, 9, 1, 6, 3, 5, 8] as const;
+const EXAMPLE_TARGET = 4;
 
 /**
  * The three-panel first-run intro. Rendered by UltimateRoot INSTEAD of the
  * menu (never on top of a game), only when the shouldShowIntro gate says so.
  * Skippable at every step; shown once per device.
  */
-export function OnboardingIntroScreen({ onSkip, onStartFreePlay, onStartDaily }: OnboardingIntroScreenProps) {
-  const { reducedMotion } = useMakeTheme();
+export function OnboardingIntroScreen({ onSkip, onStartFreePlay, onStartDaily, backLabel = 'Back to Home' }: OnboardingIntroScreenProps) {
+  const { theme, reducedMotion } = useMakeTheme();
+  const { width, height } = useWindowDimensions();
   const [panel, setPanel] = React.useState<IntroPanel>(1);
   const [dailyPending, setDailyPending] = React.useState(false);
 
@@ -120,65 +108,134 @@ export function OnboardingIntroScreen({ onSkip, onStartFreePlay, onStartDaily }:
     [dailyPending, onStartDaily, onStartFreePlay],
   );
 
+  const wide = width >= breakpoint.wideHome;
+  const heading = (text: string) => (
+    <MakeText accessibilityRole="header" style={[typeScale.title1, { color: theme.text.primary }]}>
+      {text}
+    </MakeText>
+  );
+  const skip = (
+    <MakeButton title="Skip intro" accessibilityLabel="Skip intro" variant="text" compact onPress={onSkip} />
+  );
+
   let panelContent: React.ReactNode;
   if (panel === 1) {
-    panelContent = (
-      <>
-        <MakeText accessibilityRole="header" weight="bold" style={{ fontSize: 24, lineHeight: 30 }}>
-          Welcome to Ultimate Sudoku
+    // Step 1 teaches one rule with a finished box, then lists the benefits (D7, X5).
+    const boxSize = wide ? 300 : Math.min(240, width - 2 * screenGutter(width));
+    const intro = (
+      <View style={{ gap: space[2] }}>
+        {heading('Welcome to Ultimate Sudoku')}
+        <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>
+          Use 1–9 once in every row, column and 3 × 3 box.
         </MakeText>
-        <View style={{ gap: 10 }}>
-          <PromiseRow text="A free Daily Challenge, every day" />
-          <PromiseRow text="No ads" />
-          <PromiseRow text="Free Play works offline" />
-          <PromiseRow text="Installable — play it like an app" />
+      </View>
+    );
+    const demo = (
+      <View style={{ alignItems: 'center', gap: space[3] }}>
+        <LessonExampleBox
+          testID="guide-example-box"
+          digits={EXAMPLE_DIGITS}
+          target={EXAMPLE_TARGET}
+          size={boxSize}
+          accessibilityLabel={`Box by row, ${EXAMPLE_DIGITS.join(', ')}. The 1 in the centre is outlined.`}
+        />
+        <MakeText style={[typeScale.callout, { color: theme.text.secondary, textAlign: 'center' }]}>
+          The 1 in the centre completes this box.
+        </MakeText>
+      </View>
+    );
+    const benefits = (
+      <View style={{ gap: space[3] }}>
+        <Benefit icon={CalendarDays} text="A free Daily Challenge every day" />
+        <Benefit icon={ShieldCheck} text="No ads" />
+        <Benefit icon={CloudOff} text="Free Play works offline" />
+        <Benefit icon={Download} text="Install the game to play it like an app" />
+      </View>
+    );
+    const actions = (
+      <View style={{ gap: space[1], alignItems: 'stretch' }}>
+        <MakeButton
+          title="Learn the controls"
+          accessibilityLabel="Learn the controls"
+          size="lg"
+          leftIcon={<ArrowRight size={size.icon} color={theme.button.textOnPrimary} />}
+          onPress={() => setPanel(nextIntroPanel(panel))}
+        />
+        {skip}
+      </View>
+    );
+    panelContent = wide ? (
+      // As in the desktop mockup: two equal columns, the box centred in the first, with a little
+      // air (8% of the window) above and below so the step doesn't hug the progress bars.
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[12], marginVertical: Math.round(height * 0.08) }}>
+        <View style={{ flex: 1, minWidth: 0, alignItems: 'center' }}>{demo}</View>
+        <View style={{ flex: 1, minWidth: 0, gap: space[8] }}>
+          {intro}
+          {benefits}
+          {actions}
         </View>
-      </>
+      </View>
+    ) : (
+      <View style={{ gap: space[6] }}>
+        {intro}
+        {demo}
+        {benefits}
+        {actions}
+      </View>
     );
   } else if (panel === 2) {
     panelContent = (
-      <>
-        <MakeText accessibilityRole="header" weight="bold" style={{ fontSize: 24, lineHeight: 30 }}>
-          How to play
-        </MakeText>
-        <MakeText tone="secondary" style={{ fontSize: 15, lineHeight: 22 }}>
-          Fill every row, column, and 3×3 box with the numbers 1–9, no repeats. Tap a square, then tap a number to
-          place it.
-        </MakeText>
-        <MakeText tone="secondary" style={{ fontSize: 15, lineHeight: 22 }}>
-          And when you get stuck: our hints teach you real, named solving techniques — not just the answer.
-        </MakeText>
-      </>
+      <View style={{ gap: space[6], maxWidth: size.column }}>
+        <View style={{ gap: space[3] }}>
+          {heading('Fill the board')}
+          <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>
+            Fill every row, column, and 3×3 box with the numbers 1–9, no repeats. Tap a square, then tap a number to
+            place it.
+          </MakeText>
+          <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>
+            And when you get stuck: our hints teach you real, named solving techniques — not just the answer.
+          </MakeText>
+        </View>
+        <View style={{ gap: space[1] }}>
+          <MakeButton
+            title="Next"
+            accessibilityLabel="Next"
+            size="lg"
+            leftIcon={<ArrowRight size={size.icon} color={theme.button.textOnPrimary} />}
+            onPress={() => setPanel(nextIntroPanel(panel))}
+          />
+          {skip}
+        </View>
+      </View>
     );
   } else {
     panelContent = (
-      <>
-        <MakeText accessibilityRole="header" weight="bold" style={{ fontSize: 24, lineHeight: 30 }}>
-          Pick your start
-        </MakeText>
-        <View style={{ gap: 12 }}>
-          <View style={{ gap: 4 }}>
+      <View style={{ gap: space[6], maxWidth: size.column }}>
+        {heading('Pick your start')}
+        <View style={{ gap: space[4] }}>
+          <View style={{ gap: space[1] }}>
             <MakeButton
               title="I'm new"
               accessibilityLabel="I'm new: start a Novice Free Play game"
+              size="lg"
               onPress={() => choose('new')}
             />
-            <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center' }}>
+            <MakeText style={[typeScale.footnote, { color: theme.text.muted, textAlign: 'center' }]}>
               A gentle Novice puzzle
             </MakeText>
           </View>
-          <View style={{ gap: 4 }}>
+          <View style={{ gap: space[1] }}>
             <MakeButton
               title="I play sometimes"
               accessibilityLabel="I play sometimes: start a Skilled Free Play game"
               variant="secondary"
               onPress={() => choose('sometimes')}
             />
-            <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center' }}>
+            <MakeText style={[typeScale.footnote, { color: theme.text.muted, textAlign: 'center' }]}>
               A Skilled puzzle
             </MakeText>
           </View>
-          <View style={{ gap: 4 }}>
+          <View style={{ gap: space[1] }}>
             <MakeButton
               title="Bring it on"
               accessibilityLabel="Bring it on: play today's Daily Challenge"
@@ -186,66 +243,43 @@ export function OnboardingIntroScreen({ onSkip, onStartFreePlay, onStartDaily }:
               disabled={dailyPending}
               onPress={() => choose('daily')}
             />
-            <MakeText tone="muted" style={{ fontSize: 12, textAlign: 'center' }}>
+            <MakeText style={[typeScale.footnote, { color: theme.text.muted, textAlign: 'center' }]}>
               {dailyPending ? 'Loading today’s Daily Challenge…' : 'Today’s Daily Challenge (needs a connection)'}
             </MakeText>
           </View>
         </View>
-      </>
+        {skip}
+      </View>
     );
   }
 
+  const back =
+    panel === 1
+      ? { onBack: onSkip, label: backLabel }
+      : { onBack: () => setPanel(prevIntroPanel(panel)), label: `Back to step ${panel - 1}` };
+
   return (
-    <MakeScreen scroll={false} style={{ padding: 0 }}>
-      {/* Own ScrollView (like GameScreen): centers on tall viewports, scrolls at 320×568. */}
+    <MakeScreen scroll={false}>
+      {/* Own ScrollView (like GameScreen): scrolls at 320×568. */}
       <View ref={rootRef} style={{ flex: 1 }}>
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={{
-            flexGrow: 1,
-            alignItems: 'center',
-            justifyContent: 'center',
-            paddingHorizontal: 12,
-            paddingVertical: 24,
-          }}
-        >
-          <MakeCard style={{ width: '100%', maxWidth: 480, padding: 20 }}>
-          <Animated.View style={{ opacity, gap: 16 }}>{panelContent}</Animated.View>
-
-          <View style={{ height: 20 }} />
-          <StepDots panel={panel} />
-          <View style={{ height: 16 }} />
-
-          {panel !== 3 ? (
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              {panel === 2 ? (
-                <MakeButton
-                  title="Back"
-                  accessibilityLabel="Back"
-                  variant="secondary"
-                  onPress={() => setPanel(prevIntroPanel(panel))}
-                  style={{ flex: 1 }}
-                />
-              ) : null}
-              <MakeButton
-                title="Next"
-                accessibilityLabel="Next"
-                onPress={() => setPanel(nextIntroPanel(panel))}
-                style={{ flex: panel === 1 ? 1 : 2 }}
-              />
-            </View>
-          ) : (
-            <MakeButton
-              title="Back"
-              accessibilityLabel="Back"
-              variant="secondary"
-              onPress={() => setPanel(prevIntroPanel(panel))}
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingBottom: space[8] }}>
+          <View style={{ width: '100%', maxWidth: 840, alignSelf: 'center', gap: space[2] }}>
+            <MakeScreenHeader
+              title="How to play"
+              onBack={back.onBack}
+              backLabel={back.label}
+              trailing={
+                <MakeText
+                  accessibilityLabel={`Step ${panel} of 3`}
+                  style={[typeScale.callout, { color: theme.text.secondary }]}
+                >
+                  {`Step ${panel} of 3`}
+                </MakeText>
+              }
             />
-          )}
-
-            <View style={{ height: 8 }} />
-            <MakeButton title="Skip intro" accessibilityLabel="Skip intro" variant="ghost" onPress={onSkip} />
-          </MakeCard>
+            <MakeStepBars step={panel} total={3} />
+            <Animated.View style={{ opacity, marginTop: space[6] }}>{panelContent}</Animated.View>
+          </View>
         </ScrollView>
       </View>
     </MakeScreen>

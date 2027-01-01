@@ -74,10 +74,11 @@ export function scaleHighlight(cell: string, highlight: string, factor: number):
 /**
  * A digit must stay readable on a highlight no matter how far the setting is pushed.
  *
- * 3:1 is the WCAG floor for large text, which is what a digit becomes once Digit Size is turned up
- * — and a player who has reached for the Highlight slider has almost certainly turned that up too.
+ * 4.5:1, the WCAG floor for ordinary text, at every setting: decision D1 (15 Dec 2026) holds every
+ * digit and note to it on every ground. This was 3:1 (the large-text floor) until the same-number
+ * ground became strong enough to reach it at High and Max; the row-and-column ground never did.
  */
-export const DIGIT_FLOOR_ON_HIGHLIGHT = 3;
+export const DIGIT_FLOOR_ON_HIGHLIGHT = 4.5;
 
 /**
  * `scaleHighlight`, but never past the point where a digit stops being readable on the result.
@@ -134,13 +135,16 @@ export function scaledHighlightColors(
     sameDigitCell: string;
     digitGiven: string;
     digitUser: string;
+    digitSame: string;
   },
   highlightContrast: number,
 ): { peerCell: string; sameDigitCell: string } {
   const factor = highlightFactor(highlightContrast);
-  const digits = [board.digitGiven, board.digitUser];
+  // Each ground is held to the digits actually drawn on it: givens and typed digits on the peer
+  // ground (a pencil note matching the digit in focus is drawn in the typed colour too, D10),
+  // `digitSame` on the same-digit ground.
   return {
-    peerCell: scaleWithinLegibility(board.cell, board.peerCell, factor, digits),
-    sameDigitCell: scaleWithinLegibility(board.cell, board.sameDigitCell, factor, digits),
+    peerCell: scaleWithinLegibility(board.cell, board.peerCell, factor, [board.digitGiven, board.digitUser]),
+    sameDigitCell: scaleWithinLegibility(board.cell, board.sameDigitCell, factor, [board.digitSame]),
   };
 }

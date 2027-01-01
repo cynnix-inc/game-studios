@@ -1,15 +1,22 @@
 import React from 'react';
 import { BackHandler, Platform, ScrollView, View, useWindowDimensions } from 'react-native';
-import { ChevronLeft } from 'lucide-react-native';
-import { MakeButton } from '../../../components/make/MakeButton';
-import { MakeScreen } from '../../../components/make/MakeScreen';
+import { MakeScreen, screenGutter } from '../../../components/make/MakeScreen';
+import { MakeScreenHeader } from '../../../components/make/MakeScreenHeader';
 import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
+import { space, type as typeScale } from '../../../theme/tokens';
 
-export function ProgressFrame({ title, onBack, children }: {
-  title: string; onBack: () => void; children: React.ReactNode;
+/**
+ * The frame of every Progress sub-page (Journey, Weekly Challenges, Achievements): the standard
+ * header (back arrow and the page's own name, rule X1) over a single calm column.
+ */
+export function ProgressFrame({ title, onBack, backLabel = 'Back to Progress', children }: {
+  title: string;
+  onBack: () => void;
+  /** Spoken name of the arrow: the page Back returns to. */
+  backLabel?: string;
+  children: React.ReactNode;
 }) {
-  const { theme } = useMakeTheme();
   const { width, height } = useWindowDimensions();
   React.useEffect(() => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -27,16 +34,10 @@ export function ProgressFrame({ title, onBack, children }: {
   }, [onBack]);
   return (
     <MakeScreen scroll={false} style={{ padding: 0 }}>
-      <ScrollView contentContainerStyle={{ alignItems: 'center', paddingHorizontal: width < 375 ? 16 : 24, paddingBottom: 44 }}>
-        <View style={{ width: '100%', maxWidth: 510, paddingTop: height < 690 ? 8 : 20 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
-            <MakeButton title="" variant="ghost" elevation="flat" accessibilityLabel="Back" onPress={onBack}
-              leftIcon={<ChevronLeft size={22} color={theme.text.primary} />} contentStyle={{ minHeight: 46, minWidth: 46 }} />
-            <MakeText accessibilityRole="header" weight="semibold" style={{ flex: 1, fontSize: 18, textAlign: 'center' }}>
-              {title}
-            </MakeText>
-            <View style={{ width: 46 }} />
-          </View>
+      <ScrollView contentContainerStyle={{ alignItems: 'center', paddingHorizontal: screenGutter(width), paddingBottom: space[10] }}>
+        <View style={{ width: '100%', maxWidth: 512, paddingTop: height < 690 ? space[1] : space[3] }}>
+          <MakeScreenHeader title={title} onBack={onBack} backLabel={backLabel} />
+          <View style={{ height: space[4] }} />
           {children}
         </View>
       </ScrollView>
@@ -44,11 +45,12 @@ export function ProgressFrame({ title, onBack, children }: {
   );
 }
 
-export function ProgressIntro({ heading, subtitle }: { heading: string; subtitle: string }) {
+export function ProgressIntro({ heading, subtitle }: { heading: string; subtitle?: string }) {
+  const { theme } = useMakeTheme();
   return (
-    <View style={{ gap: 8, paddingBottom: 20 }}>
-      <MakeText accessibilityRole="header" weight="bold" style={{ fontSize: 25 }}>{heading}</MakeText>
-      <MakeText tone="secondary" style={{ fontSize: 15, lineHeight: 22 }}>{subtitle}</MakeText>
+    <View style={{ gap: space[2], paddingBottom: space[4] }}>
+      <MakeText accessibilityRole="header" style={[typeScale.title3, { color: theme.text.primary }]}>{heading}</MakeText>
+      {subtitle ? <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>{subtitle}</MakeText> : null}
     </View>
   );
 }

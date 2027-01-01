@@ -1,5 +1,7 @@
 import React from 'react';
 import { MakeText } from '../../../components/make/MakeText';
+import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
+import { space, type as typeScale } from '../../../theme/tokens';
 import { ACHIEVEMENT_DEFS, PUZZLE_TYPES, type AchievementId } from '../../../services/achievementsModel';
 import { CHAPTERS } from '../../../services/journey';
 import { progressCounts, sceneCollection, type ProgressData } from '../../../services/progressionModel';
@@ -7,6 +9,7 @@ import { AchievementsSection } from '../../components/achievements/AchievementsS
 import { ProgressFrame, ProgressIntro } from './ProgressFrame';
 
 export function AwardsScreen({ data, onBack }: { data: ProgressData; onBack: () => void }) {
+  const { theme } = useMakeTheme();
   const now = Date.now();
   const { total, daily, weekly, byType, chapters } = progressCounts(data, now);
   const { available } = sceneCollection(data, now);
@@ -25,7 +28,7 @@ export function AwardsScreen({ data, onBack }: { data: ProgressData; onBack: () 
     <ProgressFrame title="Achievements" onBack={onBack}>
       <ProgressIntro heading={count + ' of 45 badges'}
         subtitle={total.toLocaleString() + ' qualifying solves across all modes. Each Free Play puzzle and Daily date counts once.'} />
-      {available ? <MakeText weight="medium" style={{ marginBottom: 16, lineHeight: 21 }}>
+      {available ? <MakeText style={[typeScale.body, { marginBottom: space[4], color: theme.text.primary }]}>
         {available === 1 ? 'Choose a Home scene in Settings.' : 'Choose ' + available + ' Home scenes in Settings.'}
       </MakeText> : null}
       <AchievementsSection state={data.badges} showHeading={false} counters={counters} />

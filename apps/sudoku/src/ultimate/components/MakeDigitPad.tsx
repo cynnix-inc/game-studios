@@ -5,6 +5,7 @@ import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { useSettingsStore } from '../../state/useSettingsStore';
 import { getUiSizingSettings } from '../../services/settingsModel';
+import { opacity, radius, type as typeScale } from '../../theme/tokens';
 import { buildDigitKeyAccessibilityLabel, resolveDigitKeyState } from '../screens/game/digitPadKeyState';
 
 function clamp(n: number, min: number, max: number): number {
@@ -58,8 +59,10 @@ export function MakeDigitPad({
   const digits = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
   const digitScale = (uiSizing?.digitSizePct ?? 100) / 100;
-  // Wide tablet boards should not stretch three keys into full-width bars.
-  const maxWidth = columns !== 3 ? Infinity : keyHeight >= 64 ? 128 : keyHeight < 50 ? 88 : 96;
+  // Three keys span the pad's column, as the approved phone mockup draws them, so the keys end
+  // where the board and toolbar end. A wide tablet board must not stretch them into full-width
+  // bars, so no key is wider than a desktop key (128).
+  const maxWidth = columns !== 3 ? Infinity : 128;
   const keyWidth = width ? Math.min(maxWidth, (width - gap * (columns - 1)) / columns) : 0;
   const countInCorner = keyWidth >= 64;
   const maxHeight = keyHeight - (showCounts && !countInCorner ? 16 : 4);
@@ -96,24 +99,38 @@ export function MakeDigitPad({
                 style={(state) => ({
                   ...(keyWidth ? { width: keyWidth } : { flex: 1 }),
                   height: keyHeight,
-                  borderRadius: single ? 7 : 11,
+                  borderRadius: single ? radius.sm : radius.md,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: isLocked ? makeTheme.accent : makeTheme.button.secondaryBackground,
+                  // Lock mode: the locked digit fills `primary` with `on-primary`.
+                  backgroundColor: isLocked ? makeTheme.button.primary : makeTheme.button.secondaryBackground,
                   borderWidth: 1,
-                  borderColor: isHintHighlighted || (Platform.OS === 'web' && 'hovered' in state && state.hovered)
-                    ? makeTheme.accent : 'transparent',
-                  opacity: looksSpent ? 0.3 : isHintDimmed ? 0.4 : state.pressed ? 0.68 : disabled ? 0.72 : 1,
+                  // Every key shows its edge in `border-control` (rule X3); hover and the hint cue turn it `accent`.
+                  borderColor: isLocked
+                    ? makeTheme.button.primary
+                    : isHintHighlighted || (Platform.OS === 'web' && 'hovered' in state && state.hovered)
+                      ? makeTheme.accent
+                      : makeTheme.control.border,
+                  opacity: looksSpent
+                    ? opacity.spent
+                    : isHintDimmed
+                      ? opacity.dimmed
+                      : state.pressed
+                        ? opacity.pressed
+                        : disabled
+                          ? opacity.disabled
+                          : 1,
                 })}
               >
                 <MakeText weight="semibold" style={{ fontSize: size, lineHeight: size + 2, color: ink, fontVariant: ['tabular-nums'] }}>
                   {d}
                 </MakeText>
                 {showCounts && remaining != null ? (
-                  <MakeText style={{
+                  <MakeText style={[typeScale.micro, {
                     ...(countInCorner ? { position: 'absolute', top: 4, right: 7 } : {}),
-                    fontSize: 11, lineHeight: 12, color: ink, opacity: 0.78,
-                  }}>{remaining}</MakeText>
+                    color: isLocked ? makeTheme.button.textOnPrimary : makeTheme.text.secondary,
+                    fontVariant: ['tabular-nums'],
+                  }]}>{remaining}</MakeText>
                 ) : null}
               </Pressable>
             );

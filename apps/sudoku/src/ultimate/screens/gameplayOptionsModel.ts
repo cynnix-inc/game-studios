@@ -21,6 +21,14 @@ export const HINT_MODE_OPTIONS: readonly HintModeOption[] = [
   { value: 'escalate', label: 'Escalate' },
 ];
 
+/** One line per hint mode, shown under each choice (Settings and the pause menu). */
+export const HINT_MODE_HELP: Record<HintMode, string> = {
+  logic: 'Get a question about the next move. Tap Show why for the reasoning.',
+  assist: 'See the possible digits for the selected square.',
+  escalate: 'Start with a question, then see candidates, then reveal the answer.',
+  direct: 'Fill the selected square with the answer.',
+};
+
 export type MistakeDisplayOption = {
   value: MistakeDisplay;
   label: string;

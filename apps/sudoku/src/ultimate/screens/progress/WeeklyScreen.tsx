@@ -2,8 +2,10 @@ import React from 'react';
 import { View } from 'react-native';
 import { CheckCircle2, Medal } from 'lucide-react-native';
 import { MakeButton } from '../../../components/make/MakeButton';
+import { MakeProgressBar } from '../../../components/make/MakeIndicators';
 import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
+import { space, type as typeScale } from '../../../theme/tokens';
 import { WEEK, weeklyProgress } from '../../../services/weekly';
 import type { ProgressData } from '../../../services/progressionModel';
 import { ProgressFrame, ProgressIntro } from './ProgressFrame';
@@ -33,22 +35,20 @@ export function WeeklyScreen({ data, onBack }: { data: ProgressData; onBack: () 
     <ProgressFrame title="Weekly Challenges" onBack={onBack}>
       <ProgressIntro heading={current.medal ? current.medal + ' this week' : 'This week'}
         subtitle="One goal earns Bronze. Two win the week with Silver. Complete all three for Gold." />
-      <View style={{ gap: 22 }}>
+      <View style={{ gap: space[6] }}>
         {current.goals.map(({ label, target, count }) => (
-          <View key={label} accessible accessibilityLabel={label + ', ' + count + ' of ' + target} style={{ gap: 10 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <MakeText weight="medium" style={{ flex: 1, fontSize: 16 }}>{label}</MakeText>
+          <View key={label} accessible accessibilityLabel={label + ', ' + count + ' of ' + target + (count === target ? ', done' : '')} style={{ gap: space[2] }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[2] }}>
+              <MakeText style={[typeScale.headline, { flex: 1, color: theme.text.primary }]}>{label}</MakeText>
               {count === target ? <CheckCircle2 color={theme.accent} size={18} /> : null}
-              <MakeText weight="semibold" style={{ fontVariant: ['tabular-nums'] }}>{count}/{target}</MakeText>
+              <MakeText style={[typeScale.callout, { fontWeight: '600', color: theme.text.primary, fontVariant: ['tabular-nums'] }]}>{count}/{target}</MakeText>
             </View>
-            <View style={{ height: 5, backgroundColor: theme.card.border, borderRadius: 6 }}>
-              <View style={{ height: 5, borderRadius: 6, width: `${100 * count / target}%`, backgroundColor: theme.accent }} />
-            </View>
+            <MakeProgressBar value={count} max={target} />
           </View>
         ))}
-        <View style={{ gap: 8 }}>
-          <MakeText weight="semibold" style={{ fontSize: 15 }}>Resets {reset} · local time</MakeText>
-          <MakeText tone="secondary" style={{ fontSize: 14, lineHeight: 21 }}>
+        <View style={{ gap: space[2] }}>
+          <MakeText style={[typeScale.headline, { color: theme.text.primary }]}>Resets {reset} · local time</MakeText>
+          <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
             A new week starts Monday at midnight UTC. Free Play, Zen and your first Daily solve for today or yesterday count automatically. Replays, older archive dates and lessons don’t count.
           </MakeText>
         </View>
@@ -56,16 +56,16 @@ export function WeeklyScreen({ data, onBack }: { data: ProgressData; onBack: () 
           subtitle={`${golds} Gold · ${goal ? 'Win ' + goal + ' weeks to unlock ' + reward + '.' : 'All weekly scenes unlocked.'}`} />
       </View>
       {(all ? medals : medals.slice(0, 5)).map(medal => (
-        <View key={medal.start} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50,
+        <View key={medal.start} style={{ flexDirection: 'row', alignItems: 'center', gap: space[3], minHeight: 50,
           borderTopWidth: 1, borderColor: theme.card.border }}>
           <Medal size={18} color={medal.medal === 'Gold' ? theme.accentWarm : theme.accent} />
-          <MakeText style={{ flex: 1, fontSize: 15 }}>
+          <MakeText style={[typeScale.body, { flex: 1, color: theme.text.primary }]}>
             {new Date(medal.start).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
           </MakeText>
-          <MakeText weight="semibold">{medal.medal}</MakeText>
+          <MakeText style={[typeScale.callout, { fontWeight: '600', color: theme.text.primary }]}>{medal.medal}</MakeText>
         </View>
       ))}
-      {medals.length > 5 ? <MakeButton variant="ghost" title={all ? 'Show fewer' : 'Show all medals'} onPress={() => setAll(!all)} /> : null}
+      {medals.length > 5 ? <MakeButton variant="text" title={all ? 'Show fewer' : 'Show all medals'} onPress={() => setAll(!all)} /> : null}
     </ProgressFrame>
   );
 }

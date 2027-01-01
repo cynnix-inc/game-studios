@@ -1063,7 +1063,7 @@ export function findLogicHint(args: HintRequest): LogicHintOutcome {
   const group = parsed.unit ? 'this ' + unitWord(parsed.unit.kind) : 'this group';
   const prompt =
     technique === 'FULL_HOUSE' ? `Which digit is missing from ${group}?` :
-    technique === 'NAKED_SINGLE' ? 'Which digit still fits in the selected square?' :
+    technique === 'NAKED_SINGLE' ? 'Only one digit fits here. Which one is it?' :
     technique === 'HIDDEN_SINGLE' ? `Which digit fits only here in ${group}?` :
     places ? `Try a ${title.toLowerCase()} to find the next digit.` :
     `${title} · Which candidates can you rule out?`;

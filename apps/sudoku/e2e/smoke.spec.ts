@@ -9,10 +9,10 @@ test('ultimate UI: can start free play and see the grid', async ({ page }) => {
 
   await page.getByRole('button', { name: 'New Game' }).click();
   await page.getByRole('button', { name: 'Change puzzle type' }).click();
-  await expect(page.getByText('Choose Your Puzzle')).toBeVisible();
+  await expect(page.getByText('Puzzle type', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
   await expect(page.getByText('Select Difficulty')).toBeVisible();
-  await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Skilled, level 2 of 6', exact: true }).click();
   await page.getByRole('button', { name: 'Start puzzle' }).click();
 
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
@@ -30,7 +30,7 @@ test('ultimate UI: free play creates a resumable in-progress save', async ({ pag
   await page.getByRole('button', { name: 'New Game' }).click();
   await page.getByRole('button', { name: 'Change puzzle type' }).click();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
-  await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Skilled, level 2 of 6', exact: true }).click();
   await page.getByRole('button', { name: 'Start puzzle' }).click();
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
@@ -48,7 +48,8 @@ test('ultimate UI: free play creates a resumable in-progress save', async ({ pag
   const summary = page.getByTestId('free-play-summary');
   await expect(summary).toBeInViewport({ ratio: 1 });
   await expect(summary).toContainText('Classic');
-  await expect(summary).toContainText(/Skilled · 0 of \d+ filled/);
+  await expect(summary).toContainText('Skilled');
+  await expect(summary).toContainText(/0 of \d+ filled/);
 });
 
 test('ultimate UI: in-game menu opens and shows main sections', async ({ page }) => {
@@ -62,12 +63,12 @@ test('ultimate UI: in-game menu opens and shows main sections', async ({ page })
   await page.getByRole('button', { name: 'New Game' }).click();
   await page.getByRole('button', { name: 'Change puzzle type' }).click();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
-  await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Skilled, level 2 of 6', exact: true }).click();
   await page.getByRole('button', { name: 'Start puzzle' }).click();
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
   // Open in-game menu (header button)
-  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('button', { name: 'Pause game' }).click();
 
   // Menu actions + sections. The in-game drawer has no Audio card: sound and
   // haptics live on the Settings screen, and music is still unimplemented.
@@ -78,9 +79,10 @@ test('ultimate UI: in-game menu opens and shows main sections', async ({ page })
   // Expand gameplay and verify Make-parity controls exist
   await page.getByRole('button', { name: 'Gameplay Assists' }).click();
   await expect(page.getByRole('switch', { name: 'Auto-advance' })).toBeVisible();
-  // Hint mode is now inline chips and the one-time helpers are visible rows
-  // (the old 'Hint Type' dropdown-modal was removed by owner ruling).
-  await expect(page.getByRole('radio', { name: 'Direct' })).toBeVisible();
+  // Hint mode is the same choice row as in Settings: it opens in place (no dropdown modal, by
+  // owner ruling), and the one-time helpers are visible rows.
+  await page.getByRole('button', { name: 'Select hint mode' }).click();
+  await expect(page.getByRole('radio', { name: 'Hint mode: Direct' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check Board' })).toBeVisible();
 });
 
@@ -116,7 +118,7 @@ test('ultimate UI: zen mode hides header status (Make parity)', async ({ page })
   await page.getByRole('button', { name: 'Change puzzle type' }).click();
   await page.getByRole('button', { name: 'Classic Sudoku' }).click();
   await page.getByRole('switch', { name: 'Zen mode' }).click();
-  await page.getByRole('button', { name: 'Skilled' }).click();
+  await page.getByRole('button', { name: 'Skilled, level 2 of 6', exact: true }).click();
   await page.getByRole('button', { name: 'Start puzzle' }).click();
   await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 

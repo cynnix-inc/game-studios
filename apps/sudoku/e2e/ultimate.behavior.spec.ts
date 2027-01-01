@@ -12,18 +12,19 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
   test('auth modal opens and closes (overlay + close button)', async ({ page }) => {
     await gotoMenu(page);
 
-    await page.getByRole('button', { name: 'Sign In' }).click();
-    await expect(page.getByText('Welcome to Ultimate Sudoku', { exact: true })).toBeVisible();
+    const sheet = page.getByRole('heading', { name: 'Sign in', exact: true });
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(sheet).toBeVisible();
 
     await page.getByRole('button', { name: 'Close', exact: true }).click();
-    await expect(page.getByText('Welcome to Ultimate Sudoku', { exact: true })).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Sign In' }).click();
-    await expect(page.getByText('Welcome to Ultimate Sudoku', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(sheet).toBeVisible();
 
     // Close via overlay click (outside the card).
     await page.mouse.click(5, 5);
-    await expect(page.getByText('Welcome to Ultimate Sudoku', { exact: true })).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
   });
 
   test('email sign-in offers a way back to Google after acceptance or a delivery limit', async ({ page, baseURL }) => {
@@ -36,16 +37,16 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     });
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await gotoMenu(page);
-    await button('Sign In').click();
-    await page.getByLabel('Email', { exact: true }).fill(account);
+    await button('Sign in').click();
+    await page.getByLabel('Email address', { exact: true }).fill(account);
     await button('Send sign-in link').click();
     await expect(page.getByText('Check your email', { exact: true })).toBeVisible();
     await expect(page.getByText(/check spam or try Google/)).toBeVisible();
     await button('Back to sign-in options').click();
     await expect(button('Sign in with Google')).toBeEnabled();
-    await expect(page.getByLabel('Email', { exact: true })).toHaveValue(account);
+    await expect(page.getByLabel('Email address', { exact: true })).toHaveValue(account);
     expect(requests).toBe(1);
-    await page.getByLabel('Email', { exact: true }).fill('limited@example.invalid');
+    await page.getByLabel('Email address', { exact: true }).fill('limited@example.invalid');
     await button('Send sign-in link').click();
     await expect(page.getByRole('alert').filter({ hasText: 'Too many sign-in emails' })).toBeVisible();
     await expect(button('Sign in with Google')).toBeInViewport();
@@ -54,28 +55,28 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     expect(requests).toBe(2);
   });
 
-  test('game menu opens and closes (Menu button + overlay)', async ({ page }) => {
+  test('pause screen opens and closes (Pause game button + its close button)', async ({ page }) => {
     await gotoMenu(page);
 
     await page.getByRole('button', { name: 'New Game' }).click();
     await page.getByRole('button', { name: 'Change puzzle type' }).click();
     // Change the type and return to the same setup.
-    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
-    await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Novice' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
+    await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
     await page.getByRole('button', { name: 'Start puzzle' }).click();
 
-    // Menu closed
-    await expect(page.getByRole('button', { name: 'Menu' })).toBeVisible();
-    await expect(page.getByLabel('Close menu')).toHaveCount(0);
+    // Pause screen closed
+    await expect(page.getByRole('button', { name: 'Pause game' })).toBeVisible();
+    await expect(page.getByLabel('Resume game', { exact: true })).toHaveCount(0);
 
     // Open
-    await page.getByRole('button', { name: 'Menu' }).click();
-    await expect(page.getByLabel('Close menu')).toBeVisible();
+    await page.getByRole('button', { name: 'Pause game' }).click();
+    await expect(page.getByLabel('Resume game', { exact: true })).toBeVisible();
 
-    // Close via overlay
-    await page.getByLabel('Close menu').click();
-    await expect(page.getByLabel('Close menu')).toHaveCount(0);
+    // Close with its X
+    await page.getByLabel('Resume game', { exact: true }).click();
+    await expect(page.getByLabel('Resume game', { exact: true })).toHaveCount(0);
   });
 
   // The 'in-game menu sliders are interactive (music volume updates)' test was
@@ -90,9 +91,9 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await page.getByRole('button', { name: 'New Game' }).click();
     await page.getByRole('button', { name: 'Change puzzle type' }).click();
     // Change the type and return to the same setup.
-    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
-    await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Novice' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
+    await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
     await page.getByRole('button', { name: 'Start puzzle' }).click();
 
     const grid = page.getByLabel('Sudoku grid');
@@ -138,25 +139,24 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await page.getByRole('button', { name: 'New Game' }).click();
     await page.getByRole('button', { name: 'Change puzzle type' }).click();
     // Change the type and return to the same setup.
-    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
-    await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Novice' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
+    await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
     await page.getByRole('button', { name: 'Start puzzle' }).click();
     await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
-    // Open in-game menu
-    await page.getByRole('button', { name: 'Menu' }).click();
-    await expect(page.getByLabel('Close menu')).toBeVisible();
+    // Open the pause screen
+    await page.getByRole('button', { name: 'Pause game' }).click();
+    await expect(page.getByLabel('Resume game', { exact: true })).toBeVisible();
 
-    // Expand gameplay section
-    await page.getByRole('button', { name: 'Gameplay Assists' }).click();
+    // Expand gameplay assists in place
+    await page.getByRole('button', { name: 'Gameplay assists', exact: true }).click();
     const autoAdvance = page.getByRole('switch', { name: 'Auto-advance' });
     await expect(autoAdvance).toBeVisible();
 
-    // Close menu so we can interact with the board.
-    // On web there can be 2 "Resume" buttons (header + menu). Prefer header toggle for stability.
-    await page.getByRole('button', { name: 'Resume' }).first().click();
-    await expect(page.getByLabel('Close menu')).toHaveCount(0);
+    // Resume so we can interact with the board.
+    await page.getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect(page.getByLabel('Resume game', { exact: true })).toHaveCount(0);
 
     // Find a non-given cell in the top-left region to keep this deterministic across puzzles.
     // We scan a small region and pick the first cell that is not marked as "given".
@@ -192,16 +192,17 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await page.getByRole('button', { name: 'New Game' }).click();
     await page.getByRole('button', { name: 'Change puzzle type' }).click();
     // Change the type and return to the same setup.
-    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
-    await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Novice' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
+    await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
     await page.getByRole('button', { name: 'Start puzzle' }).click();
     await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
     // Number Lock must be accessible directly from the board, before selecting a cell.
     await page.getByTestId('play-tools').getByRole('button', { name: 'Lock mode off' }).click();
     await expect(page.getByRole('button', { name: 'Lock mode on', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Turn off lock mode' })).toBeVisible();
+    // The readout under the board says what Lock is doing.
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: pick a digit');
 
     // Choose a locked digit (should not require a selected cell).
     await page.getByRole('button', { name: new RegExp('^Digit 5(,|$)') }).click();
@@ -212,15 +213,89 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(page.getByRole('button', { name: new RegExp('^' + position + ', contains 5, entered') })).toBeVisible();
   });
 
+  test('lock mode: picking a digit lights every square that holds it, with no square selected', async ({ page }) => {
+    await gotoMenu(page);
+
+    await page.getByRole('button', { name: 'New Game' }).click();
+    await page.getByRole('button', { name: 'Change puzzle type' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
+    await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
+    await page.getByRole('button', { name: 'Start puzzle' }).click();
+    await expect(page.getByLabel('Sudoku grid')).toBeVisible();
+
+    await page.getByTestId('play-tools').getByRole('button', { name: 'Lock mode off' }).click();
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: pick a digit');
+    await expect(page.getByRole('button', { name: /^Cell row .+, selected$/ })).toHaveCount(0);
+
+    // A digit the board already shows. Every square rests on one plain ground until it is picked.
+    const given = (await page.getByRole('button', { name: /^Cell row .+, contains \d, given/ }).first().getAttribute('aria-label'))!;
+    const digit = given.match(/contains (\d)/)![1]!;
+    const grounds = async (name: RegExp) => new Set(await page.getByRole('button', { name })
+      .evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).backgroundColor)));
+    const holders = new RegExp(`^Cell row .+, contains ${digit},`);
+    const others = /^Cell row .+, (empty|contains (?!DIGIT)\d)/;
+    const plain = [...(await grounds(/^Cell row .+, empty/))];
+    expect(plain).toHaveLength(1);
+    expect([...(await grounds(holders))]).toEqual(plain);
+
+    // Pick it on the keypad: every square holding it shares one lit ground, and nothing else lights.
+    const key = page.getByRole('button', { name: new RegExp('^Digit ' + digit + '(,|$)') });
+    await key.click();
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: placing ' + digit);
+    await expect.poll(async () => {
+      const lit = await grounds(holders);
+      return lit.size === 1 && !lit.has(plain[0]!);
+    }).toBe(true);
+    expect([...(await grounds(new RegExp(others.source.replace('DIGIT', digit))))]).toEqual(plain);
+
+    // Picking it again lets go, and the board is plain again.
+    await key.click();
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: pick a digit');
+    await expect.poll(async () => [...(await grounds(holders))]).toEqual(plain);
+
+    // A pencil note of the picked digit stands out too: extra-bold, in the player's digit colour, with
+    // nothing behind it (decision D10, 16 Dec 2026). In Lock mode with Notes on, tapping a square
+    // where the digit can still go pencils it in.
+    const squares = (await page.getByRole('button', { name: /^Cell row / })
+      .evaluateAll((cells) => cells.map((cell) => cell.getAttribute('aria-label') ?? '')))
+      .map((label) => {
+        const [, r, c, v] = /^Cell row (\d), column (\d), (?:contains (\d))?/.exec(label) ?? [];
+        return { r: Number(r), c: Number(c), v: v ? Number(v) : 0 };
+      });
+    const sees = (a: { r: number; c: number }, b: { r: number; c: number }) => a.r === b.r || a.c === b.c
+      || (Math.ceil(a.r / 3) === Math.ceil(b.r / 3) && Math.ceil(a.c / 3) === Math.ceil(b.c / 3));
+    const spot = squares.find((s) => s.v === 0 && !squares.some((o) => o.v === Number(digit) && sees(o, s)))!;
+    const square = page.getByRole('button', { name: new RegExp(`^Cell row ${spot.r}, column ${spot.c},`) });
+    await key.click();
+    await page.getByTestId('play-tools').getByRole('button', { name: 'Notes off' }).click();
+    await square.click();
+    await expect(square).toHaveAttribute('aria-label', new RegExp(`, notes ${digit}(,|$)`));
+    const note = square.getByText(digit, { exact: true });
+    const look = () => note.evaluate((el) => ({
+      colour: getComputedStyle(el).color,
+      weight: getComputedStyle(el).fontWeight,
+      alone: el.parentElement?.childElementCount === 1,
+    }));
+    await expect.poll(async () => (await look()).weight).toBe('800');
+    const focused = await look();
+    expect(focused.alone).toBe(true);
+
+    // Letting go of the digit makes it an ordinary note again.
+    await key.click();
+    await expect.poll(async () => (await look()).weight).toBe('600');
+    expect((await look()).colour).not.toBe(focused.colour);
+  });
+
   test('lock mode: tapping a filled cell selects that digit as the locked digit (does not erase)', async ({ page }) => {
     await gotoMenu(page);
 
     await page.getByRole('button', { name: 'New Game' }).click();
     await page.getByRole('button', { name: 'Change puzzle type' }).click();
     // Change the type and return to the same setup.
-    await page.getByRole('button', { name: 'Play Classic Sudoku' }).click();
-    await expect(page.getByText('Select Difficulty', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Novice' }).click();
+    await page.getByRole('button', { name: 'Choose Classic Sudoku' }).click();
+    await expect(page.getByText('Select difficulty', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
     await page.getByRole('button', { name: 'Start puzzle' }).click();
     await expect(page.getByLabel('Sudoku grid')).toBeVisible();
 
@@ -242,11 +317,11 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(filledCell).toContainText('7');
 
     // Enable lock mode.
-    await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await page.getByRole('button', { name: 'Gameplay Assists' }).click();
+    await page.getByRole('button', { name: 'Pause game', exact: true }).click();
+    await page.getByRole('button', { name: 'Gameplay assists', exact: true }).click();
     await page.getByRole('switch', { name: 'Lock mode', exact: true }).click();
-    await page.getByRole('button', { name: 'Resume' }).first().click();
-    await expect(page.getByRole('button', { name: 'Turn off lock mode' })).toBeVisible();
+    await page.getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Lock mode on', exact: true })).toBeVisible();
 
     // Tapping a filled cell should set the locked digit to 7 and must NOT erase the cell.
     await filledCell.click();
@@ -257,23 +332,25 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await target.click();
     await expect(target).toContainText('7');
     await expect(filledCell).toContainText('7');
-    await page.getByRole('button', { name: 'Turn off lock mode' }).click();
-    await expect(page.getByRole('button', { name: 'Turn off lock mode' })).toHaveCount(0);
+    await expect(page.getByTestId('play-readout')).toContainText('Lock mode: placing 7');
+    await page.getByRole('button', { name: 'Lock mode on', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Lock mode off', exact: true })).toBeVisible();
+    await expect(page.getByTestId('play-readout')).not.toContainText('Lock mode');
   });
 
-  test('settings has core sections shown in Make (Gameplay, Grid Customization, Preferences)', async ({ page }) => {
+  test('settings has its core sections (Gameplay, Customize grid, Theme and keypad, Sound and haptics)', async ({ page }) => {
     await gotoMenu(page);
     await page.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByText('Settings', { exact: true })).toBeVisible();
 
     // Sections from Make Settings.
     await expect(page.getByText('Gameplay', { exact: true })).toBeVisible();
-    await expect(page.getByText('Grid Customization', { exact: true })).toBeVisible();
-    await expect(page.getByText('Preferences', { exact: true })).toBeVisible();
+    await expect(page.getByText('Customize grid', { exact: true })).toBeVisible();
+    await expect(page.getByText('Theme and keypad', { exact: true })).toBeVisible();
     // Sound effects and haptics are real now and live under this heading. The
     // old catch-all "Audio" section stays gone: it also promised music, which
     // still has nothing behind it.
-    await expect(page.getByText('Sound & Haptics', { exact: true })).toBeVisible();
+    await expect(page.getByText('Sound and haptics', { exact: true })).toBeVisible();
     await expect(page.getByText('Audio', { exact: true })).toHaveCount(0);
   });
 
@@ -281,14 +358,15 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await gotoMenu(page);
 
     // Stats
-    await page.getByRole('button', { name: 'Progress' }).click();
-    await expect(page.getByText('Your Stats', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Back' }).click();
+    await page.getByRole('button', { name: 'Progress', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Progress', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
 
-    // Leaderboard
-    await page.getByRole('button', { name: 'Rankings' }).click();
-    await expect(page.getByText('Leaderboard', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Back' }).click();
+    // Rankings
+    await page.getByRole('button', { name: 'Rankings', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Rankings', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
 
     // Profile requires auth in the Make design; for parity we still expect navigation to be possible when signed-in.
     // This assertion is implemented once profile tile is enabled and auth state is available in E2E.

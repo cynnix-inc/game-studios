@@ -1,41 +1,87 @@
 import React from 'react';
-import { Platform, Pressable, View, type PressableProps } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { Platform, Pressable, View, type PressableProps, type PressableStateCallbackType } from 'react-native';
 
+import { opacity, radius, size, space, type as typeScale } from '../../theme/tokens';
 import { MakeText } from './MakeText';
+import { decorative } from './decorative';
 import { useMakeTheme } from './MakeThemeProvider';
 
-export type MakeButtonVariant = 'primary' | 'secondary' | 'ghost';
-export type MakeButtonElevation = 'elevated' | 'flat';
+/**
+ * The five looks of the design system's Button:
+ * - primary: the ONE obvious next step on a screen (solid `primary`, `on-primary` label).
+ * - secondary: real alternatives beside it (`secondary` fill, `border-control` outline).
+ * - text: small, low-stakes actions and links (`accent` label, no fill).
+ * - danger: only for actions that throw progress away.
+ * - plain: labelled shortcuts (Home's Settings and Sign in): no fill, no outline, `text` label.
+ */
+export type MakeButtonVariant = 'primary' | 'secondary' | 'text' | 'danger' | 'plain';
 
 export type MakeButtonProps = Omit<PressableProps, 'children'> & {
   title: string;
   variant?: MakeButtonVariant;
   leftIcon?: React.ReactNode;
+  /** `lg` is the 56px hero size (home actions, Start puzzle, the win card's primary). */
+  size?: 'md' | 'lg';
+  /** Plain look only: put the label under the icon (phones). */
+  stack?: boolean;
   /**
-   * Spacing between leftIcon and title. Make uses a slightly tighter gap for some compact controls.
+   * Text look only: the quiet inline link (`us-compact-link`), 44px tall with `space-2` sides and a
+   * `callout` label at weight 600. For links that sit beside other content: How to play, Calendar,
+   * Sign in, Skip intro, Keep playing as a guest.
    */
+  compact?: boolean;
+  /** Gap between icon and label. Defaults to `space-2` (`space-1` when stacked). */
   contentGap?: number;
   contentStyle?: { [key: string]: unknown };
   titleStyle?: { [key: string]: unknown };
-  radius?: number;
-  elevation?: MakeButtonElevation;
 };
+
+const compactLabel = { ...typeScale.callout, fontWeight: '600' as const };
+
+type WebState = PressableStateCallbackType & { hovered?: boolean; focused?: boolean };
 
 export function MakeButton({
   title,
   variant = 'primary',
   disabled,
   leftIcon,
-  contentGap = 10,
+  size: buttonSize = 'md',
+  stack = false,
+  compact = false,
+  contentGap,
   contentStyle,
   titleStyle,
-  radius = 16,
-  elevation = 'elevated',
   style,
   ...rest
 }: MakeButtonProps) {
   const { theme, reducedMotion } = useMakeTheme();
+  const large = buttonSize === 'lg';
+
+  const colours = (hover: boolean) => {
+    switch (variant) {
+      case 'primary':
+        return { bg: hover ? theme.button.primaryHover : theme.button.primary, border: 'transparent', ink: theme.button.textOnPrimary };
+      case 'secondary':
+        return {
+          bg: hover ? theme.button.secondaryBackgroundHover : theme.button.secondaryBackground,
+          border: theme.button.border,
+          ink: theme.text.primary,
+        };
+      case 'danger':
+        return { bg: theme.danger.surface, border: theme.danger.border, ink: theme.danger.text };
+      case 'text':
+        return { bg: hover ? theme.card.hoverBackground : 'transparent', border: 'transparent', ink: theme.accent };
+      case 'plain':
+      default:
+        return { bg: hover ? theme.card.hoverBackground : 'transparent', border: 'transparent', ink: theme.text.primary };
+    }
+  };
+
+  const link = compact && variant === 'text';
+  const minHeight = variant === 'plain' || link ? size.touch : large ? size.controlLg : size.control;
+  const paddingHorizontal =
+    variant === 'plain' || link ? space[2] : variant === 'text' ? space[3] : large ? space[8] : space[6];
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -43,37 +89,23 @@ export function MakeButton({
       {...rest}
       style={(state) => {
         const extra = typeof style === 'function' ? style(state) : style;
-        const hovered =
-          Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-        const showHover = Platform.OS === 'web' && hovered && !disabled && !state.pressed;
-        const showShadow = variant !== 'ghost' && elevation === 'elevated';
-        const webTransition = reducedMotion ? 'none' : 'transform 300ms ease, box-shadow 300ms ease, opacity 150ms ease';
+        const hovered = Platform.OS === 'web' && Boolean((state as WebState).hovered);
+        const showHover = hovered && !disabled && !state.pressed;
+        const c = colours(showHover);
         return [
           {
-            borderRadius: radius,
-            overflow: 'hidden',
-            opacity: disabled ? 0.6 : state.pressed ? 0.92 : 1,
-            ...(variant === 'ghost'
+            minHeight,
+            borderRadius: radius.full,
+            borderWidth: 1,
+            borderColor: c.border,
+            backgroundColor: c.bg,
+            justifyContent: 'center',
+            opacity: disabled ? opacity.disabled : state.pressed ? opacity.pressed : 1,
+            ...(Platform.OS === 'web'
               ? ({
-                  backgroundColor: showHover ? theme.card.hoverBackground : 'transparent',
-                } as const)
-              : null),
-            // Approximate Make: shadow-xl + hover:shadow-2xl + subtle hover scale (web only).
-            ...(showShadow
-              ? (Platform.select({
-                  ios: {
-                    shadowColor: '#000',
-                    shadowOpacity: showHover ? 0.24 : 0.18,
-                    shadowRadius: showHover ? 18 : 14,
-                    shadowOffset: { width: 0, height: showHover ? 10 : 8 },
-                  },
-                  android: { elevation: showHover ? 10 : 8 },
-                  web: {
-                    boxShadow: showHover ? '0 20px 50px rgba(0,0,0,0.25)' : '0 14px 36px rgba(0,0,0,0.20)',
-                    transform: showHover ? 'scale(1.01)' : 'scale(1)',
-                    transition: webTransition,
-                  },
-                }) as unknown as object)
+                  cursor: disabled ? 'not-allowed' : 'pointer',
+                  transition: reducedMotion ? 'none' : 'background-color 120ms ease, opacity 120ms ease',
+                } as unknown as object)
               : null),
           },
           extra,
@@ -81,89 +113,29 @@ export function MakeButton({
       }}
     >
       {(state) => {
-        const hovered =
-          Platform.OS === 'web' && 'hovered' in state ? Boolean((state as unknown as { hovered?: boolean }).hovered) : false;
-        const showHover = Platform.OS === 'web' && hovered && !disabled && !state.pressed;
-
-        const content = (
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: contentGap }}>
-            {leftIcon}
-            {title ? (
-              <MakeText
-                weight="semibold"
-                style={[variant === 'primary' ? { color: theme.button.textOnPrimary } : null, titleStyle]}
-              >
-                {title}
-              </MakeText>
-            ) : null}
-          </View>
-        );
-
-        if (variant === 'primary') {
-          return (
-            <LinearGradient
-              testID="make-button-primary-bg"
-              colors={showHover ? theme.button.primaryGradientHover : theme.button.primaryGradient}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={{
-                borderWidth: 1,
-                borderColor: theme.button.border,
-                paddingVertical: 14,
-                paddingHorizontal: 18,
-                alignItems: 'center',
-                justifyContent: 'center',
-                ...(contentStyle ?? {}),
-              }}
-            >
-              {content}
-            </LinearGradient>
-          );
-        }
-
-        if (variant === 'secondary') {
-          return (
-            <View
-              testID="make-button-secondary-bg"
-              style={{
-                backgroundColor: showHover ? theme.button.secondaryBackgroundHover : theme.button.secondaryBackground,
-                borderWidth: 1,
-                borderColor: theme.button.border,
-                paddingVertical: 14,
-                paddingHorizontal: 18,
-                alignItems: 'center',
-                justifyContent: 'center',
-                ...(Platform.OS === 'web'
-                  ? ({
-                      transition: reducedMotion ? 'none' : 'background-color 300ms ease, border-color 300ms ease',
-                    } as unknown as object)
-                  : null),
-                ...(contentStyle ?? {}),
-              }}
-            >
-              {content}
-            </View>
-          );
-        }
-
+        const hovered = Platform.OS === 'web' && Boolean((state as WebState).hovered);
+        const c = colours(hovered && !disabled && !state.pressed);
         return (
           <View
-            testID="make-button-ghost-bg"
+            testID={`make-button-${variant}-bg`}
             style={{
-              backgroundColor: 'transparent',
-              paddingVertical: 10,
-              paddingHorizontal: 12,
+              flexDirection: stack ? 'column' : 'row',
               alignItems: 'center',
               justifyContent: 'center',
+              gap: contentGap ?? (stack ? space[1] : space[2]),
+              paddingHorizontal,
+              paddingVertical: stack ? space[1] : 0,
+              minHeight: minHeight - 2,
               ...(contentStyle ?? {}),
             }}
           >
-            {content}
+            {decorative(leftIcon)}
+            {title ? (
+              <MakeText style={[link ? compactLabel : typeScale.headline, { color: c.ink }, titleStyle]}>{title}</MakeText>
+            ) : null}
           </View>
         );
       }}
     </Pressable>
   );
 }
-
-

@@ -93,6 +93,7 @@ function Cell({
   value,
   notes,
   notesAreHint,
+  noteFocus,
   tabStop,
   logicCue,
   eliminated,
@@ -129,6 +130,8 @@ function Cell({
   value: number;
   notes?: ReadonlySet<number>;
   notesAreHint?: boolean;
+  /** The digit in focus, or null: its pencil note turns extra-bold, in the entered-digit colour (D10). */
+  noteFocus: number | null;
   tabStop: boolean;
   logicCue?: 'focus' | 'evidence' | 'target';
   eliminated?: readonly number[];
@@ -206,8 +209,11 @@ function Cell({
             ? highlightColors.peerCell
             : baseBg;
 
-  const digitColor = isWrongEntry ? board.errorDigit : given ? board.digitGiven : board.digitUser;
-  const hintColor = makeTheme.accentWarm;
+  // A lit same-digit square draws its digit in `digitSame`, the colour made for that ground.
+  const litSame = !isWrongEntry && !isConflictPeer && !selected && assist && highlightSameValue;
+  const digitColor = isWrongEntry ? board.errorDigit : litSame ? board.digitSame : given ? board.digitGiven : board.digitUser;
+  // The hint's amber ring and crossed-off notes use warm text, the hint card's own colour.
+  const hintColor = makeTheme.warmText;
   const description = [
     isWrongEntry ? 'Check this entry' : isConflictPeer ? 'Conflicting clue' : '',
     logicCue === 'focus' ? 'Logic hint focus' : logicCue === 'evidence' ? 'Logic hint evidence' : '',
@@ -487,31 +493,40 @@ function Cell({
       {value === 0 ? (
         notes && notes.size > 0 ? (
           <View style={{ position: 'absolute', inset: 1, top: cageNotchH || 1, flexDirection: 'row', flexWrap: 'wrap' }}>
-            {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => (
-              <View
-                key={n}
-                style={{
-                  width: '33.33%',
-                  height: '33.33%',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  opacity: notes.has(n) ? 1 : 0,
-                }}
-              >
-                <MakeText
-                  tone="muted"
+            {([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => {
+              // The digit in focus stands out among the notes too: extra-bold, in the colour of the
+              // player's own digits, with nothing behind it (decision D10, tester feedback 16 Dec 2026:
+              // a solid chip made a "maybe" shout as loudly as an "is"). A hint's crossed-off note keeps
+              // the hint's look.
+              const focused = assist && noteFocus === n && notes.has(n) && !eliminated?.includes(n);
+              return (
+                <View
+                  key={n}
                   style={{
-                    fontSize: noteSize,
-                    lineHeight: noteSize,
-                    color: eliminated?.includes(n) ? hintColor : notesAreHint ? board.digitHint : board.note,
-                    textDecorationLine: eliminated?.includes(n) ? 'line-through' : 'none',
-                    fontVariant: ['tabular-nums'],
+                    width: '33.33%',
+                    height: '33.33%',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: notes.has(n) ? 1 : 0,
                   }}
                 >
-                  {String(n)}
-                </MakeText>
-              </View>
-            ))}
+                  <MakeText
+                    tone="muted"
+                    weight="semibold"
+                    style={{
+                      fontSize: noteSize,
+                      lineHeight: noteSize,
+                      color: eliminated?.includes(n) ? hintColor : focused ? board.digitUser : notesAreHint ? board.digitHint : board.note,
+                      textDecorationLine: eliminated?.includes(n) ? 'line-through' : 'none',
+                      fontVariant: ['tabular-nums'],
+                      ...(focused ? { fontWeight: '800' as const } : null),
+                    }}
+                  >
+                    {String(n)}
+                  </MakeText>
+                </View>
+              );
+            })}
           </View>
         ) : (
           <MakeText>{''}</MakeText>
@@ -547,6 +562,7 @@ export function SudokuGrid({
   notes,
   notesMode,
   selectedIndex,
+  focusDigit = null,
   uiSizing,
   cellSizePx,
   autoCandidatesEnabled,
@@ -588,6 +604,11 @@ export function SudokuGrid({
   notes?: Array<Set<number>>;
   notesMode?: boolean;
   selectedIndex: number | null;
+  /**
+   * Lock mode's chosen digit, or null. When set, every square holding it gets the same-digit
+   * ground even with no square selected (see computeGridHighlights).
+   */
+  focusDigit?: number | null;
   uiSizing?: UiSizingSettings;
   /**
    * Optional override used by responsive containers to ensure the grid never exceeds the viewport.
@@ -650,10 +671,13 @@ export function SudokuGrid({
   // Cells render in box order, but selection and keyboard navigation use row order.
   const cellRefs = useMemo(() => Array.from({ length: 81 }, () => React.createRef<View>()), []);
   const { theme: makeTheme } = useMakeTheme();
-  const highlights = React.useMemo(() => computeGridHighlights({ puzzle, selectedIndex }), [puzzle, selectedIndex]);
+  const highlights = React.useMemo(
+    () => computeGridHighlights({ puzzle, selectedIndex, focusDigit }),
+    [puzzle, selectedIndex, focusDigit],
+  );
 
-  // Midnight Focus board frame:
-  // - the outer wrapper paints the board frame (theme.board.frame)
+  // Board frame (design system board.md):
+  // - the outer wrapper paints the board frame (theme.board.frame, the box-line colour since D1)
   // - the inner container paints the 3×3 box separators (theme.board.boxSeparator) through 2px gaps
   // - minor lines are 1px right/bottom cell borders (theme.board.minorLine); cells are opaque
   // Important: don't round the cell size; fractional px keeps the board perfectly “flush” inside its card.
@@ -676,7 +700,10 @@ export function SudokuGrid({
   const noteSizePct = uiSizing?.noteSizePct ?? 200;
   const subCellSize = cellSize / 3;
   const notePercentage = 0.5 + (noteSizePct - 100) / 500; // 100→50%, 150→60%, ..., 300→90%
-  const noteFontSize = Math.max(7, Math.round(subCellSize * notePercentage));
+  // Design system (board.md, review change "Make small notes easy to read"): notes never go under
+  // 11px. The cell itself still caps them (a 3x3 mini grid has to fit), so this floor only bites
+  // where there is room for it: about 39px cells and up, i.e. every phone in portrait.
+  const noteFontSize = Math.max(11, Math.round(subCellSize * notePercentage));
   const effectiveHighlightContrast = typeof highlightContrast === 'number' && Number.isFinite(highlightContrast) ? highlightContrast : 100;
   const effectiveHighlightAssistance = typeof highlightAssistance === 'boolean' ? highlightAssistance : effectiveHighlightContrast > 0;
 
@@ -886,14 +913,23 @@ export function SudokuGrid({
                             notes={notesToShow}
                             tabStop={i === (selectedIndex ?? 0)}
                             notesAreHint={inlineHintCandidates != null && notesToShow === inlineHintCandidates}
+                            noteFocus={!logicHint && effectiveHighlightAssistance ? highlights.digit : null}
                             logicCue={logicHint?.focusCell === i ? 'focus' : logicHint?.cells.includes(i) ? 'evidence' :
                               logicHint?.eliminations?.[i]?.length ? 'target' : undefined}
                             eliminated={logicHint?.eliminations?.[i]}
                             selected={selectedIndex === i}
-                            highlightRowCol={logicHint ? !!logicHint.support?.includes(i) :
-                              effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
+                            // A hint gently lights the row, column and box that matter: for a naked single all
+                            // three around its square, otherwise the unit the step uses. It follows the
+                            // player's highlight setting like any other highlight.
+                            highlightRowCol={logicHint
+                              ? effectiveHighlightAssistance && (logicHint.technique === 'NAKED_SINGLE' && selectedIndex != null &&
+                                selectedIndex === logicHint.focusCell
+                                ? highlights.row.has(i) || highlights.col.has(i) || highlights.box.has(i)
+                                : !!logicHint.support?.includes(i))
+                              : effectiveHighlightAssistance && selectedIndex != null && (highlights.row.has(i) || highlights.col.has(i))}
                             highlightBox={!logicHint && effectiveHighlightAssistance && selectedIndex != null && highlights.box.has(i)}
-                            highlightSameValue={!logicHint && effectiveHighlightAssistance && selectedIndex != null && highlights.sameValue.has(i)}
+                            // Empty unless a square is selected or Lock mode has a digit.
+                            highlightSameValue={!logicHint && effectiveHighlightAssistance && highlights.sameValue.has(i)}
                             hasConflict={!!conflicts?.has(i) || flashCell === i || !!errorCells?.has(i)}
                             isRightEdge={isRightEdge}
                             isBottomEdge={isBottomEdge}

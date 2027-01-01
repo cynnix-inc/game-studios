@@ -18,7 +18,7 @@ type Manifest = {
   icons?: ManifestIcon[];
 };
 
-// Midnight Focus ground — makeThemeDefault.backgroundGradient[0] in src/theme/makeTheme.ts.
+// Midnight Focus ground — makeThemeDefault.bg in src/theme/makeTheme.ts.
 const MIDNIGHT_BACKGROUND = '#10161A';
 
 test('pwa: manifest is served, themed, and has a maskable icon', async ({ page }) => {

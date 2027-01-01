@@ -15,8 +15,15 @@ test.describe('visual: settings (Ultimate Sudoku)', () => {
     await expect(page.getByTestId('make-screen')).toHaveScreenshot(name);
   }
 
+  // Settings scrolls inside its own panel, not the window, so scroll that panel to its end.
   async function scrollToBottom(page: Page) {
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.getByTestId('make-screen').evaluate((screen) => {
+      for (const el of [screen, ...Array.from(screen.querySelectorAll('*'))]) {
+        if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
+          el.scrollTop = el.scrollHeight;
+        }
+      }
+    });
   }
 
   test('mobile.top', async ({ page }) => {
