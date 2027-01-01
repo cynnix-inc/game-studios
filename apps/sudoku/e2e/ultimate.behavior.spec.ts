@@ -278,9 +278,11 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await expect(note).toHaveCSS('font-weight', '600');
   });
 
-  /** A Killer board with every note showing, so each total and each cage line has digits to run into. */
-  async function playKillerWithNotes(page: Page) {
+  test('Killer: every digit keeps clear of the cage totals and lines, and notes are one size and lined up, at each size', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
     await gotoMenu(page);
+
+    // With every note showing, each total and each cage line has digits to run into.
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Gameplay', exact: true }).click();
     await page.getByRole('switch', { name: 'Auto candidates', exact: true }).click();
@@ -291,134 +293,110 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await page.getByRole('button', { name: 'Novice, level 1 of 6', exact: true }).click();
     await page.getByRole('button', { name: 'Start puzzle' }).click();
     await expect(page.getByTestId('cage-total').first()).toBeVisible();
-  }
-
-  /** In a game: Pause, Gameplay assists, Customize grid. `choice` is a button there, like "Digit size XL". */
-  async function customizeGrid(page: Page, choice: string) {
-    await page.getByRole('button', { name: 'Pause game' }).click();
-    await page.getByRole('button', { name: 'Gameplay assists', exact: true }).click();
-    await page.getByRole('button', { name: 'Customize grid', exact: true }).click();
-    await page.getByRole('button', { name: choice, exact: true }).click();
-    await page.getByRole('button', { name: 'Apply settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Resume', exact: true }).click();
-  }
-
-  test('Killer: cage totals stay clear of every digit, and big digits sit in the middle, at each digit size', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await playKillerWithNotes(page);
-
-    for (const size of ['M', 'L', 'XL']) {
-      if (size !== 'M') await customizeGrid(page, 'Digit size ' + size);
-      const found = await page.getByTestId('puzzle-board').evaluate((board) => {
-        const count = { notes: 0, big: 0 }, touching: string[] = [], offCentre: number[] = [];
-        for (const square of board.querySelectorAll('[aria-label^="Cell row "]')) {
-          const totalEl = square.querySelector('[data-testid="cage-total"]');
-          const total = totalEl?.getBoundingClientRect();
-          const area = square.getBoundingClientRect();
-          for (const el of square.querySelectorAll('*')) {
-            if (el.childElementCount || el === totalEl || !/^\d$/.test(el.textContent ?? '')) continue;
-            const ink = el.getBoundingClientRect(), big = el.parentElement === square;
-            count[big ? 'big' : 'notes'] += 1;
-            if (big) offCentre.push(Math.abs(ink.y + ink.height / 2 - area.y - area.height / 2));
-            if (total && ink.top < total.bottom && ink.bottom > total.top && ink.left < total.right && ink.right > total.left)
-              touching.push(`${square.getAttribute('aria-label')}: ${el.textContent}`);
-          }
-        }
-        return { count, touching, offCentre: Math.max(...offCentre) };
-      });
-      expect(found.count.notes).toBeGreaterThan(0);
-      expect(found.count.big).toBeGreaterThan(0);
-      expect(found.touching).toEqual([]);
-      // A square's own box also counts the grid line on its bottom edge. L and XL digits move down a
-      // touch on a phone, by just what it takes to clear the total.
-      expect(found.offCentre).toBeLessThan(size === 'M' ? 1 : 2.5);
-    }
-  });
-
-  test('Killer: pencil notes are one size and line up in every square, and no cage line runs through them, at each note and screen size', async ({ page }) => {
-    await playKillerWithNotes(page);
+    // One digit's notes lit up: the lit squares have to stay inside the lines as well.
     await page.getByTestId('play-tools').getByRole('button', { name: 'Lock mode off' }).click();
-    // Lights up every note of one digit: the lit squares have to stay inside the lines as well.
     const digit = (await page.getByRole('button', { name: /^Cell row .+, empty, notes / }).first().getAttribute('aria-label'))!.match(/notes (\d)/)![1]!;
     await page.getByRole('button', { name: new RegExp('^Digit ' + digit + '(,|$)') }).click();
     await expect(page.getByTestId('lit-note').first()).toBeVisible();
 
-    let before = 0;
-    for (const size of ['M', 'XL']) {
-      if (size !== 'M') await customizeGrid(page, 'Note size ' + size);
-      for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932], [820, 1180], [1440, 900]] as const) {
-        await page.setViewportSize({ width, height });
-        const at = `${width}x${height}, notes ${size}`;
-        // No two of these screens give the board the same size, so a new size means it has followed.
-        const boardWidth = () => page.getByTestId('puzzle-board').evaluate((board) => board.getBoundingClientRect().width);
-        await expect.poll(boardWidth, at).not.toBe(before);
-        before = await boardWidth();
-        const found = await page.getByTestId('puzzle-board').evaluate((board) => {
-          const count = { notes: 0, lines: 0, lit: 0 }, crossed: string[] = [], sizes = new Set<string>();
-          // Where each digit's note sits in its square, with a cage total in the square or without: as a
-          // share of the square, because the one under the mouse is drawn 1% larger.
-          const spots: Record<string, { x: number[]; y: number[] }> = {};
-          let nearest = Infinity;
-          for (const square of board.querySelectorAll('[aria-label^="Cell row "]')) {
-            const area = square.getBoundingClientRect();
-            const lines = [...square.querySelectorAll('[data-testid="cage-line"]')].map((el) => el.getBoundingClientRect());
-            count.lines += lines.length;
-            for (const el of square.querySelectorAll('*')) {
-              const lit = el.matches('[data-testid="lit-note"]');
-              const note = !el.childElementCount && !el.matches('[data-testid="cage-total"]') && /^\d$/.test(el.textContent ?? '')
-                && el.parentElement !== square && getComputedStyle(el.parentElement!).opacity !== '0';
-              if (!lit && !note) continue;
-              count[lit ? 'lit' : 'notes'] += 1;
-              const box = el.getBoundingClientRect();
-              if (note) {
-                sizes.add(getComputedStyle(el).fontSize);
-                const spot = (spots[el.textContent!] ??= { x: [], y: [] });
-                spot.x.push((box.x + box.width / 2 - area.x) / area.width);
-                spot.y.push((box.y + box.height / 2 - area.y) / area.height);
-              }
-              for (const line of lines) {
-                const gap = Math.max(line.left - box.right, box.left - line.right, line.top - box.bottom, box.top - line.bottom);
-                if (!lit) nearest = Math.min(nearest, gap);
-                // A lit square may touch the line beside it, but not lie under it.
-                if (gap < (lit ? -0.1 : 0)) crossed.push(`${square.getAttribute('aria-label')}: ${lit ? 'lit square' : el.textContent}`);
-              }
+    const board = page.getByTestId('puzzle-board');
+    const customize = async (choice: string) => {
+      await page.getByRole('button', { name: 'Pause game' }).click();
+      await page.getByRole('button', { name: 'Gameplay assists', exact: true }).click();
+      await page.getByRole('button', { name: 'Customize grid', exact: true }).click();
+      await page.getByRole('button', { name: choice, exact: true }).click();
+      await page.getByRole('button', { name: 'Apply settings', exact: true }).click();
+      await page.getByRole('button', { name: 'Resume', exact: true }).click();
+    };
+    const boardWidth = () => board.evaluate((grid) => grid.getBoundingClientRect().width);
+    const resize = async (width: number, height: number) => {
+      // No two screens in a row give the board the same width, so a new width means it has followed.
+      const before = await boardWidth();
+      await page.setViewportSize({ width, height });
+      await expect.poll(boardWidth).not.toBe(before);
+    };
+    /** Each digit against the total and the lines of its own square. `clear`: the least room to a line. */
+    const check = async (at: string, clear: number) => {
+      const found = await board.evaluate((grid) => {
+        const count = { notes: 0, big: 0, lit: 0, lines: 0, totals: 0 }, touching: string[] = [], offCentre: number[] = [];
+        // Where each note sits, as a share of its square: the square under the mouse is drawn 1% larger.
+        const sizes = new Set<string>(), spots: Record<string, { x: number[]; y: number[] }> = {};
+        let toLine = Infinity;
+        for (const square of grid.querySelectorAll('[aria-label^="Cell row "]')) {
+          const area = square.getBoundingClientRect();
+          const totalEl = square.querySelector('[data-testid="cage-total"]');
+          const total = totalEl?.getBoundingClientRect();
+          const lines = [...square.querySelectorAll('[data-testid="cage-line"]')].map((el) => el.getBoundingClientRect());
+          if (total) count.totals += 1;
+          count.lines += lines.length;
+          for (const el of square.querySelectorAll('*')) {
+            const lit = el.matches('[data-testid="lit-note"]');
+            if (!lit && (el.childElementCount || el === totalEl || !/^\d$/.test(el.textContent ?? ''))) continue;
+            // All nine places for notes count, whether a note shows there or not.
+            const kind = lit ? 'lit' : el.parentElement === square ? 'big' : 'notes';
+            const box = el.getBoundingClientRect();
+            const gapTo = (other: DOMRect) => Math.max(other.left - box.right, box.left - other.right, other.top - box.bottom, box.top - other.bottom);
+            count[kind] += 1;
+            if (kind === 'big') offCentre.push(Math.abs(box.y + box.height / 2 - area.y - area.height / 2));
+            if (kind === 'notes') {
+              sizes.add(getComputedStyle(el).fontSize);
+              const spot = (spots[el.textContent!] ??= { x: [], y: [] });
+              spot.x.push((box.x + box.width / 2 - area.x) / area.width);
+              spot.y.push((box.y + box.height / 2 - area.y) / area.height);
+            }
+            const what = `${square.getAttribute('aria-label')}: ${lit ? 'lit square' : el.textContent}`;
+            if (total && gapTo(total) < 0) touching.push(what + ' on the total');
+            for (const line of lines) {
+              const gap = gapTo(line);
+              if (!lit) toLine = Math.min(toLine, gap);
+              // A lit square may touch the line beside it, but not lie under it.
+              if (gap < (lit ? -0.1 : 0)) touching.push(what + ' on a line');
             }
           }
-          const spread = Math.max(...Object.values(spots).flatMap(({ x, y }) => [Math.max(...x) - Math.min(...x), Math.max(...y) - Math.min(...y)]))
-            * board.getBoundingClientRect().width / 9;
-          return { count, crossed, nearest, spread, sizes: [...sizes], totals: board.querySelectorAll('[data-testid="cage-total"]').length };
-        });
-        expect(found.count.lines, at).toBeGreaterThan(81);
-        expect(found.count.notes, at).toBeGreaterThan(0);
-        expect(found.count.lit, at).toBeGreaterThan(0);
-        expect(found.crossed, at).toEqual([]);
-        // Clear of the line, not just off it. Computer screens draw on whole pixels, so there it takes one.
-        expect(found.nearest, at).toBeGreaterThan(width < 600 ? 0.5 : 1);
-        // Squares with a total used to shrink their notes to fit under it. The pixel is the grid line,
-        // which squares at the edge of a box do not have.
-        expect(found.totals, at).toBeGreaterThan(0);
-        expect(found.sizes, at).toHaveLength(1);
-        expect(found.spread, at).toBeLessThan(1);
+        }
+        const spread = Math.max(...Object.values(spots).flatMap(({ x, y }) => [Math.max(...x) - Math.min(...x), Math.max(...y) - Math.min(...y)]))
+          * grid.getBoundingClientRect().width / 9;
+        return { count, touching, toLine, spread, sizes: [...sizes], offCentre: Math.max(...offCentre) };
+      });
+      for (const kind of ['notes', 'big', 'lit', 'totals'] as const) expect(found.count[kind], `${at}: ${kind}`).toBeGreaterThan(0);
+      expect(found.count.lines, at).toBeGreaterThan(81);
+      expect(found.touching, at).toEqual([]);
+      expect(found.toLine, at).toBeGreaterThan(clear);
+      // Squares with a total used to shrink their notes to fit under it. The pixel is the grid line,
+      // which squares at the edge of a box do not have.
+      expect(found.sizes, at).toHaveLength(1);
+      expect(found.spread, at).toBeLessThan(1);
+      return found;
+    };
+
+    for (const size of ['M', 'L', 'XL']) {
+      if (size !== 'M') await customize('Digit size ' + size);
+      const { offCentre } = await check('digits ' + size, 0.5);
+      // A square's own box also counts the grid line on its bottom edge. L and XL digits move down a
+      // touch on a phone, by just what it takes to clear the total.
+      expect(offCentre).toBeLessThan(size === 'M' ? 1 : 2.5);
+    }
+
+    for (const size of ['M', 'XL']) {
+      if (size !== 'M') await customize('Note size ' + size);
+      for (const [width, height] of [[320, 568], [375, 667], [430, 932], [820, 1180], [1440, 900], [390, 844]] as const) {
+        await resize(width, height);
+        // Computer screens draw on whole pixels, so there it takes a full one to keep them apart.
+        await check(`${width}x${height}, notes ${size}`, width < 600 ? 0.5 : 1);
       }
     }
-  });
 
-  test('Windows high contrast: no pencil note is cut off by the one under it, in Killer', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Chromium emulates Windows forced colors.');
-    await page.setViewportSize({ width: 390, height: 844 });
-    await playKillerWithNotes(page);
+    // Windows high contrast paints a patch behind each digit, taller than the digit. A note with another
+    // one right under it has to look the same when that one is taken away.
     await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
-
-    // Notes with another one right under them: each has to look the same when that one is taken away.
-    const pairs = await page.getByTestId('puzzle-board').evaluate((board) => {
+    const pairs = await board.evaluate((grid) => {
       let pairs = 0;
-      for (const square of board.querySelectorAll('[aria-label*="empty, notes "]')) {
+      for (const square of grid.querySelectorAll('[aria-label*="empty, notes "]')) {
         const ninths = [...square.querySelectorAll<HTMLElement>('*')].filter((el) => el.childElementCount === 1
           && !el.firstElementChild!.childElementCount && !el.querySelector('[data-testid="cage-total"]') && /^\d$/.test(el.textContent ?? ''));
         ninths.forEach((el, i) => {
           const under = ninths[i + 3];
-          if (pairs >= 6 || !under || el.style.opacity === '0' || under.style.opacity === '0') return;
-          if (getComputedStyle(el).opacity === '0' || getComputedStyle(under).opacity === '0') return;
+          if (pairs >= 6 || !under || getComputedStyle(el).opacity === '0' || getComputedStyle(under).opacity === '0') return;
           el.dataset.above = under.dataset.under = String(pairs++);
         });
       }
@@ -429,7 +407,7 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
       const above = page.locator(`[data-above="${i}"]`), under = page.locator(`[data-under="${i}"]`);
       const together = await above.screenshot();
       await under.evaluate((el) => { el.style.visibility = 'hidden'; });
-      expect(together.equals(await above.screenshot()), await above.textContent() ?? '').toBe(true);
+      expect(together.equals(await above.screenshot()), `high contrast: ${await above.textContent()}`).toBe(true);
       await under.evaluate((el) => { el.style.visibility = ''; });
     }
   });
