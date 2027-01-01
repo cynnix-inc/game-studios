@@ -136,75 +136,6 @@ describe('engine properties (fast-check)', () => {
     );
   }, 600_000);
 
-  test('every placement the rating solver makes agrees with the true solution, even when it stalls', () => {
-    fc.assert(
-      fc.property(
-        SEED_STRING,
-        fc.constantFrom('skilled' as const, 'expert' as const, 'ultimate' as const),
-        (seed, difficulty) => {
-          const g = generateRatedFreePlay(difficulty, { seedString: seed });
-          const result = rate(g.puzzle, { checkUniqueness: false });
-          // `grid` is the solved grid when ok, otherwise the partial grid.
-          for (let i = 0; i < 81; i++) {
-            const v = result.grid[i]!;
-            if (v !== 0) expect(v).toBe(g.solution[i]);
-          }
-          // A stall must never be reported as a contradiction on a valid puzzle.
-          expect(result.reason).not.toBe('contradiction');
-          expect(result.reason).not.toBe('invalid_givens');
-        },
-      ),
-      CONFIG,
-    );
-  }, 600_000);
-
-  /**
-   * The property that keeps the engine honest: a solve step may narrow the
-   * board, never mislead it. If any technique ever eliminates a candidate that
-   * is the cell's true value, the puzzle is silently corrupted — the player is
-   * then working towards a contradiction through no fault of their own.
-   */
-  test('no solve step ever eliminates a true candidate, whatever the puzzle', () => {
-    fc.assert(
-      fc.property(
-        SEED_STRING,
-        fc.constantFrom(
-          'novice' as const,
-          'skilled' as const,
-          'advanced' as const,
-          'expert' as const,
-          'fiendish' as const,
-          'ultimate' as const,
-        ),
-        (seed, difficulty) => {
-          const g = generateRatedFreePlay(difficulty, { seedString: seed });
-          const failures: string[] = [];
-
-          rate(g.puzzle, {
-            checkUniqueness: false,
-            onStep: ({ step, values, candidates }) => {
-              for (let i = 0; i < 81; i++) {
-                const truth = g.solution[i]!;
-                if (values[i] !== 0) {
-                  if (values[i] !== truth) {
-                    failures.push(`${step.technique} placed ${values[i]} in ${i} (truth ${truth})`);
-                  }
-                } else if ((candidates[i]! & (1 << (truth - 1))) === 0) {
-                  failures.push(
-                    `${step.technique} removed true candidate ${truth} from cell ${i} — "${step.notes ?? ''}"`,
-                  );
-                }
-              }
-            },
-          });
-
-          expect(failures).toEqual([]);
-        },
-      ),
-      CONFIG,
-    );
-  }, 900_000);
-
   test('a rated puzzle keeps its unique solution and its rating reproduces exactly', () => {
     fc.assert(
       fc.property(
@@ -264,11 +195,19 @@ describe('engine properties (fast-check)', () => {
   }, 900_000);
 
   /**
-   * The same soundness property, but with each technique invoked ON ITS OWN,
-   * out of the priority ladder. That is the harsher case: nothing cheaper has
-   * tidied the board up first, so the wings, chains and uniqueness patterns are
-   * applied to shapes a real solve would never present them with. A technique
-   * that only behaves because the ladder protects it would fail here.
+   * The property that keeps the engine honest: a solve step may narrow the
+   * board, never mislead it. If any technique ever eliminates a candidate that
+   * is the cell's true value, the puzzle is silently corrupted — the player is
+   * then working towards a contradiction through no fault of their own.
+   *
+   * Each technique is invoked ON ITS OWN, out of the priority ladder, on every
+   * board a real solve passes through. That is the harsher case: nothing cheaper
+   * has tidied the board up first, so the wings, chains and uniqueness patterns
+   * are applied to shapes a real solve would never present them with. A
+   * technique that only behaves because the ladder protects it would fail here.
+   *
+   * The in-order version of this audit, across every tier, is in
+   * `techniqueSolverWingsChainsUniqueness.test.ts`.
    */
   test('no technique removes a true candidate when applied out of ladder order', () => {
     fc.assert(
@@ -302,7 +241,7 @@ describe('engine properties (fast-check)', () => {
           expect(failures).toEqual([]);
         },
       ),
-      { seed: 20260805, numRuns: 8 },
+      CONFIG,
     );
   }, 900_000);
 

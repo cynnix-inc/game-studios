@@ -1,6 +1,7 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
+  "globalDependencies": ["tsconfig.base.json", "eslint.config.mjs"],
   "tasks": {
     "lint": {
       "dependsOn": ["^lint"],
@@ -13,6 +14,16 @@
     "test": {
       "dependsOn": ["^test"],
       "outputs": []
+    },
+    "@cynnix-studios/sudoku-mvp-gate#typecheck": {
+      "dependsOn": ["^typecheck"],
+      "outputs": [],
+      "cache": false
+    },
+    "@cynnix-studios/sudoku-mvp-gate#test": {
+      "dependsOn": ["^test"],
+      "outputs": [],
+      "cache": false
     },
     "build": {
       "dependsOn": ["^build"],

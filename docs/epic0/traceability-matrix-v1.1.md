@@ -13,10 +13,10 @@ Last updated: 2025-12-23
 >   `app/settings/` were deleted; the surviving route files are 3-line shells
 >   mounting UltimateRoot. Real behavior lives in
 >   `apps/sudoku/src/ultimate/screens/` (GameScreen, LeaderboardScreen, …).
-> - **The Epic 4/5 gate tests cited here pass vacuously.** The route shells
->   contain literal `__repoGate` keyword arrays inserted to satisfy the gate
->   greps — the gates moved from proving behavior to proving markers, which
->   deserves owner attention under the "never weaken a failing check" rule.
+> - **The Epic 4/5 gate tests for pausing and the ranking tabs are gone
+>   (2027-01-01).** They only found words planted in the route shells. The real
+>   checks are browser tests: `apps/sudoku/e2e/play-v2.spec.ts` (pausing) and
+>   `apps/sudoku/e2e/leaderboard-and-difficulty.spec.ts` (Score and Raw time).
 > - Epic 0's own six gate checks (scoring, UTC, keys, edge contract, secret
 >   safety, schema) still point at real files and remain meaningful.
 

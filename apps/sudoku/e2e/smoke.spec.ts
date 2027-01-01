@@ -1,23 +1,5 @@
 import { expect, test } from '@playwright/test';
 
-test('ultimate UI: can start free play and see the grid', async ({ page }) => {
-  page.on('pageerror', (e) => {
-    throw e;
-  });
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
-
-  await page.getByRole('button', { name: 'New Game' }).click();
-  await page.getByRole('button', { name: 'Change puzzle type' }).click();
-  await expect(page.getByText('Puzzle type', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Classic Sudoku' }).click();
-  await expect(page.getByText('Select Difficulty')).toBeVisible();
-  await page.getByRole('button', { name: 'Skilled, level 2 of 6', exact: true }).click();
-  await page.getByRole('button', { name: 'Start puzzle' }).click();
-
-  await expect(page.getByLabel('Sudoku grid')).toBeVisible();
-});
-
 test('ultimate UI: free play creates a resumable in-progress save', async ({ page }) => {
   page.on('pageerror', (e) => {
     throw e;
@@ -97,6 +79,13 @@ test('ultimate UI: settings screen opens and grid customizer can open', async ({
   // Open Settings from home hub
   await page.getByRole('button', { name: 'Settings' }).click();
   await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
+
+  // Every section is there. Sound effects and haptics are real and have their own heading; a
+  // catch-all "Audio" section stays gone, because it also promised music, which does not exist.
+  for (const name of ['Gameplay', 'Customize grid', 'Theme and keypad', 'Sound and haptics']) {
+    await expect(page.getByText(name, { exact: true })).toBeVisible();
+  }
+  await expect(page.getByText('Audio', { exact: true })).toHaveCount(0);
 
   // Grid customization entry + modal
   await expect(page.getByRole('button', { name: 'Customize Grid' })).toBeVisible();

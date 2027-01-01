@@ -32,6 +32,26 @@ avoid dev jargon in anything he reads.
    shipped publicly. Bias every decision toward getting and keeping a
    deployed web build.
 
+## When to run the tests (Neil's rule, 2027-01-01)
+
+- **While working:** only the tests for the part being changed.
+- **Before an upload to the test site:** all of them, once: type check, lint,
+  the quick tests, then the browser tests.
+- **Before going live:** not again, if it is exactly the version that already
+  passed for the test site. Any change since then means all of them again.
+
+GitHub runs everything except the browser tests by itself on every pull
+request. Leave that as it is.
+
+Browser tests, in Git Bash from `apps/sudoku` (add a file name for just one):
+`nice -n 10 npx playwright test -c e2e/playwright.config.ts --workers=6`.
+Until this PC's failing processor is replaced, never more than 6 browsers at
+once, and only one full run at a time across all chats: wait if one is going.
+
+Before adding a test, look for one that already goes there and add the check to
+it. A test that only looks for words in a file proves nothing. Make the thing
+happen and check the result.
+
 ## Environment notes (this machine, Windows)
 
 - pnpm 9.15.2 is installed globally and matches `packageManager`.

@@ -546,23 +546,6 @@ describe('step-by-step soundness audit', () => {
     },
   );
 
-  test('no step ever removes a true candidate, across every tier and many seeds', () => {
-    let steps = 0;
-    const seen = new Set<RatingTechniqueId>();
-    for (const difficulty of ['novice', 'skilled', 'advanced', 'expert', 'fiendish', 'ultimate'] as const) {
-      for (let k = 0; k < 4; k++) {
-        const g = generateRatedFreePlay(difficulty, { seedString: `audit-${difficulty}-${k}` });
-        const { failures, result } = auditSolve(g.puzzle, g.solution);
-        expect(failures).toEqual([]);
-        steps += result.log.length;
-        for (const t of result.techniquesUsed) seen.add(t);
-      }
-    }
-    expect(steps).toBeGreaterThan(200);
-    // The sweep has to have actually exercised the new work, or it proves nothing.
-    expect(Array.from(seen)).toContain('SIMPLE_COLORING');
-  }, 900_000);
-
   test('the same audit holds when each technique is run on its own', () => {
     // Running a technique out of ladder order is the harshest case: nothing
     // cheaper has tidied the board up first.

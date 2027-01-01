@@ -164,37 +164,29 @@ async function expectIconsVisible(
 }
 
 test.describe('menu: icon states × themes', () => {
-  const themes: ThemeType[] = ['default', 'light', 'dark', 'grayscale', 'device'];
-  const dailyStates: DailyStatus[] = ['play', 'resume', 'completed'];
+  // A theme only changes Home's colours, never what is on it. So each theme runs once and each
+  // state at least once, instead of every pair of them.
+  const cases: { theme: ThemeType; device?: 'light' | 'dark'; daily: DailyStatus; freeInProgress: boolean }[] = [
+    { theme: 'default', daily: 'play', freeInProgress: true },
+    { theme: 'light', daily: 'completed', freeInProgress: true },
+    { theme: 'dark', daily: 'resume', freeInProgress: false },
+    { theme: 'grayscale', daily: 'completed', freeInProgress: true },
+    { theme: 'device', device: 'dark', daily: 'resume', freeInProgress: false },
+    { theme: 'device', device: 'light', daily: 'play', freeInProgress: false },
+  ];
 
-  for (const theme of themes) {
-    for (const daily of dailyStates) {
-      // Exercise the fresh chooser too. This fixture seeds only the active slot.
-      const freeInProgress = daily !== 'resume';
-      const label = theme === 'device' ? `${theme}.dark` : theme;
+  for (const { theme, device, daily, freeInProgress } of cases) {
+    const label = device ? `${theme}.${device}` : theme;
 
-      test(`${label}: daily.${daily} + free.${freeInProgress ? 'inProgress' : 'none'}`, async ({ page }) => {
-        await prepareForVisualSnapshot(page, 'desktop');
-        await setTheme(page, theme, 'dark');
-        await seedMenuState({ page, daily, freeInProgress });
+    test(`${label}: daily.${daily} + free.${freeInProgress ? 'inProgress' : 'none'}`, async ({ page }) => {
+      await prepareForVisualSnapshot(page, 'desktop');
+      await setTheme(page, theme, device);
+      await seedMenuState({ page, daily, freeInProgress });
 
-        await page.goto('/');
-        await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
+      await page.goto('/');
+      await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
 
-        await expectIconsVisible(page, daily, freeInProgress);
-      });
-    }
-
-    if (theme === 'device') {
-      test(`device.light: daily.play + free.none`, async ({ page }) => {
-        await prepareForVisualSnapshot(page, 'desktop');
-        await setTheme(page, 'device', 'light');
-        await seedMenuState({ page, daily: 'play', freeInProgress: false });
-
-        await page.goto('/');
-        await expect(page.getByRole('heading', { name: 'Ultimate Sudoku' })).toBeVisible();
-        await expectIconsVisible(page, 'play', false);
-      });
-    }
+      await expectIconsVisible(page, daily, freeInProgress);
+    });
   }
 });

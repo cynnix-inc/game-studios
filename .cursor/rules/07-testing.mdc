@@ -57,7 +57,7 @@ If you take an exception, leave a brief comment in the PR description explaining
 
 ## E2E
 
-E2E guidance is intentionally non-prescriptive in this repo for now. If/when we adopt a specific web/mobile E2E framework, codify it here and pin versions.
+Browser tests are Playwright, in `apps/sudoku/e2e`. When to run them, and the command, are in the root `CLAUDE.md` under "When to run the tests".
 
 ## UI migration regression bar (Sudoku overhaul)
 

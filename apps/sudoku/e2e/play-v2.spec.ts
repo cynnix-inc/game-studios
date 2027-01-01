@@ -228,6 +228,9 @@ test('pause after a hint focuses Resume and keeps the summary separate from anno
   await button(page, 'Cancel restart').click();
   await expect(restart).toHaveCount(0);
   await expect(button(page, 'Resume')).toBeFocused();
+  // The X closes it too.
+  await button(page, 'Resume game').click();
+  await expect(pause).toHaveCount(0);
 });
 
 test('returning from the background keeps the board hidden until the player resumes', async ({ page }) => {
