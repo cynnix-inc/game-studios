@@ -153,8 +153,10 @@ do this against the custom domain, not just compare the index hash.
 
 Recovery without purge permission: force a NEW content hash so index.html points
 at a URL the race never touched — raise the last number of `expo.version` in
-apps/sudoku/app.json (the release number, which changes bundle bytes), rebuild,
-redeploy.
+apps/sudoku/app.json (the release number, which changes bundle bytes), rebuild
+with an empty bundler cache, redeploy. Metro doesn't notice a new number: with
+the old pieces in `%TEMP%\metro-cache`, the file keeps its old number and its old
+name (seen 2027-01-01). The `sudoku-release` skill always builds with an empty one.
 
 ROOT CAUSE FOUND (2026-08-06, second occurrence): the poisoner is any request
 for the NEW asset URL during the custom domain's propagation window — including
