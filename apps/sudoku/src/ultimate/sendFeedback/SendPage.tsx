@@ -38,7 +38,7 @@ export function SendPage({ playing }: { playing: boolean }) {
     if (!hasDraft()) return setProblem(picture ? 'Circle something, or say what should change.' : 'Say what should change.');
     setProblem(null);
     const trouble = await sendDraft(readDetails(resolvedThemeType, playing));
-    if (trouble) setProblem(trouble === 'failed' || trouble === 'changed' ? 'It couldn’t be sent. Nothing is lost: tap Send to try again.' : TROUBLE[trouble]);
+    if (trouble) setProblem(trouble === 'failed' || trouble === 'changed' ? 'Not sent. Try again.' : TROUBLE[trouble]);
   };
 
   return (
@@ -47,7 +47,7 @@ export function SendPage({ playing }: { playing: boolean }) {
         <View style={{ marginBottom: space[2] }}>
           <MakeListGroup>
             <MakeListRow icon={({ size: side, color }) => <FeedbackIcon aria-hidden size={side} color={color ?? theme.accent} />}
-              title={unread === 1 ? 'You have an answer to read' : `You have ${unread} answers to read`}
+              title={unread === 1 ? '1 new answer' : `${unread} new answers`}
               onPress={() => goTo(unread === 1 && newest ? { name: 'item', id: newest } : { name: 'list' })} />
           </MakeListGroup>
         </View>
@@ -73,7 +73,7 @@ export function SendPage({ playing }: { playing: boolean }) {
             ) : (
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[6] }}>
                 <MakeText accessibilityLiveRegion="polite" style={[typeScale.body, { color: theme.text.secondary, textAlign: 'center' }]}>
-                  {taking ? 'Taking the picture…' : 'The picture didn’t work this time. Say what should change, and where.'}
+                  {taking ? 'Taking the picture…' : 'The picture didn’t work.'}
                 </MakeText>
               </View>
             )}
@@ -90,11 +90,11 @@ export function SendPage({ playing }: { playing: boolean }) {
             // The keyboard stays up until it's sent, so Send doesn't move from under the finger.
             {...({ onMouseDown: (event: { preventDefault: () => void }) => event.preventDefault() } as object)} />
           {keyboard ? null : (
-            <Pressable accessibilityRole="button" accessibilityLabel={waiting ? `Earlier feedback, ${waiting} waiting for you` : 'Earlier feedback'}
+            <Pressable accessibilityRole="button" accessibilityLabel={waiting ? `Earlier feedback, ${waiting} waiting` : 'Earlier feedback'}
               disabled={sending} onPress={() => goTo({ name: 'list' })}
               style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[2], minHeight: size.touch, opacity: pressed ? opacity.pressed : 1 })}>
               <MakeText style={[typeScale.callout, { flex: 1, color: theme.accent, fontWeight: '600' }]}>Earlier feedback</MakeText>
-              {waiting ? <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>{waiting} waiting for you</MakeText> : null}
+              {waiting ? <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>{waiting} waiting</MakeText> : null}
               <ChevronRight aria-hidden size={size.icon} color={theme.text.muted} />
             </Pressable>
           )}

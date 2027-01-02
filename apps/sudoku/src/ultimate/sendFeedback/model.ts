@@ -110,7 +110,7 @@ export function groupItems(items: readonly ListedItem[]): { title: string; items
   const groups: [title: string, belongs: (item: ListedItem) => boolean][] = [
     ['Question for you', (item) => item.status === 'question' && item.mine],
     ['Ready to try', (item) => item.status === 'testing'],
-    ['Waiting for an answer from them', (item) => item.status === 'question' && !item.mine],
+    ['Waiting for their answer', (item) => item.status === 'question' && !item.mine],
     ['Not done yet', (item) => item.status === 'new'],
     ['Waiting to go live', (item) => item.status === 'good'],
     ['Done', (item) => item.status === 'live' || item.status === 'closed'],

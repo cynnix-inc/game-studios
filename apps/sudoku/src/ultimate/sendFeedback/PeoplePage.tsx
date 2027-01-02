@@ -18,8 +18,8 @@ import { askFeedback } from './useFeedback';
 type Given = { id: string; name: string; key: string };
 
 const aboutPerson = (person: Person) => [
-  person.you ? 'You' : person.owner ? 'Sees everything, like you' : null,
-  person.opened_at ? (person.sent ? `${person.sent} sent` : 'Nothing sent yet') : 'Hasn’t opened the link yet',
+  person.you ? 'You' : person.owner ? 'Owner' : null,
+  person.opened_at ? `${person.sent} sent` : 'Link not opened',
 ].filter(Boolean).join(' · ');
 
 /** For the owner: who has Send feedback. Adding someone makes them a private link of their own. */
@@ -58,16 +58,16 @@ export function PeoplePage() {
   }, 'p_name' in who ? 'Someone already has that name.' : undefined);
 
   return (
-    <Page title="Who can send feedback">
+    <Page title="Feedback access">
       <View style={{ gap: LIST_GROUP_GAP }}>
-        <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>
-          Each of them has a private link, which puts the feedback button in their game. They see what they sent. You see what everyone sent.
-        </MakeText>
         {given ? <LinkCard key={given.key} given={given} onDone={() => setGiven(null)} /> : null}
         {problem ? <MakeNotice tone="error" title={problem} action={people ? undefined : <MakeButton title="Retry" variant="text" onPress={() => void act(async () => undefined)} />} /> : null}
         {people ? (
           <MakeListGroup>
-            {people.map((person) => (
+            {people.map((person) => person.owner && !person.you ? (
+              // Another owner looks after their own link.
+              <MakeListRow key={person.id} title={person.name} subtitle={aboutPerson(person)} chevron="none" />
+            ) : (
               <View key={person.id}>
                 <MakeListRow title={person.name} subtitle={aboutPerson(person)} chevron={open === person.id ? 'up' : 'down'}
                   {...({ 'aria-expanded': open === person.id } as object)} onPress={() => setOpen(open === person.id ? null : person.id)} />
@@ -81,14 +81,14 @@ export function PeoplePage() {
         ) : problem ? null : <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>Loading…</MakeText>}
         {people && !given ? (adding ? (
           <MakeCard style={{ padding: space[4], gap: space[3], borderRadius: radius.lg }}>
-            <Field label="Their name" autoFocus maxLength={40} autoCapitalize="words" autoComplete="off" editable={!busy} value={name}
+            <Field label="Name" autoFocus maxLength={40} autoCapitalize="words" autoComplete="off" editable={!busy} value={name}
               onChangeText={(next) => { setName(next); setProblem(null); }} onSubmitEditing={() => { if (name.trim()) void invite({ p_name: name }); }} />
-            <MakeButton title="Make their link" disabled={busy || !name.trim()} onPress={() => void invite({ p_name: name })}
+            <MakeButton title="Create link" disabled={busy || !name.trim()} onPress={() => void invite({ p_name: name })}
               leftIcon={<Link2 size={size.icon} color={theme.button.textOnPrimary} />} />
             <MakeButton title="Cancel" variant="text" disabled={busy} onPress={() => { setAdding(false); setName(''); }} />
           </MakeCard>
         ) : (
-          <MakeButton title="Add someone" onPress={() => { setAdding(true); setOpen(null); }} leftIcon={<UserPlus size={size.icon} color={theme.button.textOnPrimary} />} />
+          <MakeButton title="Add person" onPress={() => { setAdding(true); setOpen(null); }} leftIcon={<UserPlus size={size.icon} color={theme.button.textOnPrimary} />} />
         )) : null}
       </View>
     </Page>
@@ -98,24 +98,17 @@ export function PeoplePage() {
 function PersonActions({ person, busy, onLink, onRemove }: { person: Person; busy: boolean; onLink: () => void; onRemove: () => void }) {
   const { theme } = useMakeTheme();
   const [asking, setAsking] = React.useState(false);
-  const mayLink = !person.owner || person.you;
   return (
-    <View style={{ gap: space[3], paddingHorizontal: space[4], paddingBottom: space[4] }}>
-      <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
-        {asking ? `Their links stop working at once. What ${person.name} sent stays.`
-          : mayLink ? 'For another phone, or when the link got lost. The links they have keep working.' : 'Only they can make a new link for themselves.'}
-      </MakeText>
+    <View style={{ gap: space[3], paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: space[4] }}>
       {asking ? (
         <>
           <MakeButton title={`Remove ${person.name}`} variant="danger" disabled={busy} onPress={onRemove} />
-          <MakeButton title="Keep" variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
+          <MakeButton title="Cancel" variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
         </>
       ) : (
         <>
-          {mayLink ? (
-            <MakeButton title="Make a new link" variant="secondary" disabled={busy} onPress={onLink}
-              leftIcon={<Link2 size={size.icon} color={theme.text.primary} />} />
-          ) : null}
+          <MakeButton title="New link" variant="secondary" disabled={busy} onPress={onLink}
+            leftIcon={<Link2 size={size.icon} color={theme.text.primary} />} />
           {person.owner ? null : <MakeButton title="Remove" variant="text" disabled={busy} onPress={() => setAsking(true)} titleStyle={{ color: theme.danger.text }} />}
         </>
       )}
@@ -132,16 +125,13 @@ function LinkCard({ given, onDone }: { given: Given; onDone: () => void }) {
   const copy = async () => setCopied(await copyTextToClipboard(link, browserClipboardEnv()) ? 'yes' : 'blocked');
   return (
     <MakeCard style={{ padding: space[4], gap: space[3], borderRadius: radius.lg }}>
-      <MakeText accessibilityRole="header" style={[typeScale.title3, { color: theme.text.primary }]}>{`${given.name}’s private link is ready`}</MakeText>
-      <MakeText style={[typeScale.body, { color: theme.text.primary }]}>
-        {`Send it to ${given.name} only: whoever opens it can send feedback as ${given.name}. They open it on the phone they play on. It won’t be shown again.`}
-      </MakeText>
+      <MakeText accessibilityRole="header" style={[typeScale.title3, { color: theme.text.primary }]}>{`${given.name}’s private link`}</MakeText>
       {canShare ? (
-        <MakeButton title="Share the link" leftIcon={<Share2 size={size.icon} color={theme.button.textOnPrimary} />}
+        <MakeButton title="Share" leftIcon={<Share2 size={size.icon} color={theme.button.textOnPrimary} />}
           // Closing the phone's share window isn't a mistake.
           onPress={() => { navigator.share({ title: 'Ultimate Sudoku', text: 'Your private link to send feedback on Ultimate Sudoku', url: link }).catch(() => undefined); }} />
       ) : null}
-      <MakeButton title={copied === 'yes' ? 'Link copied' : 'Copy the link'} variant={canShare ? 'secondary' : 'primary'} onPress={() => void copy()}
+      <MakeButton title={copied === 'yes' ? 'Link copied' : 'Copy link'} variant={canShare ? 'secondary' : 'primary'} onPress={() => void copy()}
         leftIcon={React.createElement(copied === 'yes' ? Check : Copy, { size: size.icon, color: canShare ? theme.text.primary : theme.button.textOnPrimary })} />
       {copied === 'blocked' ? <MakeText selectable style={[typeScale.callout, { color: theme.text.primary }]}>{link}</MakeText> : null}
       <MakeButton title="Done" variant="text" onPress={onDone} />

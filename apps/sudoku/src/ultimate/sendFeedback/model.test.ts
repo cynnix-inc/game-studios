@@ -92,7 +92,7 @@ describe('the list', () => {
     const all = [item(1, 'closed'), item(2, 'live'), item(3, 'good'), item(4, 'new'), item(5, 'question', false), item(6, 'testing', false), item(7, 'question')];
     const groups = groupItems(all);
     expect(groups.map((group) => [group.title, group.items.map(({ id }) => id)])).toEqual([
-      ['Question for you', [7]], ['Ready to try', [6]], ['Waiting for an answer from them', [5]], ['Not done yet', [4]],
+      ['Question for you', [7]], ['Ready to try', [6]], ['Waiting for their answer', [5]], ['Not done yet', [4]],
       ['Waiting to go live', [3]], ['Done', [1, 2]],
     ]);
   });

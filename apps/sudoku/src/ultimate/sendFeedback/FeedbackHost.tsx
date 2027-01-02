@@ -150,8 +150,7 @@ function DiscardQuestion({ onKeep }: { onKeep: () => void }) {
     }}>
       <MakeCard style={{ width: '100%', maxWidth: size.dialog, padding: space[6], gap: space[3], borderRadius: radius.xl }}>
         <MakeText accessibilityRole="header" style={typeScale.title3}>Discard this feedback?</MakeText>
-        <MakeText tone="secondary">It hasn’t been sent yet.</MakeText>
-        <MakeButton title="Keep it" onPress={onKeep} />
+        <MakeButton title="Cancel" onPress={onKeep} />
         <MakeButton title="Discard" variant="danger" onPress={closeFeedback} />
       </MakeCard>
     </View>
@@ -172,15 +171,12 @@ function SentPage() {
         <Check aria-hidden size={size.iconLg + space[2]} color={theme.button.textOnPrimary} strokeWidth={3} />
       </View>
       <MakeText accessibilityRole="header" style={[typeScale.title2, { color: theme.text.primary }]}>Feedback sent</MakeText>
-      <MakeText style={[typeScale.body, { color: theme.text.secondary, textAlign: 'center', maxWidth: 320 }]}>
-        When there’s an answer, the feedback button shows a number.
-      </MakeText>
       <MakeButton title="Done" variant="secondary" onPress={closeFeedback} />
     </View>
   );
 }
 
-/** What a private link opens: whether it works here, and how to send feedback. */
+/** What a private link opens: whether it works here, and which button to look for. */
 function WelcomePage() {
   const { theme } = useMakeTheme();
   const link = useFeedback((s) => s.link);
@@ -191,8 +187,8 @@ function WelcomePage() {
       <Page title="Send feedback">
         <View style={{ gap: space[4] }}>
           <MakeText accessibilityLiveRegion="polite" style={body}>
-            {link?.state === 'checking' ? 'Checking your link…'
-              : link?.state === 'offline' ? 'Your link couldn’t be checked. Look at your connection, then try again.'
+            {link?.state === 'checking' ? 'Checking…'
+              : link?.state === 'offline' ? 'Your link couldn’t be checked.'
                 : 'This link doesn’t work any more. Ask for a new one.'}
           </MakeText>
           {link?.state === 'offline' ? <MakeButton title="Try again" onPress={() => void acceptLink(link.key)} />
@@ -206,7 +202,6 @@ function WelcomePage() {
   return (
     <Page title={`Hi ${access.name}`}>
       <View style={{ gap: space[5] }}>
-        <MakeText style={body}>You can now say what should change in Ultimate Sudoku.</MakeText>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[4] }}>
           <View style={{
             width: size.touch, height: size.touch, borderRadius: radius.full, borderWidth: 1, borderColor: theme.control.border,
@@ -214,16 +209,11 @@ function WelcomePage() {
           }}>
             <FeedbackIcon aria-hidden color={theme.accent} />
           </View>
-          <MakeText style={[body, { flex: 1 }]}>Tap this button, at the top of every screen, when you see something.</MakeText>
+          <View style={{ flex: 1 }}>
+            <MakeText style={body}>Send feedback from any screen</MakeText>
+            {inSafari ? <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>Only in this browser, not from your Home Screen</MakeText> : null}
+          </View>
         </View>
-        <MakeText style={body}>It takes a picture of the screen for you. Circle what you mean, say what should change, and send it.</MakeText>
-        <MakeText style={body}>When there’s an answer, the button shows a number.</MakeText>
-        {access.owner ? <MakeText style={body}>You pick who else can send feedback: in Settings, under Help and account.</MakeText> : null}
-        {inSafari ? (
-          <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
-            On an iPhone this works here in Safari. The icon on your Home Screen doesn’t have the button.
-          </MakeText>
-        ) : null}
         <MakeButton title="Got it" size="lg" onPress={goBack} />
       </View>
     </Page>

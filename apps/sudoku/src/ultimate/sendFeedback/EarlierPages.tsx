@@ -41,7 +41,7 @@ export function ListPage() {
       <View style={{ gap: LIST_GROUP_GAP }}>
         {!items || trouble ? <Waiting trouble={trouble} onRetry={load} /> : null}
         {items && !items.length ? (
-          <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>Nothing has been sent yet.</MakeText>
+          <MakeText style={[typeScale.body, { color: theme.text.secondary }]}>Nothing yet</MakeText>
         ) : null}
         {groupItems(items ?? []).map((group) => (
           <MakeListGroup key={group.title} label={group.title} labelSize="headline">
@@ -61,7 +61,7 @@ export function ListPage() {
         ))}
         {owner ? (
           <MakeListGroup>
-            <MakeListRow icon={Users} title="Who can send feedback" onPress={() => goTo({ name: 'people' })} />
+            <MakeListRow icon={Users} title="Feedback access" onPress={() => goTo({ name: 'people' })} />
           </MakeListGroup>
         ) : null}
       </View>
@@ -70,15 +70,11 @@ export function ListPage() {
 }
 
 const SAID: Record<Reply['kind'], string> = {
-  question: 'Question', testing: 'Ready to try', closed: 'Answer', live: 'In the live game', note: 'Note, for the owner only',
+  question: 'Question', testing: 'Ready to try', closed: 'Answer', live: 'In the live game', note: 'Private note',
   good: 'Looks good', not_yet: 'Not yet', answer: 'Answer',
 };
-const STANDS: Record<Item['status'], string | null> = {
-  new: 'Not done yet. When there’s an answer, the feedback button shows a number.',
-  good: 'Looks good. It waits to go live now.',
-  live: 'Done. It’s in the live game.',
-  question: null, testing: null, closed: null,
-};
+/** Where it stands, when the last thing said doesn't tell. */
+const STANDS: Partial<Record<Item['status'], string>> = { new: 'Not done yet', good: 'Waiting to go live' };
 
 /** One item: the picture, what was said, and the answer with what can be said back. */
 export function ItemPage({ id }: { id: number }) {
@@ -99,8 +95,7 @@ export function ItemPage({ id }: { id: number }) {
 
   if (!item) return <Page title="Feedback"><Waiting trouble={trouble} onRetry={() => void load()} /></Page>;
   const { current, before } = splitReplies(item);
-  // The number is for whoever sent it. The owner looking at someone else's doesn't get one.
-  const stands = item.status === 'new' && !item.mine ? 'Not done yet.' : STANDS[item.status];
+  const stands = STANDS[item.status];
   return (
     <Page title={item.mine ? 'Your feedback' : `From ${item.by}`}>
       <View style={{ gap: space[4] }}>
@@ -114,7 +109,7 @@ export function ItemPage({ id }: { id: number }) {
         <View style={{ gap: space[1] }}>
           <MakeText style={[typeScale.headline, { color: theme.text.primary }]}>{item.words || 'Circled on the picture'}</MakeText>
           <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
-            {`${item.mine ? 'You' : item.by} sent this on ${shortDate(item.created_at)} · ${item.place}`}
+            {`${shortDate(item.created_at)} · ${item.place}`}
           </MakeText>
         </View>
         {before.map((reply, i) => (
@@ -162,11 +157,11 @@ function Answer({ item, reply, onSaid }: { item: Item; reply: Reply; onSaid: () 
   return (
     <MakeCard style={{ padding: space[4], gap: space[3], borderRadius: radius.lg }}>
       <MakeText accessibilityRole="header" style={[typeScale.title3, { color: theme.text.primary }]}>
-        {question ? 'A question for you' : item.status === 'testing' ? 'Ready to try' : 'Answer'}
+        {question ? 'Question' : item.status === 'testing' ? 'Ready to try' : 'Answer'}
       </MakeText>
       <MakeText style={[typeScale.body, { color: theme.text.primary }]}>{reply.words}</MakeText>
       {elsewhere ? (
-        <MakeButton title="Open the test site" variant="secondary" onPress={() => window.open(elsewhere, '_blank', 'noopener')}
+        <MakeButton title="Open test site" variant="secondary" onPress={() => window.open(elsewhere, '_blank', 'noopener')}
           leftIcon={<ExternalLink size={size.icon} color={theme.text.primary} />} />
       ) : null}
       {trouble ? <MakeNotice tone="error" title={TROUBLE[trouble]} /> : null}

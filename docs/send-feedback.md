@@ -7,7 +7,7 @@ Nobody else sees a trace of it: without a private link nothing shows, nothing ex
 ## Private links
 
 - A link is `https://<site>/#feedback=<key>`. The part after `#` never reaches a server. A script in the page's head (`takeLink.ts`) takes it out of the address before the router runs. The key stays on that device. The database keeps only its SHA-256.
-- The owner adds and removes people in the game: Settings, Help and account, Who can send feedback. Each link is shown once. Removing someone stops their links at once.
+- The owner adds and removes people in the game: Settings, Help and account, Feedback access. Each link is shown once. Removing someone stops their links at once.
 - An iPhone keeps a Home Screen icon apart from Safari, so a link opened in Safari doesn't work in the icon.
 
 ## Database

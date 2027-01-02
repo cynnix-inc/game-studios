@@ -12,9 +12,9 @@ import { goBack, useFeedback } from './useFeedback';
 
 export const TROUBLE: Record<Trouble, string> = {
   noAccess: 'Your private link doesn’t work any more. Ask for a new one.',
-  changed: 'This changed since you opened it. Go back and have another look.',
-  tooMany: 'That’s a lot for one day. Try again tomorrow.',
-  offline: 'No connection. Check it, then try again.',
+  changed: 'This has changed. Go back and open it again.',
+  tooMany: 'Daily limit reached. Try again tomorrow.',
+  offline: 'No connection. Try again.',
   failed: 'That didn’t work. Try again.',
 };
 

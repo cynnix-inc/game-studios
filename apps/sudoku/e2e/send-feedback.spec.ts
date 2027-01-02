@@ -183,7 +183,7 @@ test('what could not be sent is still there, and sending again is the same one',
   await expect(page.getByTestId('feedback-ink')).toBeVisible();
   await page.getByLabel('What should change?').fill('Brighter stars');
   await inFeedback(page, 'Send').click();
-  await expect(page.getByText('It couldn’t be sent. Nothing is lost: tap Send to try again.')).toBeVisible();
+  await expect(page.getByText('Not sent. Try again.')).toBeVisible();
   await inFeedback(page, 'Send').click();
   await expect(page.getByTestId('feedback-sent')).toBeVisible();
   expect(server.sent.map(({ p_words }) => p_words)).toEqual(['Brighter stars', 'Brighter stars']);
@@ -196,7 +196,7 @@ test('an answer puts a number on the button, and can be answered back', async ({
   await openLink(page);
   await expect(page.getByTestId('feedback-unread')).toHaveText('1');
   await button(page, 'Send feedback, 1 answer to read').click();
-  await button(page, /^You have an answer to read/).click();
+  await button(page, '1 new answer').click();
   await expect(page.getByText('They are bigger now.')).toBeVisible();
   await expect(page.getByTestId('feedback-unread')).toHaveCount(0);
 
@@ -204,7 +204,7 @@ test('an answer puts a number on the button, and can be answered back', async ({
   await page.getByLabel('What’s still not right?').fill('Still small on my phone');
   await inFeedback(page, 'Send').click();
   await expect(page.getByText('Still small on my phone')).toBeVisible();
-  await expect(page.getByText(/^Not done yet\./)).toBeVisible();
+  await expect(page.getByText('Not done yet')).toBeVisible();
 
   server.items[0]!.status = 'testing';
   server.items[0]!.replies.push({ kind: 'testing', words: 'And now on phones too.', mine: false });
@@ -212,7 +212,7 @@ test('an answer puts a number on the button, and can be answered back', async ({
   await inFeedback(page, /^Earlier feedback/).click();
   await inFeedback(page, /^Bigger notes/).click();
   await inFeedback(page, 'Looks good').click();
-  await expect(page.getByText('Looks good. It waits to go live now.')).toBeVisible();
+  await expect(page.getByText('Waiting to go live')).toBeVisible();
   expect(server.items[0]!.replies.map(({ kind }) => kind)).toEqual(['testing', 'not_yet', 'testing', 'good']);
 });
 
@@ -224,12 +224,12 @@ test('the owner gives somebody a private link, and takes it away again', async (
   });
   await openLink(page, OWNER_KEY);
   await button(page, 'Settings').click();
-  await button(page, /^Who can send feedback/).click();
-  await button(page, 'Add someone').click();
-  await page.getByLabel('Their name').fill('Sam');
-  await button(page, 'Make their link').click();
-  await expect(page.getByText('Sam’s private link is ready')).toBeVisible();
-  await button(page, 'Copy the link').click();
+  await button(page, 'Feedback access').click();
+  await button(page, 'Add person').click();
+  await page.getByLabel('Name', { exact: true }).fill('Sam');
+  await button(page, 'Create link').click();
+  await expect(page.getByText('Sam’s private link')).toBeVisible();
+  await button(page, 'Copy link').click();
   await expect(button(page, 'Link copied')).toBeVisible();
   expect(await page.title()).toBe(new URL(page.url()).origin + '/#feedback=' + KEY);
   await button(page, 'Done').click();
@@ -246,7 +246,7 @@ test('other players do not get the owner’s screen, and a link that was taken a
   await openLink(page);
   await button(page, 'Settings').click();
   await expect(button(page, /^How to play/)).toBeVisible();
-  await expect(page.getByText('Who can send feedback')).toHaveCount(0);
+  await expect(page.getByText('Feedback access')).toHaveCount(0);
   server.refuse = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(feedbackButton(page)).toHaveCount(0);
@@ -274,18 +274,18 @@ test('with a keyboard: Tab stays inside, Escape goes back a step, and unsent wor
   expect(reached).not.toContain('something behind it');
   await page.getByLabel('What should change?').fill('Say more about notes');
   await inFeedback(page, 'Earlier feedback').click();
-  await expect(page.getByText('Nothing has been sent yet.')).toBeVisible();
+  await expect(page.getByText('Nothing yet')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByLabel('What should change?')).toHaveValue('Say more about notes');
   await page.keyboard.press('Escape');
   await expect(page.getByText('Discard this feedback?')).toBeVisible();
   // The question has the keyboard, not the words behind it.
-  await expect(button(page, 'Keep it')).toBeFocused();
+  await expect(inFeedback(page, 'Cancel')).toBeFocused();
   await page.keyboard.type('x');
   await page.keyboard.press('Tab');
   await expect(button(page, 'Discard')).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(button(page, 'Keep it')).toBeFocused();
+  await expect(inFeedback(page, 'Cancel')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByText('Discard this feedback?')).toHaveCount(0);
   await expect(page.getByLabel('What should change?')).toHaveValue('Say more about notes');

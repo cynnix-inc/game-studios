@@ -202,7 +202,7 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
                   onPress={onAccount} />
               ) : null}
               {feedbackOwner ? (
-                <MakeListRow icon={Users} title="Who can send feedback" subtitle="Add or remove players" chevron="right"
+                <MakeListRow icon={Users} title="Feedback access" chevron="right"
                   onPress={() => goTo({ name: 'people' })} />
               ) : null}
             </MakeListGroup>
