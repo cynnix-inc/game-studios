@@ -46,33 +46,12 @@ describe('Settings screen: mistake display option model (inline option cards)', 
     expect(MISTAKE_DISPLAY_DEFAULT).toBe('collision');
   });
 
-  test('labels and descriptions are the approved honest copy', () => {
+  test('labels are the approved names', () => {
     expect(MISTAKE_DISPLAY_OPTIONS).toEqual([
-      {
-        value: 'finished',
-        label: 'Only when finished',
-        description: 'No checking while you play.',
-        isDefault: false,
-      },
-      {
-        value: 'collision',
-        label: 'Show conflicts',
-        description: 'Duplicates you could spot yourself are marked.',
-        isDefault: true,
-      },
-      {
-        value: 'full',
-        label: 'Show wrong entries',
-        description: "Anything that doesn't match the solution stays marked.",
-        isDefault: false,
-      },
+      { value: 'finished', label: 'Only when finished', isDefault: false },
+      { value: 'collision', label: 'Show conflicts', isDefault: true },
+      { value: 'full', label: 'Show wrong entries', isDefault: false },
     ]);
-  });
-
-  test('descriptions are one line each', () => {
-    for (const opt of MISTAKE_DISPLAY_OPTIONS) {
-      expect(opt.description).not.toContain('\n');
-    }
   });
 
   test('every option value round-trips through the settings model', () => {

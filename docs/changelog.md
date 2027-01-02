@@ -4,6 +4,10 @@ Dates are Eastern. The numbers start with version 2.
 
 <!-- Finished changes that aren't live go at the top: under "## Not on the test site yet" until they're on the test site, then under "## X.Y.Z - On the test site, not live yet". Everything that goes live together has one heading. Show a heading only while it has entries. When the version goes live, its heading becomes "## X.Y.Z - YYYY-MM-DD". -->
 
+## 2.1.5 - 2027-01-02
+
+- **Less to read.** In **Settings** and **Sign in**, the lines that explained what each button does are gone.
+
 ## 2.1.4 - 2027-01-01
 
 ### For the players who can send feedback
