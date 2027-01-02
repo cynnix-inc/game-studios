@@ -243,10 +243,10 @@ export function UltimateAuthModal({
               Check your email
             </MakeText>
             <MakeText style={[typeScale.body, { color: makeTheme.text.secondary, textAlign: 'center' }]}>
-              Look for a sign-in link at <MakeText style={{ fontWeight: '600', color: makeTheme.text.primary }}>{email.trim()}</MakeText>
+              We sent a link to <MakeText style={{ fontWeight: '600', color: makeTheme.text.primary }}>{email.trim()}</MakeText>. Open it on this device.
             </MakeText>
             <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary, textAlign: 'center' }]}>
-              Open the link on this device. If it doesn’t arrive, check spam or try Google.
+              Not there? Check spam.
             </MakeText>
           </View>
 
@@ -278,7 +278,7 @@ export function UltimateAuthModal({
         ) : null}
 
         <MakeText style={[typeScale.body, { color: makeTheme.text.secondary }]}>
-          Keep progress across devices. Eligible Daily scores appear in Rankings under your public player name.
+          Your name shows in Rankings.
         </MakeText>
 
         {/* Way one: Google. Google's own light button, the same in every theme. */}
@@ -302,11 +302,11 @@ export function UltimateAuthModal({
         {/* Divider: a line either side of a centred label */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
           <View style={{ flex: 1, height: 1, backgroundColor: makeTheme.control.border }} />
-          <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>or use email</MakeText>
+          <MakeText style={[typeScale.callout, { color: makeTheme.text.secondary }]}>or</MakeText>
           <View style={{ flex: 1, height: 1, backgroundColor: makeTheme.control.border }} />
         </View>
 
-        {/* Way two: an email link. The label is always visible; the help line says why there is no password. */}
+        {/* Way two: an email link. */}
         <View style={{ gap: space[4] }}>
           <View style={{ gap: space[2] }}>
             <MakeText style={[typeScale.body, { color: makeTheme.text.primary, fontWeight: '600' }]}>
@@ -323,8 +323,6 @@ export function UltimateAuthModal({
               onFocus={() => setEmailFocused(true)}
               onBlur={() => setEmailFocused(false)}
               onSubmitEditing={() => void sendMagicLink()}
-              placeholder="Enter your email address"
-              placeholderTextColor={makeTheme.input.placeholder}
               keyboardType="email-address"
               autoCapitalize="none"
               autoComplete="email"
@@ -351,9 +349,6 @@ export function UltimateAuthModal({
                   : null,
               ]}
             />
-            <MakeText style={[typeScale.footnote, { color: makeTheme.text.secondary }]}>
-              We’ll email a link to sign you in. No password needed.
-            </MakeText>
           </View>
 
           <MakeButton

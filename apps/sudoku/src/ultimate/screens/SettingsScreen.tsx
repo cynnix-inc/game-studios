@@ -98,18 +98,18 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
     if (value && key === 'hapticsEnabled') vibrateDigitPlaced();
   };
 
-  /** A row that opens in place (down chevron, up while open). Only one is open at a time. */
-  function expander(id: SectionId, icon: typeof Gamepad2, title: string, subtitle: string, body: React.ReactNode) {
+  /** A row that opens in place (down chevron, up while open). Only one is open at a time. `state` is what it's set to now. */
+  function expander(id: SectionId, icon: typeof Gamepad2, title: string, state: string | undefined, body: React.ReactNode) {
     const expanded = section === id;
     return (
       <View>
         <MakeListRow
           icon={icon}
           title={title}
-          subtitle={subtitle}
+          subtitle={state}
           chevron={expanded ? 'up' : 'down'}
           accessibilityLabel={title}
-          accessibilityHint={subtitle}
+          accessibilityHint={state}
           accessibilityState={{ expanded }}
           {...(Platform.OS === 'web' ? ({ 'aria-expanded': expanded } as unknown as object) : null)}
           onPress={() => setSection(expanded ? null : id)}
@@ -129,7 +129,7 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
         {header}
         <View style={{ gap: LIST_GROUP_GAP, marginTop: space[4] }}>
           <MakeListGroup label="Play" labelSize="title3">
-            {expander('gameplay', Gamepad2, 'Gameplay', 'Hints, mistakes, lives and Zen mode', (
+            {expander('gameplay', Gamepad2, 'Gameplay', undefined, (
               <SettingsSection>
                 <ChoiceRow title="Hint mode" value={gameplay.hintMode}
                   options={HINT_MODE_OPTIONS.map((o) => ({ ...o, description: HINT_MODE_HELP[o.value] }))}
@@ -142,16 +142,13 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
                   detail={toggles.zenMode ? 'Zen mode overrides this limit in Free Play.' : undefined}
                   min={0} max={11} step={1} value={gameplay.livesLimit}
                   onChange={(livesLimit) => updateLocalSettings(setGameplaySettings(settings, { livesLimit }, stamp()))} />
-                <ToggleRow title="Auto candidates" detail="Show possible digits in empty squares."
-                  value={toggles.autoCandidates} onChange={toggle('autoCandidates')} />
-                <ToggleRow title="Auto-advance" detail="Move to the next empty square after an entry."
-                  value={toggles.autoAdvance} onChange={toggle('autoAdvance')} />
+                <ToggleRow title="Auto candidates" value={toggles.autoCandidates} onChange={toggle('autoCandidates')} />
+                <ToggleRow title="Auto-advance" value={toggles.autoAdvance} onChange={toggle('autoAdvance')} />
               </SettingsSection>
             ))}
             <MakeListRow
               icon={Grid3x3}
               title="Customize grid"
-              subtitle="Board size, digits, notes and highlights"
               chevron="right"
               accessibilityLabel="Customize grid"
               accessibilityHint="Opens the grid editor with a live preview"
@@ -160,16 +157,14 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
           </MakeListGroup>
 
           <MakeListGroup label="Look and sound" labelSize="title3">
-            {expander('scenes', Picture, 'Home scenes', 'Preview, pin or rotate scenes', (
+            {expander('scenes', Picture, 'Home scenes', undefined, (
               <View style={{ padding: space[4], borderTopWidth: 1, borderTopColor: theme.card.border }}><HomeScenes /></View>
             ))}
-            {expander('theme', Palette, 'Theme and keypad', themeLabel + ' theme · Keypad layout and counts', (
+            {expander('theme', Palette, 'Theme and keypad', themeLabel + ' theme', (
               <SettingsSection>
                 <ChoiceRow title="Theme" options={themes} value={themeType} onChange={setThemeType} />
-                <ToggleRow title="Single-row keypad" detail="Off uses two rows on short phones and three elsewhere."
-                  value={toggles.compactKeypad} onChange={toggle('compactKeypad')} />
-                <ToggleRow title="Show remaining counts" detail="Show how many of each digit are left."
-                  value={toggles.showDigitCounts} onChange={toggle('showDigitCounts')} />
+                <ToggleRow title="Single-row keypad" value={toggles.compactKeypad} onChange={toggle('compactKeypad')} />
+                <ToggleRow title="Show remaining counts" value={toggles.showDigitCounts} onChange={toggle('showDigitCounts')} />
               </SettingsSection>
             ))}
             {soundSummary ? expander('sound', Volume2, 'Sound and haptics', soundSummary, (
@@ -182,8 +177,7 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
                     step={AUDIO_LIMITS.volume.step}
                     onChange={(soundVolume) => updateLocalSettings(setAudioSettings(settings, { soundVolume }, stamp()))} />
                 ) : null}
-                {haptics ? <ToggleRow title="Haptics" detail="Vibrate gently on entry."
-                  value={toggles.hapticsEnabled} onChange={toggle('hapticsEnabled')} /> : null}
+                {haptics ? <ToggleRow title="Haptics" value={toggles.hapticsEnabled} onChange={toggle('hapticsEnabled')} /> : null}
               </SettingsSection>
             )) : null}
           </MakeListGroup>
@@ -191,12 +185,11 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
           {onGuide || onAccount || feedbackOwner ? (
             <MakeListGroup label="Help and account" labelSize="title3">
               {onGuide ? (
-                <MakeListRow icon={BookOpen} title="How to play" subtitle="Learn the rules and try a puzzle" chevron="right"
+                <MakeListRow icon={BookOpen} title="How to play" chevron="right"
                   accessibilityLabel="How to play" accessibilityHint="Opens the guide" onPress={onGuide} />
               ) : null}
               {onAccount ? (
                 <MakeListRow icon={User} title="Account" chevron="right"
-                  subtitle={guest ? 'Sign in to sync settings' : 'Your profile, name and sign out'}
                   accessibilityLabel="Account"
                   accessibilityHint={guest ? 'You will be asked to sign in to sync your settings' : 'Opens your profile'}
                   onPress={onAccount} />
