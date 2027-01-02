@@ -21,7 +21,7 @@ import { startFeedback } from '../src/ultimate/sendFeedback/useFeedback';
 // Web only, and a no-op during static export (no `window`). Runs at module scope
 // because `beforeinstallprompt` can fire before React has mounted anything.
 startPwaWebRuntime();
-// Only does something when a private feedback link was opened.
+// Send feedback, for the players who have it (by email or a private link). Nothing for anyone else.
 startFeedback();
 
 function readMinLoadingMs(): number {

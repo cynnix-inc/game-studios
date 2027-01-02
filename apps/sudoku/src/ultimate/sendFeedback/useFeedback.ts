@@ -1,14 +1,18 @@
 import { create } from 'zustand';
 
+import { activeAccountId, onAccountChanged } from '../../services/accountScope';
+import { getStoredAccessSession } from '../../services/auth';
 import { feedbackCall, FeedbackError, troubleOf, type Trouble } from './api';
 import { keyInHash, siteOf, type Line, type ListedItem } from './model';
 import { composePicture, takePicture, type Picture } from './picture';
 
 /**
- * Who has Send feedback on this device, and what of it is open. Without a private link there is no
- * access, nothing is asked of the server, and no screen shows a trace of it.
+ * Who has Send feedback here: whoever this device was given a private link for, or else whoever is
+ * signed in, when the owner added their email. Without access no screen shows a trace of it. For a
+ * guest the server is never asked.
  */
-export type Access = { key: string; name: string; owner: boolean };
+type Who = { key: string; account?: undefined } | { account: string; key?: undefined };
+export type Access = Who & { name: string; owner: boolean };
 
 export type FeedbackPage =
   | { name: 'welcome' | 'send' | 'sent' | 'list' | 'people' }
@@ -45,10 +49,9 @@ const STORED = 'us3.feedback.v1';
 function readAccess(): Access | null {
   if (typeof window === 'undefined') return null;
   try {
-    const saved = JSON.parse(window.localStorage.getItem(STORED) ?? 'null') as Partial<Access> | null;
-    return saved && typeof saved.key === 'string' && typeof saved.name === 'string'
-      ? { key: saved.key, name: saved.name, owner: saved.owner === true }
-      : null;
+    const { key, account, name, owner } = (JSON.parse(window.localStorage.getItem(STORED) ?? 'null') ?? {}) as Record<string, unknown>;
+    const who = typeof key === 'string' ? { key } : typeof account === 'string' ? { account } : null;
+    return who && typeof name === 'string' ? { ...who, name, owner: owner === true } : null;
   } catch {
     return null;
   }
@@ -66,19 +69,37 @@ function writeAccess(access: Access | null): void {
 const CLOSED = { trail: [], draft: null, sending: false, link: null } as const;
 const NOTHING_KNOWN = { unread: 0, newest: null, waiting: 0, items: null } as const;
 
-export const useFeedback = create<FeedbackState>(() => ({ access: readAccess(), ...NOTHING_KNOWN, ...CLOSED }));
+/** What came with an account waits until it's clear who is signed in (followAccount). */
+const atStart = (): Access | null => {
+  const saved = readAccess();
+  return saved?.key === undefined ? null : saved;
+};
+
+export const useFeedback = create<FeedbackState>(() => ({ access: atStart(), ...NOTHING_KNOWN, ...CLOSED }));
 const { getState: get, setState: set } = useFeedback;
 
-// ---- The private link ----
-
-type Hello = { name: string; owner: boolean; unread: number; newest: number | null; waiting: number };
-
-async function hello(key: string): Promise<void> {
-  const { name, owner, ...news } = await feedbackCall<Hello>('hello', { p_key: key });
-  const access = { key, name, owner };
-  writeAccess(access);
-  set({ access, items: null, unread: news.unread, newest: news.newest, waiting: news.waiting });
+async function call<T>(who: Who, name: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
+  if (who.key !== undefined) return feedbackCall<T>(name, { ...args, p_key: who.key }, timeoutMs);
+  const session = await getStoredAccessSession();
+  // It can't be read right now, or it's somebody else's already.
+  if (!session || session.userId !== who.account) throw new FeedbackError('failed');
+  return feedbackCall<T>(name, { ...args, p_key: null }, timeoutMs, session.token);
 }
+
+type Hello = { name: string; owner: boolean; first: boolean; unread: number; newest: number | null; waiting: number };
+
+function give(who: Who, { name, owner, unread, newest, waiting }: Hello): void {
+  const access = { ...who, name, owner };
+  writeAccess(access);
+  set({ access, items: null, unread, newest, waiting });
+}
+
+function forget(): void {
+  writeAccess(null);
+  set({ access: null, ...NOTHING_KNOWN });
+}
+
+// ---- The private link ----
 
 /** The link this device was given: checks it, and remembers it when it's good. */
 export async function acceptLink(key: string): Promise<void> {
@@ -88,15 +109,51 @@ export async function acceptLink(key: string): Promise<void> {
     trail: trail.some((page) => page.name === 'welcome') ? trail : [...trail, { name: 'welcome' }],
   });
   try {
-    await hello(key);
+    give({ key }, await call<Hello>({ key }, 'hello'));
     set({ link: null });
   } catch (error) {
     set({ link: { key, state: troubleOf(error) === 'noAccess' ? 'noAccess' : 'offline' } });
   }
 }
 
+// ---- The account ----
+
+const ASK_AGAIN_MS = 5 * 60_000;
+let asked = { account: '', at: 0 };
+
+/** Did the owner add whoever is signed in? */
+async function askForAccount(): Promise<void> {
+  const account = activeAccountId();
+  if (!account || get().access || (asked.account === account && Date.now() - asked.at < ASK_AGAIN_MS)) return;
+  asked = { account, at: Date.now() };
+  try {
+    const said = await call<Hello>({ account }, 'hello');
+    if (get().access || activeAccountId() !== account) return;
+    give({ account }, said);
+    if (said.first && !get().trail.length) set({ trail: [{ name: 'welcome' }] });
+  } catch (error) {
+    // Not on the list is an answer. Anything else: it asks again the next time they come back.
+    if (troubleOf(error) !== 'noAccess') asked = { account: '', at: 0 };
+  }
+}
+
+/** Somebody signed in or out. What came with an account goes with it. A private link stays. */
+function followAccount(): void {
+  const { access } = get();
+  if (access?.key !== undefined) return;
+  const account = activeAccountId();
+  const saved = readAccess();
+  if (account && saved?.account === account) return set({ access: saved });
+  if (saved?.account !== undefined) writeAccess(null);
+  if (access) set({ access: null, ...NOTHING_KNOWN, ...CLOSED });
+  void askForAccount();
+}
+
 let started = false;
-/** Takes the private link this page was opened with (takeLink.ts), and any that's opened while it's up. */
+/**
+ * Takes the private link this page was opened with (takeLink.ts), and any that's opened while it's up.
+ * For a player who is signed in, it asks when the game opens and when they come back to it.
+ */
 export function startFeedback(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
@@ -108,19 +165,19 @@ export function startFeedback(): void {
   };
   take();
   window.addEventListener('feedbacklink', take);
+  onAccountChanged(followAccount);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void askForAccount(); });
 }
 
-/** Anything asked with this device's key. Once the key is refused, this device forgets it. */
+/** Anything asked with the access this device has. Once that is refused, the device forgets it. */
 export async function askFeedback<T>(name: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
   const { access } = get();
   if (!access) throw new FeedbackError('noAccess');
   try {
-    return await feedbackCall<T>(name, { ...args, p_key: access.key }, timeoutMs);
+    return await call<T>(access, name, args, timeoutMs);
   } catch (error) {
-    if (troubleOf(error) === 'noAccess' && get().access?.key === access.key) {
-      writeAccess(null);
-      set({ access: null, ...NOTHING_KNOWN });
-    }
+    const now = get().access;
+    if (troubleOf(error) === 'noAccess' && now?.key === access.key && now?.account === access.account) forget();
     throw error;
   }
 }
@@ -132,7 +189,7 @@ export async function checkAnswers(): Promise<void> {
     const { unread, newest, waiting } = await askFeedback<Hello>('hello');
     set({ unread, newest, waiting });
   } catch {
-    // Offline, or the link was taken away (askFeedback has dealt with that).
+    // Offline, or it was taken away (askFeedback has dealt with that).
   }
 }
 
