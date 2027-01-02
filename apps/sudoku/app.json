@@ -3,7 +3,7 @@
     "name": "Ultimate Sudoku",
     "slug": "sudoku",
     "scheme": "sudoku",
-    "version": "0.0.3",
+    "version": "2.1.5",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "platforms": [
