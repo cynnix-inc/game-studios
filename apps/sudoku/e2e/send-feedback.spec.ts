@@ -13,15 +13,19 @@ type Item = { id: number; status: string; words: string; place: string; unread: 
 type Sent = { p_ref: string; p_site: string; p_place: string; p_words: string; p_details: Record<string, unknown>; p_picture: { jpeg: string; small: string; mark: number[] | null } };
 
 /**
- * Stands in for the database functions of 0008_sudoku_feedback.sql, as far as the app can tell. The
- * functions themselves are tested in supabase/tests/sudoku_feedback.sql.
+ * Stands in for the database functions (supabase/migrations/0008 and 0009), as far as the app can tell.
+ * The functions themselves are tested in supabase/tests/sudoku_feedback.sql.
  */
 async function serveFeedback(page: Page) {
   const server = {
     items: [] as Item[],
-    people: [{ id: 'a', name: 'Robin', owner: true, you: true }, { id: 'b', name: 'Alex', owner: false, you: false }],
+    people: [{ id: 'a', name: 'Robin', email: null as string | null, owner: true, you: true }, { id: 'b', name: 'Alex', email: null as string | null, owner: false, you: false }],
     sent: [] as Sent[],
     asked: 0,
+    /** With which key, or as which account. */
+    askedBy: new Set<unknown>(),
+    /** The owner added whoever is signed in. */
+    byEmail: false,
     /** The link was taken away. */
     refuse: false,
     /** How many more times sending fails. */
@@ -31,13 +35,14 @@ async function serveFeedback(page: Page) {
   const full = (item: Item) => ({ ...item, created_at: at, mine: true, by: 'Alex', site: 'test', small: DOT, picture: DOT, replies: item.replies.map((reply) => ({ ...reply, created_at: at, by: reply.mine ? 'Alex' : 'Claude' })) });
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
     hello: ({ p_key }) => {
+      if (p_key === null && !server.byEmail) return null;
       const unread = server.items.filter((item) => item.unread);
       const waiting = server.items.filter((item) => item.status === 'question' || item.status === 'testing').length;
-      return { name: p_key === OWNER_KEY ? 'Robin' : 'Alex', owner: p_key === OWNER_KEY, unread: unread.length, newest: unread[unread.length - 1]?.id ?? null, waiting };
+      return { name: p_key === OWNER_KEY ? 'Robin' : 'Alex', owner: p_key === OWNER_KEY, first: p_key === null, unread: unread.length, newest: unread[unread.length - 1]?.id ?? null, waiting };
     },
     send: (args) => {
       server.sent.push(args as Sent);
-      if (server.failures-- > 0) return null;
+      if (server.failures-- > 0) return undefined;
       server.items.push({ id: server.items.length + 1, status: 'new', words: String(args.p_words), place: String(args.p_place), unread: false, replies: [] });
       return { id: server.items.length };
     },
@@ -54,10 +59,12 @@ async function serveFeedback(page: Page) {
       return { status: item.status };
     },
     people_list: () => server.people.map((person) => ({ ...person, opened_at: null, sent: 0 })),
-    invite: ({ p_name, p_person }) => {
-      const person = server.people.find(({ id }) => id === p_person) ?? { id: 'new', name: String(p_name), owner: false, you: false };
+    invite: ({ p_name, p_person, p_email }) => {
+      const person = server.people.find(({ id }) => id === p_person) ?? { id: String(p_name), name: String(p_name), email: null, owner: false, you: false };
+      if (server.people.some((other) => other !== person && (other.name === p_name || (p_email && other.email === p_email)))) return { code: 'PT409' };
       if (!p_person) server.people.push(person);
-      return { id: person.id, name: person.name, key: KEY };
+      if (p_email) person.email = String(p_email);
+      return { id: person.id, name: person.name, email: person.email, key: p_email ? null : KEY };
     },
     remove: ({ p_person }) => {
       server.people = server.people.filter(({ id }) => id !== p_person);
@@ -67,8 +74,14 @@ async function serveFeedback(page: Page) {
   await page.route('**/rest/v1/rpc/sudoku_feedback_*', async (route) => {
     server.asked++;
     const name = new URL(route.request().url()).pathname.split('sudoku_feedback_')[1]!;
-    const answer = server.refuse ? { code: 'PT403', message: 'No access' } : answers[name]!(route.request().postDataJSON());
-    await route.fulfill({ status: server.refuse ? 403 : answer ? 200 : 500, headers: { 'access-control-allow-origin': '*' }, json: answer ?? { message: 'broken' } });
+    const args = route.request().postDataJSON();
+    server.askedBy.add(args.p_key ?? route.request().headers().authorization);
+    const answer = server.refuse ? { code: 'PT403' } : answers[name]!(args);
+    const refused = (answer as { code?: string } | null | undefined)?.code;
+    await route.fulfill({
+      status: refused ? Number(refused.slice(2)) : answer === undefined ? 500 : 200,
+      headers: { 'access-control-allow-origin': '*' }, json: answer === undefined ? { message: 'broken' } : answer,
+    });
   });
   return server;
 }
@@ -78,6 +91,16 @@ async function openLink(page: Page, key = KEY) {
   await button(page, 'Got it').click();
   await expect(feedbackButton(page)).toBeVisible();
 }
+
+/** A made-up session, in this browser only. */
+const signIn = (page: Page) => page.addInitScript(() => {
+  if (sessionStorage.getItem('signed-in')) return;
+  sessionStorage.setItem('signed-in', 'once');
+  localStorage.setItem('sb-127-auth-token', JSON.stringify({
+    access_token: 'synthetic', refresh_token: 'synthetic', token_type: 'bearer', expires_at: Math.floor(Date.now() / 1000) + 86_400,
+    user: { id: '00000000-0000-4000-a000-000000000001', email: 'alex@example.invalid', aud: 'authenticated', role: 'authenticated', user_metadata: {} },
+  }));
+});
 
 async function startGame(page: Page) {
   await button(page, 'New Game').click();
@@ -98,7 +121,7 @@ async function circle(page: Page) {
 
 test.use({ viewport: { width: 412, height: 892 }, hasTouch: true });
 
-test('nobody without a private link sees or loads anything of it', async ({ page }) => {
+test('a guest without a private link sees and loads nothing of it', async ({ page }) => {
   const server = await serveFeedback(page);
   const loaded: string[] = [];
   page.on('request', (request: Request) => loaded.push(request.url()));
@@ -113,12 +136,16 @@ test('nobody without a private link sees or loads anything of it', async ({ page
   expect(loaded.filter((url) => url.includes('/_expo/static/js/') && !url.includes('/entry-'))).toEqual([]);
 });
 
-test('a private link leaves the address, stays on the device, and never ends a game', async ({ page }) => {
+test('a private link leaves the address, stays on the device whoever is signed in, and never ends a game', async ({ page }) => {
   await serveFeedback(page);
+  await signIn(page);
   await page.goto('/#feedback=' + KEY);
+  await expect(button(page, 'Profile, Alex')).toBeAttached();
   await expect(page.getByRole('heading', { name: 'Hi Alex' })).toBeVisible();
   expect(page.url()).not.toContain('feedback');
+  await page.evaluate(() => localStorage.removeItem('sb-127-auth-token'));
   await page.reload();
+  await expect(button(page, 'Sign in')).toBeVisible();
   await expect(feedbackButton(page)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Hi Alex' })).toHaveCount(0);
 
@@ -130,6 +157,41 @@ test('a private link leaves the address, stays on the device, and never ends a g
   await button(page, 'Got it').click();
   expect(page.url()).not.toContain('feedback');
   expect(await cells.evaluateAll((all) => all.map((cell) => cell.getAttribute('aria-label')))).toEqual(before);
+});
+
+test('by email: the button is there while they are signed in, with no link to open', async ({ page }) => {
+  await page.clock.install();
+  const server = await serveFeedback(page);
+  const comeBack = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await signIn(page);
+  await page.goto('/');
+  await expect(button(page, 'Profile, Alex')).toBeVisible();
+  // Not on the list: one question, and no trace of it.
+  await expect.poll(() => server.asked).toBe(1);
+  await expect(feedbackButton(page)).toHaveCount(0);
+
+  // The owner adds them while the game is open. It asks when they come back to it, now and then.
+  server.byEmail = true;
+  await comeBack();
+  expect(server.asked).toBe(1);
+  await page.clock.fastForward(5 * 60_000);
+  await comeBack();
+  await expect(page.getByRole('heading', { name: 'Hi Alex' })).toBeVisible();
+  await button(page, 'Got it').click();
+  await feedbackButton(page).click();
+  await page.getByLabel('What should change?').fill('Brighter stars');
+  await inFeedback(page, 'Send').click();
+  await expect(page.getByTestId('feedback-sent')).toBeVisible();
+  expect(server.sent.map(({ p_words }) => p_words)).toEqual(['Brighter stars']);
+  expect([...server.askedBy]).toEqual(['Bearer synthetic']);
+
+  await page.reload();
+  await expect(feedbackButton(page)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Hi Alex' })).toHaveCount(0);
+  await page.evaluate(() => localStorage.removeItem('sb-127-auth-token'));
+  await page.reload();
+  await expect(button(page, 'Sign in')).toBeVisible();
+  await expect(feedbackButton(page)).toHaveCount(0);
 });
 
 test('circle it, say it, send it: the clock stands still and the board hears nothing', async ({ page }) => {
@@ -217,19 +279,43 @@ test('an answer puts a number on the button, and can be answered back', async ({
   expect(server.items[0]!.replies.map(({ kind }) => kind)).toEqual(['testing', 'not_yet', 'testing', 'good']);
 });
 
-test('the owner gives somebody a private link, and takes it away again', async ({ page }) => {
+test('the owner adds people by email or with a private link, and takes it away again', async ({ page }) => {
   const server = await serveFeedback(page);
+  // A long list on a small phone: a refusal and a new link have to show where the owner is looking.
+  server.people.push(...Array.from({ length: 9 }, (_, i) => ({ id: `p${i}`, name: `Player ${i}`, email: `player${i}@example.invalid`, owner: false, you: false })));
+  await page.setViewportSize({ width: 360, height: 640 });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'share', { value: undefined });
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { document.title = text; } } });
   });
+  const name = page.getByRole('textbox', { name: 'Name', exact: true });
+  const email = page.getByRole('textbox', { name: 'Email', exact: true });
   await openLink(page, OWNER_KEY);
   await button(page, 'Settings').click();
   await button(page, 'Feedback access').click();
   await button(page, 'Add person').click();
-  await page.getByLabel('Name', { exact: true }).fill('Sam');
+  await name.fill('Kim');
+  await email.fill('kim@example');
+  await expect(button(page, 'Add')).toBeDisabled();
+  await email.fill('player1@example.invalid');
+  await button(page, 'Add').click();
+  await expect(page.getByText('Someone already has that name or email.')).toBeInViewport();
+  await email.fill('kim@example.invalid');
+  await button(page, 'Add').click();
+  await button(page, 'Kim kim@example.invalid · Not signed in yet').click();
+  await button(page, 'Change email').click();
+  await email.fill('player1@example.invalid');
+  await button(page, 'Save').click();
+  await expect(page.getByText('Someone already has that email.')).toBeInViewport();
+  await email.fill('kim.new@example.invalid');
+  await button(page, 'Save').click();
+  await expect(button(page, 'Kim kim.new@example.invalid · Not signed in yet')).toBeVisible();
+
+  await button(page, 'Add person').click();
+  await page.getByRole('tab', { name: 'Link' }).click();
+  await name.fill('Sam');
   await button(page, 'Create link').click();
-  await expect(page.getByText('Sam’s private link')).toBeVisible();
+  await expect(page.getByText('Sam’s private link')).toBeInViewport();
   await button(page, 'Copy link').click();
   await expect(button(page, 'Link copied')).toBeVisible();
   expect(await page.title()).toBe(new URL(page.url()).origin + '/#feedback=' + KEY);
@@ -239,7 +325,7 @@ test('the owner gives somebody a private link, and takes it away again', async (
   await button(page, 'Remove').click();
   await button(page, 'Remove Sam').click();
   await expect(button(page, /^Sam/)).toHaveCount(0);
-  expect(server.people.map(({ name }) => name)).toEqual(['Robin', 'Alex']);
+  expect(server.people.map((person) => person.name)).not.toContain('Sam');
 });
 
 test('other players do not get the owner’s screen, and a link that was taken away takes the button with it', async ({ page }) => {

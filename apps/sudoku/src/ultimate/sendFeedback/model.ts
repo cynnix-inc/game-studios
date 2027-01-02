@@ -1,6 +1,7 @@
 /**
  * Send feedback, the part without a screen or a connection: what the answers look like, what was
- * circled, and the private link. The database's side is supabase/migrations/0008_sudoku_feedback.sql.
+ * circled, and the private link. The database's side is supabase/migrations/0008_sudoku_feedback.sql
+ * and 0009_sudoku_feedback_by_email.sql.
  */
 
 export type FeedbackStatus = 'new' | 'question' | 'testing' | 'good' | 'live' | 'closed';
@@ -20,7 +21,7 @@ type Common = {
 export type ListedItem = Common & { unread: boolean; small: string | null };
 export type Reply = { kind: ReplyKind; words: string; created_at: string; mine: boolean; by: string };
 export type Item = Common & { site: 'live' | 'test'; picture: string | null; replies: Reply[] };
-export type Person = { id: string; name: string; owner: boolean; you: boolean; opened_at: string | null; sent: number };
+export type Person = { id: string; name: string; email: string | null; owner: boolean; you: boolean; opened_at: string | null; sent: number };
 
 // ---- The private link ----
 
@@ -34,6 +35,9 @@ export const siteOf = (origin: string): 'live' | 'test' => (origin === LIVE ? 'l
 export const linkFor = (origin: string, key: string): string => `${origin}/#feedback=${key}`;
 
 export const keyInHash = (hash: string): string | null => /^#feedback=([0-9a-f]{32})$/.exec(hash)?.[1] ?? null;
+
+/** Good enough to add somebody by. The database asks the same of it. */
+export const isEmail = (text: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text.trim());
 
 // ---- What was drawn on the picture ----
 
