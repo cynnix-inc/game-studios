@@ -32,6 +32,48 @@ avoid dev jargon in anything he reads.
    shipped publicly. Bias every decision toward getting and keeping a
    deployed web build.
 
+## Keep the change log (Neil's rule, 2027-01-01)
+
+- Add a short plain-English entry for each change a player can notice, at the
+  top of `docs/changelog.md`, under **Not on the test site yet**.
+- Once the change is on the test site, its entry moves under **X.Y.Z - On the
+  test site, not live yet**, which starts with a line linking the test site. If
+  the upload comes straight after, put the entry there to begin with.
+- When the version goes live, that heading becomes the version and the date it
+  went live in Eastern time (`YYYY-MM-DD`), and the test-site line goes.
+- Show a heading only while it has entries. Keep prior dates and entries intact.
+- Write for players, with the names they see in the game. This repo is public:
+  never say who asked for a change.
+
+## Number each release
+
+Everything that goes live together is one release, with one number and one entry
+in the change log. Give it its number when the first change goes on the test
+site. Add later changes under that same number and heading until it all goes
+live, and raise the number only if one of them makes it a bigger kind of
+release. Write the entry as what's different from the last live version: when a
+later change replaces or fixes an earlier one, rewrite that line instead of
+adding another.
+
+The number is also `expo.version` in `apps/sudoku/app.json`. The two always
+agree. Set it before running the checks: it's part of the build.
+
+Decide how big it is by one question: would you tell the players about it? When
+in doubt, it is a small fix. Neil makes the call on anything unclear.
+
+- **Small fix, last number (2.1.3 → 2.1.4).** Most releases. Fixes, wording,
+  spacing, colours, alignment, moving or renaming something, small additions,
+  and anything behind the scenes, including database changes. Nobody needs to be
+  told.
+- **Feature release, middle number (2.1.3 → 2.2.0).** Worth announcing:
+  something players would want to hear about, such as a new puzzle type, a new
+  screen, or a change in how scores or streaks are counted.
+- **Major release, first number (2.x → 3.0.0).** Rare. A big rework of the game,
+  agreed with Neil first.
+
+To put a version on the test site or the live site, follow the `sudoku-release`
+skill (`~/.claude/skills/sudoku-release/SKILL.md` on Neil's PC).
+
 ## When to run the tests (Neil's rule, 2027-01-01)
 
 - **While working:** only the tests for the part being changed.
@@ -93,8 +135,8 @@ happen and check the result.
 - ~~Cloudflare Pages deploy~~ DONE 2026-08-04: LIVE at `sudoku.cynnix.com`
   (project `ultimate-sudoku`) and `stage.sudoku.cynnix.com`
   (`ultimate-sudoku-stage`), direct upload via `pnpm deploy:web` /
-  `pnpm deploy:web:stage` (see `docs/deploy-cloudflare.md`). API token for
-  deploys lives in `C:\Utils\cursor\tigertech-io\infra\cf.env` (has CYNNIX
-  account access; lacks cache-purge permission). Old Netlify account is
-  terminated.
+  `pnpm deploy:web:stage` (see `docs/deploy-cloudflare.md`). API token and
+  account id for deploys live in `~/.config/cloudflare/ultimate-sudoku.env`
+  (since 2026-12-31: Pages only, CYNNIX Inc. only, no address limit; lacks
+  cache-purge permission). Old Netlify account is terminated.
 - Triage the 10 dependabot PRs on the upstream repo in one pass.
