@@ -162,6 +162,10 @@ and new deployments, a request for the new entry JS can route to the OLD
 deployment, which answers with the SPA HTML fallback, and the immutable header
 cements it. The first occurrence was self-inflicted by the post-deploy check.
 
+Asking a site for the new build's files BEFORE the upload does the same (seen
+2027-01-01, while comparing a build with production). Compare two `dist`
+folders instead, never a `dist` with a site that doesn't serve it yet.
+
 Prevention — the deploy verification MUST be two-phase:
 1. Poll ONLY the index (cache-busted) until it serves the new entry hash for
    at least 5 consecutive checks ~15s apart. Never request the new asset URL

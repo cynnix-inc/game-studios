@@ -109,7 +109,8 @@ test('nobody without a private link sees or loads anything of it', async ({ page
   await expect(page.getByText('Paused', { exact: true })).toBeVisible();
   await expect(feedbackButton(page)).toHaveCount(0);
   expect(server.asked).toBe(0);
-  expect(loaded.filter((url) => url.includes('snapdom'))).toEqual([]);
+  // No code but the game's own.
+  expect(loaded.filter((url) => url.includes('/_expo/static/js/') && !url.includes('/entry-'))).toEqual([]);
 });
 
 test('a private link leaves the address, stays on the device, and never ends a game', async ({ page }) => {
