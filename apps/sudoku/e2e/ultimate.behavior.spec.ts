@@ -41,7 +41,7 @@ test.describe('ultimate: behavior gates (Figma Make parity)', () => {
     await page.getByLabel('Email address', { exact: true }).fill(account);
     await button('Send sign-in link').click();
     await expect(page.getByText('Check your email', { exact: true })).toBeVisible();
-    await expect(page.getByText(/check spam or try Google/)).toBeVisible();
+    await expect(page.getByText(account, { exact: true })).toBeVisible();
     await button('Back to sign-in options').click();
     await expect(button('Sign in with Google')).toBeEnabled();
     await expect(page.getByLabel('Email address', { exact: true })).toHaveValue(account);

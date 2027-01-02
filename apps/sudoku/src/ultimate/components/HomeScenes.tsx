@@ -40,6 +40,14 @@ export function HomeScenes() {
   }
   const saved = preview && owned.includes(preview);
   const choice = preview && CHOICE_SCENES.includes(preview);
+  const note = picks ? 'Choose at least two scenes.'
+    : available ? available + (available === 1 ? ' choice left' : ' choices left') : null;
+  // What tapping the button costs, or how to get a scene that has no button yet.
+  const about = !preview ? null
+    : saved ? (rotation.length ? 'Pinning this scene turns off daily rotation.' : null)
+    : milestones[preview] ?? (available === 1 ? 'This uses your last choice.'
+      : available ? 'This uses one of your ' + available + ' choices.'
+      : 'Earn a scene choice through puzzles, Daily, Weekly Challenges or Journey.');
   const message = <MakeText accessibilityRole="alert" style={{ color: theme.danger.text }}>Couldn’t save. Please try again.</MakeText>;
   // Locked scenes stay in view, because a choice is spent on one the player can see, but they are
   // grouped after the player's own and dimmed, and an exclusive one says how it is earned
@@ -85,11 +93,7 @@ export function HomeScenes() {
   return (
     <View style={{ gap: space[3] }}>
       <MakeText style={[typeScale.headline, { color: theme.text.primary }]}>{SCENES[active]} · {rotation.length ? 'Daily rotation' : 'Pinned'}</MakeText>
-      <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>
-        {picks ? 'Choose at least two scenes. Your Home changes once a day at midnight UTC.'
-          : (available ? available + (available === 1 ? ' choice left. ' : ' choices left. ') : '') +
-            'Preview any scene. Earn choices and exclusive scenes in Progress.'}
-      </MakeText>
+      {note ? <MakeText style={[typeScale.callout, { color: theme.text.secondary }]}>{note}</MakeText> : null}
       {owned.length > 1 ? (
         <View style={{ gap: space[2] }}>
           {picks ? <>
@@ -127,11 +131,7 @@ export function HomeScenes() {
           <View style={{ width: '100%', aspectRatio: 1 }}>
             <Image accessible={false} source={sceneArt[preview]} style={{ width: '100%', height: '100%', borderRadius: radius.lg }} />
           </View>
-          <MakeText style={[typeScale.body, { color: theme.text.secondary, marginTop: space[3] }]}>
-            {saved ? (rotation.length ? 'Pinning this scene turns off daily rotation.' : 'Keep this scene on Home until you choose another.')
-              : milestones[preview] ?? (available ? 'This uses one of your ' + available + ' remaining choices. Your Home stays the same.'
-                : 'Earn a scene choice through puzzles, Daily, Weekly Challenges or Journey. Your first five solves earn one.')}
-          </MakeText>
+          {about ? <MakeText style={[typeScale.body, { color: theme.text.secondary, marginTop: space[3] }]}>{about}</MakeText> : null}
           {error ? message : null}
         </Sheet>
       ) : null}
