@@ -8,6 +8,7 @@ import { LIST_GROUP_GAP, MakeListGroup, MakeListRow } from '../../../components/
 import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
 import { size, space, type as typeScale } from '../../../theme/tokens';
+import { FeedbackButton } from '../../sendFeedback/FeedbackButton';
 import { ChoiceRow, SettingsSection, ToggleRow } from '../../components/settings/SettingsControls';
 import { HINT_MODE_HELP, HINT_MODE_OPTIONS } from '../gameplayOptionsModel';
 import type { HintMode } from '../../../services/settingsModel';
@@ -74,6 +75,7 @@ export function PauseMenu({
       <MakeText nativeID="pause-title" accessibilityRole="header" style={[typeScale.title2, { flex: 1, color: theme.text.primary }]}>
         {autoResume ? 'Welcome back' : 'Paused'}
       </MakeText>
+      <FeedbackButton place="Paused" />
       <MakeIconButton
         accessibilityLabel={confirmRestart ? 'Cancel restart' : 'Resume game'}
         accessibilityHint={confirmRestart ? 'Return to the paused puzzle' : undefined}

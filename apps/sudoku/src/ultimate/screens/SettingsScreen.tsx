@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Linking, Platform, View, useWindowDimensions } from 'react-native';
-import { BookOpen, Cloud, CloudOff, Gamepad2, Grid3x3, Image as Picture, Palette, User, Volume2 } from 'lucide-react-native';
+import { BookOpen, Cloud, CloudOff, Gamepad2, Grid3x3, Image as Picture, Palette, User, Users, Volume2 } from 'lucide-react-native';
 
 import { MakeButton } from '../../components/make/MakeButton';
 import { MakeListGroup, MakeListRow, LIST_GROUP_GAP } from '../../components/make/MakeList';
@@ -22,6 +22,7 @@ import {
 import { updateLocalSettings } from '../../services/settings';
 import { cloudSyncRowValue } from './cloudSyncModel';
 import { HINT_MODE_HELP, HINT_MODE_OPTIONS, MISTAKE_DISPLAY_OPTIONS } from './gameplayOptionsModel';
+import { goTo, useFeedback } from '../sendFeedback/useFeedback';
 
 const themes = [
   { value: 'default', label: 'Default' },
@@ -51,6 +52,7 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
 }) {
   const { theme, themeType, setThemeType } = useMakeTheme();
   const { width } = useWindowDimensions();
+  const feedbackOwner = useFeedback((s) => s.access?.owner === true);
   const [section, setSection] = React.useState<SectionId | null>(null);
   const [gridOpen, setGridOpen] = React.useState(false);
   const deviceId = usePlayerStore((s) => s.deviceId) ?? 'unknown';
@@ -186,7 +188,7 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
             )) : null}
           </MakeListGroup>
 
-          {onGuide || onAccount ? (
+          {onGuide || onAccount || feedbackOwner ? (
             <MakeListGroup label="Help and account" labelSize="title3">
               {onGuide ? (
                 <MakeListRow icon={BookOpen} title="How to play" subtitle="Learn the rules and try a puzzle" chevron="right"
@@ -198,6 +200,10 @@ export function UltimateSettingsScreen({ onBack, backLabel = 'Back to Home', onG
                   accessibilityLabel="Account"
                   accessibilityHint={guest ? 'You will be asked to sign in to sync your settings' : 'Opens your profile'}
                   onPress={onAccount} />
+              ) : null}
+              {feedbackOwner ? (
+                <MakeListRow icon={Users} title="Feedback access" chevron="right"
+                  onPress={() => goTo({ name: 'people' })} />
               ) : null}
             </MakeListGroup>
           ) : null}

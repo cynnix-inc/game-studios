@@ -6,6 +6,7 @@ import { MakeIconButton } from '../../../components/make/MakeIconButton';
 import { MakeText } from '../../../components/make/MakeText';
 import { useMakeTheme } from '../../../components/make/MakeThemeProvider';
 import { size, space, type as typeScale } from '../../../theme/tokens';
+import { FeedbackButton, useHasFeedback } from '../../sendFeedback/FeedbackButton';
 
 export type HeaderStat = {
   /** What is shown, e.g. "0" or "04:12". */
@@ -28,15 +29,16 @@ export function GameHeader({ title, subtitle, stats, onPause, narrow = false }: 
   subtitle: string;
   stats: readonly HeaderStat[];
   onPause: () => void;
-  /** Under 360 wide: smaller title and tighter gaps. */
+  /** Under 360 wide: smaller title and tighter gaps. The same with the feedback button beside Pause. */
   narrow?: boolean;
 }) {
   const { theme } = useMakeTheme();
+  const tight = useHasFeedback() || narrow;
   return (
-    <View testID="game-header" style={{ flexDirection: 'row', alignItems: 'center', gap: narrow ? space[2] : space[4], minHeight: 48 }}>
+    <View testID="game-header" style={{ flexDirection: 'row', alignItems: 'center', gap: tight ? space[2] : space[4], minHeight: 48 }}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <MakeText accessibilityRole="header" numberOfLines={1}
-          style={[narrow ? typeScale.headline : typeScale.title3, { color: theme.text.primary }]}>
+          style={[tight ? typeScale.headline : typeScale.title3, { color: theme.text.primary }]}>
           {title}
         </MakeText>
         <MakeText numberOfLines={1} style={[typeScale.callout, { color: theme.text.secondary }]}>{subtitle}</MakeText>
@@ -52,6 +54,7 @@ export function GameHeader({ title, subtitle, stats, onPause, narrow = false }: 
           <MakeText style={[typeScale.caption, { color: theme.text.secondary }]}>{stat.label}</MakeText>
         </View>
       ))}
+      <FeedbackButton place={title} filled />
       <MakeIconButton
         filled
         accessibilityLabel="Pause game"

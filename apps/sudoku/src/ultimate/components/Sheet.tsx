@@ -6,6 +6,7 @@ import { MakeIconButton } from '../../components/make/MakeIconButton';
 import { MakeText } from '../../components/make/MakeText';
 import { useMakeTheme } from '../../components/make/MakeThemeProvider';
 import { breakpoint, radius, size, space, type as typeScale } from '../../theme/tokens';
+import { FeedbackButton } from '../sendFeedback/FeedbackButton';
 
 /**
  * A panel over the current screen for a short task (design system Sheet). Bottom sheet on phones,
@@ -75,6 +76,7 @@ export function Sheet({
             <MakeText accessibilityRole="header" style={[typeScale.title2, { flex: 1, color: theme.text.primary }]}>
               {title}
             </MakeText>
+            <FeedbackButton place={title} />
             <MakeIconButton
               testID="sheet-close"
               accessibilityLabel="Close"
