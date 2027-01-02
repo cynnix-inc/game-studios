@@ -70,7 +70,9 @@ intended environment selected. Leave it alone for website and template edits.
 
 ## Deploying
 
-From the repo root:
+On Neil's PC, follow the `sudoku-release` skill. It makes one build, puts the
+same files on the test site and then the live site, and does the checks below.
+Going live is always Neil's call. By hand, from the repo root:
 
 ```
 pnpm deploy:web         # production  → ultimate-sudoku
@@ -84,12 +86,10 @@ pnpm deploy:web:stage   # staging     → ultimate-sudoku-stage (branch "stage")
 > **preview**, so the command "succeeded" while `sudoku.cynnix.com` did not
 > change.) Keep the flags — do not drop them back to inference.
 
-> **Account id trap.** `C:\Utils\cursor\tigertech-io\infra\cf.env` holds a
-> `CLOUDFLARE_ACCOUNT_ID` for the **Tiger Tech** account; both sudoku Pages
-> projects live in **CYNNIX Inc.**
-> (`2e917780b2539b13956c38c3bc7ba802`). Using the file's id verbatim fails
-> with "The Pages project ... does not exist". Take only the API token from
-> that file (it reaches both accounts) and set the account id explicitly.
+> **Key and account.** Sudoku has its own Cloudflare key. The key and the
+> account id of **CYNNIX Inc.** (`2e917780b2539b13956c38c3bc7ba802`) are in
+> `~/.config/cloudflare/ultimate-sudoku.env` on Neil's PC. With another account's
+> id, wrangler says "The Pages project ... does not exist".
 
 > **When another session has uncommitted work in the tree, do not use
 > `pnpm deploy:web`** — it re-exports from the working tree and would bundle
@@ -152,8 +152,11 @@ and require `content-type: application/javascript`. The post-deploy check MUST
 do this against the custom domain, not just compare the index hash.
 
 Recovery without purge permission: force a NEW content hash so index.html points
-at a URL the race never touched — bump `expo.version` in apps/sudoku/app.json
-(a legitimate release marker that changes bundle bytes), rebuild, redeploy.
+at a URL the race never touched — raise the last number of `expo.version` in
+apps/sudoku/app.json (the release number, which changes bundle bytes), rebuild
+with an empty bundler cache, redeploy. Metro doesn't notice a new number: with
+the old pieces in `%TEMP%\metro-cache`, the file keeps its old number and its old
+name (seen 2027-01-01). The `sudoku-release` skill always builds with an empty one.
 
 ROOT CAUSE FOUND (2026-08-06, second occurrence): the poisoner is any request
 for the NEW asset URL during the custom domain's propagation window — including
