@@ -16,6 +16,7 @@ import {
   type SudokuSettingsV1,
 } from '../../services/settingsModel';
 import { updateLocalSettings } from '../../services/settings';
+import { FeedbackButton } from '../sendFeedback/FeedbackButton';
 
 // Make `GridCustomizer.tsx` sample board (ported 1:1): values + fixed flags + notes.
 // We convert it into our `SudokuGrid` inputs (puzzle + givensMask + notes).
@@ -526,11 +527,14 @@ export function GridCustomizerModal({
                   <MakeText style={[typeScale.headline, { color: makeTheme.text.primary }]}>Customize grid</MakeText>
                 </Pressable>
               )}
-              <MakeIconButton
-                accessibilityLabel="Close"
-                onPress={onClose}
-                icon={<X size={size.iconLg} color={makeTheme.text.primary} />}
-              />
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <FeedbackButton place="Customize grid" ring={makeTheme.card.background} />
+                <MakeIconButton
+                  accessibilityLabel="Close"
+                  onPress={onClose}
+                  icon={<X size={size.iconLg} color={makeTheme.text.primary} />}
+                />
+              </View>
             </View>
 
             {/* Controls */}

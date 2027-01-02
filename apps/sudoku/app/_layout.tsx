@@ -16,10 +16,13 @@ import { trackEvent } from '../src/services/telemetry';
 import { usePlayerStore } from '../src/state/usePlayerStore';
 import { startPwaWebRuntime } from '../src/ultimate/components/pwa/pwaWebRuntime';
 import { UltimateLoadingScreen } from '../src/ultimate/screens/LoadingScreen';
+import { startFeedback } from '../src/ultimate/sendFeedback/useFeedback';
 
 // Web only, and a no-op during static export (no `window`). Runs at module scope
 // because `beforeinstallprompt` can fire before React has mounted anything.
 startPwaWebRuntime();
+// Only does something when a private feedback link was opened.
+startFeedback();
 
 function readMinLoadingMs(): number {
   const raw = process.env.EXPO_PUBLIC_ULTIMATE_LOADING_MIN_MS;

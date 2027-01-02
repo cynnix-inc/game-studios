@@ -32,13 +32,15 @@ function PlayerBadge({ name, overArt, ...rest }: ViewProps & { name: string; ove
  * it is the person icon and `title`. On a phone it sits over the painting with the label underneath;
  * on wide screens the label is beside it. It takes the room the game's name leaves, so a long
  * player name is cut short and the game's name never has to wrap for it.
+ * `beside` stands left of it: Send feedback, for the few players who have that (decision D17).
  */
-export function AccountButton({ stacked, name, title, label, hint, onPress }: {
+export function AccountButton({ stacked, name, title, label, hint, beside, onPress }: {
   stacked: boolean;
   name?: string | null;
   title: string;
   label: string;
   hint?: string;
+  beside?: React.ReactNode;
   onPress: () => void;
 }) {
   const { theme } = useMakeTheme();
@@ -47,11 +49,12 @@ export function AccountButton({ stacked, name, title, label, hint, onPress }: {
   // them on the brighter scenes, or on any scene on a short phone.
   const plate = { backgroundColor: theme.scene.chip, borderRadius: radius.full, paddingHorizontal: space[2], paddingVertical: 2 };
   return (
-    <View style={{ flexGrow: 1, flexShrink: 0, flexBasis: space[12], maxWidth: stacked ? space[16] * 2 : undefined, marginLeft: 'auto', alignItems: 'flex-end' }}>
+    <View style={{ flexGrow: 1, flexShrink: 0, flexBasis: space[12] + (beside ? size.touch : 0), flexDirection: 'row', justifyContent: 'flex-end', alignItems: stacked ? 'flex-start' : 'center' }}>
+      {beside}
       <MakeButton title={name ?? title} titleLines={1} variant="plain" stack={stacked} accessibilityLabel={label} accessibilityHint={hint}
         titleStyle={{ ...typeScale.caption, color: ink, ...(stacked ? plate : null) }} contentGap={stacked ? 2 : undefined}
         contentStyle={stacked ? { paddingHorizontal: 0, paddingVertical: name ? 0 : space[1] } : undefined}
-        style={{ minWidth: size.touch, maxWidth: '100%' }} onPress={onPress}
+        style={{ minWidth: size.touch, maxWidth: stacked ? space[16] * 2 : undefined, flexShrink: 1 }} onPress={onPress}
         leftIcon={name ? <PlayerBadge name={name} overArt={stacked} /> : <User size={size.icon} color={ink} />} />
     </View>
   );

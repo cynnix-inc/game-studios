@@ -88,6 +88,7 @@ import { buildDailyShareText } from './game/dailyShareText';
 import { computeDailyStreak } from './daily/streakModel';
 import { celebrationTimings } from '../motion/celebration';
 import { puzzleTitle } from './VariantSelectScreen';
+import { FeedbackButton } from '../sendFeedback/FeedbackButton';
 import { GameHeader, type HeaderStat } from './game/GameHeader';
 import { GameToolbar, ShortcutLine, type PlayTool } from './game/GameToolbar';
 import { PlayReadout } from './game/PlayInfo';
@@ -1041,6 +1042,7 @@ export function UltimateGameScreen({
           >
             {resultCard}
           </ScrollView>
+          <FeedbackButton place={isComplete ? 'Puzzle complete' : 'Game over'} style={{ position: 'absolute', top: space[2], right: gutter }} />
         </View>
       ) : null}
 
