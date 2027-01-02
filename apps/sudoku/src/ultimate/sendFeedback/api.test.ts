@@ -18,6 +18,14 @@ test('asks by name, with the public key only: the personal key is in the questio
   expect(request?.body).toBe('{"p_key":"k"}');
 });
 
+test('without a key it asks as the player who is signed in, who may not be on the list', async () => {
+  answers(200, 'null');
+  await expect(feedbackCall('hello', { p_key: null }, undefined, 'their-token').then(() => 'none', troubleOf)).resolves.toBe('noAccess');
+  const [, request] = jest.mocked(fetchWithTimeout).mock.lastCall!;
+  expect(request?.headers).toEqual({ 'content-type': 'application/json', apikey: 'public-key', authorization: 'Bearer their-token' });
+  expect(request?.body).toBe('{"p_key":null}');
+});
+
 test.each([
   [403, '{"code":"PT403"}', 'noAccess'],
   [404, '{"code":"PT404"}', 'changed'],

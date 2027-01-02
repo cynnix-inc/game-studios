@@ -11,7 +11,7 @@ import type { Trouble } from './api';
 import { goBack, useFeedback } from './useFeedback';
 
 export const TROUBLE: Record<Trouble, string> = {
-  noAccess: 'Your private link doesn’t work any more. Ask for a new one.',
+  noAccess: 'You don’t have access any more.',
   changed: 'This has changed. Go back and open it again.',
   tooMany: 'Daily limit reached. Try again tomorrow.',
   offline: 'No connection. Try again.',

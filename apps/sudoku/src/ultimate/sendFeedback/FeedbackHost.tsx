@@ -176,7 +176,7 @@ function SentPage() {
   );
 }
 
-/** What a private link opens: whether it works here, and which button to look for. */
+/** Which button to look for. A private link opens it, and so does the first time somebody has it by email. */
 function WelcomePage() {
   const { theme } = useMakeTheme();
   const link = useFeedback((s) => s.link);
@@ -198,7 +198,7 @@ function WelcomePage() {
     );
   }
   // An iPhone gives a website on the Home Screen its own storage, so the link that Safari opened isn't known there.
-  const inSafari = /iPhone|iPad/.test(navigator.userAgent) && !isRunningInstalled(window);
+  const inSafari = access.key !== undefined && /iPhone|iPad/.test(navigator.userAgent) && !isRunningInstalled(window);
   return (
     <Page title={`Hi ${access.name}`}>
       <View style={{ gap: space[5] }}>
