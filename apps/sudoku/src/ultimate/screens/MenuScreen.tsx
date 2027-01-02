@@ -23,6 +23,7 @@ import { sceneArt } from '../components/sceneArt';
 import { Sheet } from '../components/Sheet';
 import { RecoveryList } from '../components/SaveRecovery';
 import type { UltimateScreen } from '../navigation/UltimateNavState';
+import { FeedbackButton, useHasFeedback } from '../sendFeedback/FeedbackButton';
 import {
   dailyButtonContent, dailyCardStatus, dailyStreakChipValue, freePlayPreview, shouldShowSignInButton, variantHomeTitle, variantShortLabel,
 } from './menuModel';
@@ -116,11 +117,18 @@ export function UltimateMenuScreen({
     void onStartDailyToday().finally(() => setPending(false));
   };
   const hasSaves = (home?.games.length ?? 0) > 1 || signedIn;
+  // For the players who can send feedback, its button stands beside the account, on a phone with
+  // its disc on the line of their initials.
+  const hasFeedback = useHasFeedback();
+  const corner = {
+    stacked: !wide,
+    beside: hasFeedback ? <FeedbackButton place="Home" overArt={!wide} ring={ground} style={wide ? undefined : { marginTop: -5 }} /> : null,
+  };
   const account = signedIn
-    ? <AccountButton stacked={!wide} name={profile.displayName} title="Profile" hint="Open profile"
+    ? <AccountButton {...corner} name={profile.displayName} title="Profile" hint="Open profile"
         label={profile.displayName ? 'Profile, ' + profile.displayName : 'Profile'} onPress={() => onNavigate('profile')} />
     : shouldShowSignInButton(profile)
-      ? <AccountButton stacked={!wide} title="Sign in" label="Sign in" hint="Sync progress across devices" onPress={onShowAuth} />
+      ? <AccountButton {...corner} title="Sign in" label="Sign in" hint="Sync progress across devices" onPress={onShowAuth} />
       : null;
   const gameName = (
     <MakeText accessibilityRole="header" style={[typeScale.title2, { flexShrink: 1, color: wide ? theme.text.primary : theme.scene.ink }]}>

@@ -40,6 +40,8 @@ import { OnboardingIntroScreen } from './screens/onboarding/OnboardingIntroScree
 import { readOnboardingEnv, shouldShowIntro } from './screens/onboarding/introGate';
 import { readOnboardingFlagsWebSync, writeOnboardingFlags } from './screens/onboarding/onboardingFlags';
 import { PwaInstallHint } from './components/pwa/PwaInstallHint';
+import { FeedbackHost } from './sendFeedback/FeedbackHost';
+import { useFeedback } from './sendFeedback/useFeedback';
 
 export function UltimateRoot() {
   // Hidden Developer Menu toggle: Ctrl+Alt+D (web only). Was Ctrl+Shift+D (Make parity),
@@ -392,6 +394,7 @@ export function UltimateRoot() {
     dispatch({ type: 'SIGN_OUT' });
   }, [profile, state.isAuthenticated, state.username]);
 
+  const feedbackOpen = useFeedback((s) => s.trail.length > 0);
   const devMenuOpen = useDevModeStore((s) => s.open);
   const closeDevMenu = React.useCallback(() => useDevModeStore.getState().setOpen(false), []);
 
@@ -434,7 +437,7 @@ export function UltimateRoot() {
       <UltimateGameScreen
         username={state.username}
         gameType={state.gameType}
-        blocked={!!replacement || !!exitFailed || practice !== null}
+        blocked={!!replacement || !!exitFailed || practice !== null || feedbackOpen}
         onPractice={() => setPractice(normalizePlayVariant(usePlayerStore.getState().variantId))}
         onSignIn={signedInId ? undefined : openSignIn}
         onViewRankings={(dateKey) => saveAndExit({ rankingDay: dateKey })}
@@ -579,6 +582,7 @@ export function UltimateRoot() {
       {/* Web-only, and only when the browser says the app is actually installable. */}
       <PwaInstallHint enabled={state.screen === 'menu' && !guide} />
       <UltimateDeveloperMenuOverlay open={devMenuOpen} onClose={closeDevMenu} />
+      <FeedbackHost playing={state.screen === 'game'} />
     </>
   );
 }

@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { ChevronLeft } from 'lucide-react-native';
 
 import { size, space, type as typeScale } from '../../theme/tokens';
+import { FeedbackButton, useHasFeedback } from '../../ultimate/sendFeedback/FeedbackButton';
 import { MakeIconButton } from './MakeIconButton';
 import { MakeText } from './MakeText';
 import { useMakeTheme } from './MakeThemeProvider';
@@ -34,6 +35,7 @@ export function MakeScreenHeader({
   titleTestID?: string;
 }) {
   const { theme } = useMakeTheme();
+  const hasFeedback = useHasFeedback();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[2], minHeight: 56 }}>
       {onBack ? (
@@ -56,7 +58,8 @@ export function MakeScreenHeader({
       >
         {title}
       </MakeText>
-      {trailing ?? (centered && onBack ? <View style={{ width: size.touch }} /> : null)}
+      {trailing ?? (centered && onBack && !hasFeedback ? <View style={{ width: size.touch }} /> : null)}
+      <FeedbackButton place={title} style={{ marginRight: centered ? 0 : -space[2] }} />
     </View>
   );
 }

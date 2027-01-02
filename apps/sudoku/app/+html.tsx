@@ -2,6 +2,8 @@ import React from 'react';
 import Head from 'expo-router/head';
 import { ScrollViewStyleReset } from 'expo-router/html';
 
+import { TAKE_LINK_SCRIPT } from '../src/ultimate/sendFeedback/takeLink';
+
 /**
  * Custom HTML shell for the static web export (Expo Router `+html.tsx`).
  * Rendered at build time only — never on the client or native platforms.
@@ -49,6 +51,7 @@ export default function Root({ children }: { children: React.ReactNode }) {
           (multi-size .ico + injected <link rel="icon">), so no icon link is needed here.
         */}
         <ScrollViewStyleReset />
+        <script dangerouslySetInnerHTML={{ __html: TAKE_LINK_SCRIPT }} />
         <style>{`
           /* Keyboard focus on every control: a solid 2px ring, 2px outside (design system
              focus-ring). The colour is the theme's accent, set by MakeThemeProvider. */

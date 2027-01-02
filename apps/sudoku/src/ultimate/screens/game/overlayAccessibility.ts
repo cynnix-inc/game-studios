@@ -57,6 +57,9 @@ export function trapFocusWithin(container: unknown, initialFocusId?: string): ()
   function onKeyDown(e: KeyboardEvent) {
     if (e.key !== 'Tab') return;
     if (!el) return;
+    // A modal that opened over this one keeps Tab to itself.
+    const over = doc.activeElement?.closest('[aria-modal="true"]');
+    if (over && !over.contains(el)) return;
     const focusables = focusableWithin(el);
     if (focusables.length === 0) {
       e.preventDefault();

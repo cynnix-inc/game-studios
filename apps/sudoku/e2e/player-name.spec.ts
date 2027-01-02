@@ -11,6 +11,8 @@ async function signedIn(browser: Browser, baseURL: string, opts: {
   viewport: { width: number; height: number }; email: string; fullName?: string;
   /** The name in Rankings; null before the first ranked Daily. */
   ranked?: string | null;
+  /** One of the few players with a Send feedback button beside their name (decision D17). */
+  feedback?: boolean;
 }) {
   if (!['localhost', '127.0.0.1'].includes(new URL(baseURL).hostname)) throw new Error('Use the local test build only.');
   const server = { ranked: opts.ranked ?? null, offline: false };
@@ -43,6 +45,7 @@ async function signedIn(browser: Browser, baseURL: string, opts: {
       if (req.method() === 'PATCH') server.ranked = req.postDataJSON().display_name;
       return reply(server.ranked ? [{ id: 'player-1', display_name: server.ranked }] : []);
     }
+    if (url.pathname.endsWith('/sudoku_feedback_hello')) return reply({ name: 'Alex', owner: false, unread: 2, newest: 2, waiting: 0 });
     if (url.pathname.startsWith('/rest/v1/')) return reply([]);
     return reply({ ok: true });
   });
@@ -54,6 +57,9 @@ async function signedIn(browser: Browser, baseURL: string, opts: {
     access_token: 'synthetic.' + id, refresh_token: 'synthetic-refresh', token_type: 'bearer',
     expires_at: Math.floor(Date.now() / 1000) + 3600, user,
   });
+  if (opts.feedback) {
+    await context.addInitScript(() => localStorage.setItem('us3.feedback.v1', JSON.stringify({ key: '0'.repeat(32), name: 'Alex', owner: false })));
+  }
   const page = await context.newPage();
   await page.goto('/');
   return { context, page, server, button: (name: string) => page.getByRole('button', { name, exact: true }) };
@@ -143,16 +149,26 @@ test('with no name to show, the person icon and the word Profile stand in', asyn
   }
 });
 
-for (const viewport of [{ width: 280, height: 653 }, { width: 320, height: 568 }, { width: 390, height: 844 }, { width: 900, height: 700 }]) {
-  test(`a 20-letter name is cut short at ${viewport.width} wide, and nothing wraps or overflows`, async ({ browser, baseURL }) => {
-    const { context, page, button } = await signedIn(browser, baseURL!, { viewport, email: 'x@example.invalid', ranked: 'WWWWWWWWWW MMMMMMMMM' });
+const sizes = [{ width: 280, height: 653 }, { width: 320, height: 568 }, { width: 390, height: 844 }, { width: 900, height: 700 }];
+for (const [viewport, feedback] of sizes.flatMap((size) => [[size, false], [size, true]] as const)) {
+  test(`a 20-letter name ${feedback ? 'beside Send feedback ' : ''}is cut short at ${viewport.width} wide, and nothing wraps or overflows`, async ({ browser, baseURL }) => {
+    const { context, page, button } = await signedIn(browser, baseURL!, { viewport, email: 'x@example.invalid', ranked: 'WWWWWWWWWW MMMMMMMMM', feedback });
     try {
       const account = button('Profile, WWWWWWWWWW MMMMMMMMM');
       await expect(account).toBeVisible();
       const title = (await page.getByRole('heading', { name: 'Ultimate Sudoku' }).boundingBox())!;
       const corner = (await account.boundingBox())!;
-      expect(title.height).toBeLessThan(40);
+      // Only the narrowest phone has no room for a second button on that line.
+      if (!feedback || viewport.width >= 320) expect(title.height).toBeLessThan(40);
       expect(corner.x).toBeGreaterThanOrEqual(title.x + title.width - 1);
+      await expect(page.getByTestId('send-feedback')).toHaveCount(feedback ? 1 : 0);
+      if (feedback) {
+        await expect(page.getByTestId('feedback-unread')).toHaveText('2');
+        const beside = (await page.getByTestId('send-feedback').boundingBox())!;
+        expect(Math.min(beside.width, beside.height)).toBeGreaterThanOrEqual(44);
+        expect(beside.x).toBeGreaterThanOrEqual(title.x + title.width - 1);
+        expect(beside.x + beside.width).toBeLessThanOrEqual(corner.x + 1);
+      }
       expect(corner.x + corner.width).toBeLessThanOrEqual(viewport.width);
       expect(corner.width).toBeGreaterThanOrEqual(44);
       expect(corner.height).toBeGreaterThanOrEqual(44);
