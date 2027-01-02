@@ -62,6 +62,10 @@ async function device(browser: Browser, baseURL: string, accounts: Map<string, R
         return reply({ owner, slot, applied: true, ...slots[slot] });
       }
     }
+    // Only the first account is on the owner's list for Send feedback.
+    if (url.pathname.endsWith('/sudoku_feedback_hello')) {
+      return reply(owner === first ? { name: 'Alex', owner: false, first: false, unread: 0, newest: null, waiting: 0 } : null);
+    }
     if (url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers });
     if (url.pathname === '/auth/v1/user' && owner) return reply(session(owner).user);
     if (url.pathname.startsWith('/rest/v1/')) return reply([]);
@@ -308,7 +312,9 @@ test('failed account saves warn before sign-out and stay separate on the same de
   const accounts = new Map<string, Record<string, Slot>>([[first, {}], [second, {}]]);
   const phone = await device(browser, baseURL!, accounts, true);
   const page = phone.page;
+  const feedback = page.getByTestId('send-feedback');
   try {
+    await expect(feedback).toBeVisible();
     phone.disconnect();
     await button(page, 'New Game').click();
     await button(page, 'Start puzzle').click();
@@ -326,15 +332,18 @@ test('failed account saves warn before sign-out and stay separate on the same de
     await expect(page.getByText('Saved to account')).toBeVisible();
     await button(page, 'Sign out anyway').click();
     await expect(button(page, 'Sign in')).toBeVisible();
+    await expect(feedback).toHaveCount(0);
     await page.evaluate((value) => localStorage.setItem('sb-127-auth-token', JSON.stringify(value)), session(second));
     await page.reload();
     await expect(button(page, 'Profile, ' + shownAs(second))).toBeVisible();
     await expect(button(page, 'Continue')).toHaveCount(0);
+    await expect(feedback).toHaveCount(0);
     expect(Object.keys(accounts.get(second)!).filter((slot) => slot.startsWith('free:'))).toEqual([]);
     await page.evaluate((value) => localStorage.setItem('sb-127-auth-token', JSON.stringify(value)), session(first));
     await page.reload();
     await expect(button(page, 'Profile, ' + shownAs(first))).toBeVisible();
     await expect(button(page, 'Continue')).toBeVisible();
+    await expect(feedback).toBeVisible();
   } finally {
     await phone.context.close();
   }

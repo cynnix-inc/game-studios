@@ -152,8 +152,10 @@ function Answer({ item, reply, onSaid }: { item: Item; reply: Reply; onSaid: () 
   const half = { flex: 1 };
   const sides = { paddingHorizontal: space[2] };
   const question = item.status === 'question';
-  // Changes go on the test site first. Someone who plays the live game gets there with the same link.
-  const elsewhere = item.status === 'testing' && accessKey && siteOf(window.location.origin) === 'live' ? linkFor(TEST_SITE, accessKey) : null;
+  // Changes go on the test site first. A private link works there too. With an account, they sign in there.
+  const elsewhere = item.status === 'testing' && siteOf(window.location.origin) === 'live'
+    ? accessKey ? linkFor(TEST_SITE, accessKey) : TEST_SITE
+    : null;
   return (
     <MakeCard style={{ padding: space[4], gap: space[3], borderRadius: radius.lg }}>
       <MakeText accessibilityRole="header" style={[typeScale.title3, { color: theme.text.primary }]}>

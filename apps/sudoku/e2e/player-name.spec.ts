@@ -45,7 +45,7 @@ async function signedIn(browser: Browser, baseURL: string, opts: {
       if (req.method() === 'PATCH') server.ranked = req.postDataJSON().display_name;
       return reply(server.ranked ? [{ id: 'player-1', display_name: server.ranked }] : []);
     }
-    if (url.pathname.endsWith('/sudoku_feedback_hello')) return reply({ name: 'Alex', owner: false, unread: 2, newest: 2, waiting: 0 });
+    if (url.pathname.endsWith('/sudoku_feedback_hello')) return reply(opts.feedback ? { name: 'Alex', owner: false, first: false, unread: 2, newest: 2, waiting: 0 } : null);
     if (url.pathname.startsWith('/rest/v1/')) return reply([]);
     return reply({ ok: true });
   });
@@ -57,9 +57,6 @@ async function signedIn(browser: Browser, baseURL: string, opts: {
     access_token: 'synthetic.' + id, refresh_token: 'synthetic-refresh', token_type: 'bearer',
     expires_at: Math.floor(Date.now() / 1000) + 3600, user,
   });
-  if (opts.feedback) {
-    await context.addInitScript(() => localStorage.setItem('us3.feedback.v1', JSON.stringify({ key: '0'.repeat(32), name: 'Alex', owner: false })));
-  }
   const page = await context.newPage();
   await page.goto('/');
   return { context, page, server, button: (name: string) => page.getByRole('button', { name, exact: true }) };
